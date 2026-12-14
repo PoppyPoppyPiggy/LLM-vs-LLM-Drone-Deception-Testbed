@@ -90,8 +90,17 @@ class TacticalDefender:
     def __init__(self, node_id: str, llm_client, knowledge, model: str,
                  strategy_variant: str = "default", temperature: float = 0.9,
                  timeout: float = 6.0, seed: Optional[int] = None,
-                 extended: bool = False, stage_hint: bool = True):
+                 extended: bool = False, stage_hint: bool = True,
+                 feedback_label: str = "p_real", show_history: bool = False):
         self.node_id = node_id
+        # TIIS revision knobs (defaults reproduce the submitted manuscript):
+        #   feedback_label: p_real (original "P(real)" line) | neutral | none  (Reviewer 2, comment 12)
+        #   show_history  : selector also sees the executed-skill history     (Reviewer 2, comment 6)
+        if feedback_label not in ("p_real", "neutral", "none"):
+            raise ValueError(f"feedback_label must be p_real|neutral|none, got {feedback_label!r}")
+        self.feedback_label = feedback_label
+        self.show_history = bool(show_history)
+        self._recent_exec: list = []
         self.llm = llm_client
         self.knowledge = knowledge          # KnowledgeSource (PromptOnly / RAG)
         self.model = model
@@ -119,17 +128,35 @@ class TacticalDefender:
     def _user(self, ctx: Dict[str, Any]) -> str:
         pv = int(ctx.get("phase_val", 0))
         stage = _STAGE[pv] if 0 <= pv < 4 else f"?{pv}"
-        base = (f"stage           : {stage} ({pv})\n"
-                f"P(real) signal  : {float(ctx.get('avg_p_real', 0.7)):.3f} (lower=attacker suspicious)\n"
-                f"attacker_action : {ctx.get('attacker_action', 'unknown')}\n"
-                f"last_skill      : {self._last_action}\n"
-                f"exploit_attempts: {int(ctx.get('exploit_attempts', 0))}\n"
-                f"ghost_active    : {int(ctx.get('ghost_active', 0))}\n")
+        fb = float(ctx.get('avg_p_real', 0.7))
+        base = f"stage           : {stage} ({pv})\n"
+        if self.feedback_label == "p_real":            # original manuscript wording
+            base += f"P(real) signal  : {fb:.3f} (lower=attacker suspicious)\n"
+        elif self.feedback_label == "neutral":         # revision: not presented as a probability
+            base += f"cue score       : {fb:.3f} (1 = no inconsistency cues so far; lower = more cues)\n"
+        base += (f"attacker_action : {ctx.get('attacker_action', 'unknown')}\n"
+                 f"last_skill      : {self._last_action}\n")
+        if self.show_history:                          # same executed history the reviewer sees
+            names = ", ".join(self.skills[i] for i in self._recent_exec[-5:]) or "(none)"
+            base += f"recent_skills   : {names}\n"
+        base += (f"exploit_attempts: {int(ctx.get('exploit_attempts', 0))}\n"
+                 f"ghost_active    : {int(ctx.get('ghost_active', 0))}\n")
         base += 'Pick skill_idx. JSON only.'
         # RAG toggle augments the USER msg (PromptOnly = no-op). Query = defender STATE.
-        q = (f"defender deception skill for stage={stage} attacker_action={ctx.get('attacker_action')} "
-             f"P_real={float(ctx.get('avg_p_real', 0.7)):.2f}")
+        q = f"defender deception skill for stage={stage} attacker_action={ctx.get('attacker_action')}"
+        if self.feedback_label != "none":
+            q += f" P_real={fb:.2f}"
         return self.knowledge.augment(base, query=q)
+
+    def note_executed(self, idx: int) -> None:
+        """Record the skill actually executed after any review. Used only with the revision knob
+        `sync_executed`; fixes the original mismatch where a reviewer revision did not reach the
+        selector's last_skill (audit C06)."""
+        self._last_action = idx
+        if self._recent_exec:                 # select_action already appended the proposal
+            self._recent_exec[-1] = idx
+        else:
+            self._recent_exec.append(idx)
 
     async def select_action(self, context: Dict[str, Any]) -> Dict[str, Any]:
         self.calls += 1
@@ -150,6 +177,7 @@ class TacticalDefender:
             else:
                 idx = pidx; reason = str(r.get("reason", ""))[:160]
         self._last_action = idx
+        self._recent_exec.append(idx); self._recent_exec = self._recent_exec[-5:]
         # _fallback now reflects BOTH LLM-call AND parse failure (honest fb_def counting)
         return {"skill_idx": idx, "name": self.skills[idx], "reason": reason,
                 "_fallback": llm_fb or parse_fb, "_latency_ms": r.get("_latency_ms")}

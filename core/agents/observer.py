@@ -25,7 +25,8 @@ OBSERVER_SYSTEM_PROMPT = (
 class BeliefObserver:
     def __init__(self, llm_client, model: str, mu_init: float,
                  temperature: float = 0.9, timeout: float = 15.0,
-                 weight_gain: float = 1.0, seed: Optional[int] = None):
+                 weight_gain: float = 1.0, seed: Optional[int] = None,
+                 fixed_confidence: Optional[float] = None):
         self.llm = llm_client
         self.model = model
         self.mu_real = float(mu_init)        # owned here; init from config
@@ -35,6 +36,8 @@ class BeliefObserver:
         # config-owned convex-weight GAIN: w = weight_gain × LLM_confidence (measurement
         # resolution, NOT a result lever). convex.py stays pure — caller owns the weight.
         self.weight_gain = float(weight_gain)
+        self.fixed_confidence = None if fixed_confidence is None else float(fixed_confidence)
+        self.last_obs = self.last_conf = None; self.last_fallback = False
         self.calls = 0
         self.fallbacks = 0
 
@@ -54,11 +57,19 @@ class BeliefObserver:
         r = await self.llm.chat(self.model, OBSERVER_SYSTEM_PROMPT, user,
                                 format="json", temperature=self.temperature, timeout=self.timeout,
                                 options=opts)
+        self.last_obs = self.last_conf = None; self.last_fallback = False
         if r.get("_fallback"):
-            self.fallbacks += 1
+            self.fallbacks += 1; self.last_fallback = True
             return self.mu_real, f"(fallback: {r.get('_error', '')[:40]})"   # keep prior mu
-        obs_belief = float(r.get("belief_real", self.mu_real))
-        conf = max(0.0, min(1.0, float(r.get("confidence", 0.3))))   # default mid-low confidence
+        try:
+            obs_belief = float(r.get("belief_real", self.mu_real))
+            conf = max(0.0, min(1.0, float(r.get("confidence", 0.3))))   # default mid-low confidence
+        except (TypeError, ValueError):            # revision (audit C10): non-numeric -> explicit failure
+            self.fallbacks += 1; self.last_fallback = True
+            return self.mu_real, "(fallback: non-numeric estimator output)"
+        if self.fixed_confidence is not None:      # revision: c_t fixed instead of self-reported
+            conf = self.fixed_confidence
+        self.last_obs = obs_belief; self.last_conf = conf
         w = max(0.0, min(1.0, self.weight_gain * conf))              # config gain × LLM confidence
         self.mu_real = convex.update(self.mu_real, obs_belief, w)
         return self.mu_real, str(r.get("signal", ""))[:120]

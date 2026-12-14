@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .DS_Store
 corpus/.cache/
+results_revision/
+revision_out/

@@ -28,6 +28,41 @@ _EMB_CACHE: dict = {}
 _RETR_SINK: dict = {"fh": None}
 
 
+# ── TIIS revision (audit C08): BLIND retrieval presentation ──
+# When on, the condition name (fidelity=fid_strong, ...) and the per-file provenance header
+# ("[deception playbook | stage=Recon | optimal skills: ... | relevant]") are removed from the text
+# injected into the prompt, so the defender cannot read which condition it is in. The retrieved
+# passage bodies are unchanged. Off by default (reproduces the manuscript prompts).
+_BLIND = {"on": False}
+
+
+def set_blind_retrieval(on: bool) -> None:
+    _BLIND["on"] = bool(on)
+
+
+def _present(chunk: str) -> str:
+    if not _BLIND["on"]:
+        return chunk
+    lines = chunk.split("\n", 1)
+    if lines and lines[0].startswith("[") and len(lines) > 1:
+        return lines[1].strip()
+    return chunk
+
+
+_HDR = re.compile(r"\[[^\]\n]{0,240}\]\s*")
+
+
+def _present_block(text: str) -> str:
+    """Filler refs are pre-concatenated pools that may contain headers mid-text."""
+    return _HDR.sub("", text).strip() if _BLIND["on"] else text
+
+
+def _label(top_k, fidelity) -> str:
+    if _BLIND["on"]:
+        return "Retrieved references:"
+    return f"Retrieved references (top-{top_k}, fidelity={fidelity}):"
+
+
 def open_retrieval_log(path) -> None:
     close_retrieval_log()
     _RETR_SINK["fh"] = open(path, "a", encoding="utf-8")
@@ -221,25 +256,25 @@ class RAGSource(KnowledgeSource):
                     if kind == "relevant":
                         hits.append({"chunk_id": int(k_), "source": self.sources[k_], "kind": "relevant",
                                      "stage": self.stages[k_], "score": round(sc, 4)})
-                        refs.append(self.chunks[k_][: self.inject_chars])
+                        refs.append(_present(self.chunks[k_])[: self.inject_chars])
                     else:
                         hits.append({"chunk_id": int(k_), "source": self.dsources[k_], "kind": "distractor",
                                      "score": round(sc, 4)})
-                        refs.append(self.dchunks[k_][: self.inject_chars])
+                        refs.append(_present(self.dchunks[k_])[: self.inject_chars])
             else:
                 idx = sorted(pool, key=lambda i: -sims[i])[:n_main]
                 hits += [{"chunk_id": int(i), "source": self.sources[i], "kind": "relevant",
                           "stage": self.stages[i], "score": round(float(sims[i]), 4)} for i in idx]
-                refs += [self.chunks[i][: self.inject_chars] for i in idx]
+                refs += [_present(self.chunks[i])[: self.inject_chars] for i in idx]
                 if n_dist > 0 and self.dmat is not None:
                     didx = np.argsort(-(self.dmat @ q))[:n_dist]
                     hits += [{"chunk_id": int(i), "source": self.dsources[i], "kind": "distractor",
                               "score": round(float((self.dmat @ q)[i]), 4)} for i in didx]
-                    refs += [self.dchunks[i][: self.inject_chars] for i in didx]
+                    refs += [_present(self.dchunks[i])[: self.inject_chars] for i in didx]
             self.last_hits = hits
             _emit_retrieval(self.fidelity, query, hits)
             ctx = "\n".join(f"[ref] {r}" for r in refs)
-            return f"{prompt}\n\nRetrieved references (top-{self.top_k}, fidelity={self.fidelity}):\n{ctx}"
+            return f"{prompt}\n\n{_label(self.top_k, self.fidelity)}\n{ctx}"
         except Exception as e:
             log.warning("rag augment failed (%s) -> no-op", str(e)[:100]); return prompt
 
@@ -284,8 +319,8 @@ class FillerSource(KnowledgeSource):
             if len(seg) < per_ref:
                 seg = (seg + "  " + pool)[: per_ref]
             refs.append(seg.strip())
-        ctx = "\n".join(f"[ref] {r}" for r in refs)
-        return f"{prompt}\n\nRetrieved references (top-{self.top_k}, fidelity=filler):\n{ctx}"
+        ctx = "\n".join(f"[ref] {_present_block(r)}" for r in refs)
+        return f"{prompt}\n\n{_label(self.top_k, 'filler')}\n{ctx}"
 
 
 class FidFillerSource(KnowledgeSource):
@@ -321,8 +356,8 @@ class FidFillerSource(KnowledgeSource):
     def augment(self, prompt: str, query: str) -> str:
         if not self.ok:
             return prompt
-        ctx = "\n".join(f"[ref] {r}" for r in self.refs)        # query-INDEPENDENT (relevance=0 by design)
-        return f"{prompt}\n\nRetrieved references (top-{self.top_k}, fidelity=fid_filler):\n{ctx}"
+        ctx = "\n".join(f"[ref] {_present_block(r)}" for r in self.refs)   # query-INDEPENDENT (relevance=0 by design)
+        return f"{prompt}\n\n{_label(self.top_k, 'fid_filler')}\n{ctx}"
 
 
 def make_knowledge(fidelity: str, role: Optional[str] = None, corpus_root: Optional[str] = None,

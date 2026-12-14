@@ -57,15 +57,18 @@ def get_calls() -> list:
     return list(_CALLS)
 
 
-def _record_call(model, ms, data) -> None:
+def _record_call(model, ms, data, fallback: bool = False, error: str = "") -> None:
     try:
         ctx = dict(_LLM_CTX.get())
     except Exception:
         ctx = {}
     d = data or {}
-    _CALLS.append({"model": model, "role": ctx.get("role"), "turn": ctx.get("turn"),
-                   "latency_ms": round(ms, 1),
-                   "prompt_tokens": d.get("prompt_eval_count"), "completion_tokens": d.get("eval_count")})
+    _CALLS.append({"model": model, "role": ctx.get("role"), "subrole": ctx.get("subrole"),
+                   "turn": ctx.get("turn"), "latency_ms": round(ms, 1),
+                   "prompt_tokens": d.get("prompt_eval_count"), "completion_tokens": d.get("eval_count"),
+                   # revision (audit C07): every call carries its own success flag + error class,
+                   # so auxiliary-call failures (analyst, reviewer, estimator) are countable.
+                   "fallback": bool(fallback), "error": error})
 
 # ── structured-trace hook (core.observability) ──
 # A single optional callback chat() invokes after every call (success AND fallback) with
@@ -159,6 +162,7 @@ class LLMClient:
             payload["format"] = format
         t0 = time.time()
         raw = ""
+        recorded = False
         try:
             session = await self._ensure(timeout)
             async with session.post(self._url, json=payload) as resp:
@@ -167,6 +171,7 @@ class LLMClient:
             raw = (data.get("message") or {}).get("content", "") or ""
             ms = (time.time() - t0) * 1000.0
             _record_call(model, ms, data)            # token/latency instrumentation
+            recorded = True
             if not parse_json:
                 _emit_io(model, system, user, raw, ms, False, options)
                 _emit_trace(model, system, user, raw, None, ms, False, data, options)
@@ -179,7 +184,11 @@ class LLMClient:
             return {**parsed, "_fallback": False, "_latency_ms": round(ms, 1), "_raw": raw}
         except Exception as e:  # network / HTTP / JSON / empty — surface as fallback
             ms = (time.time() - t0) * 1000.0
-            _record_call(model, ms, None)            # count fallback calls (latency only)
+            err = type(e).__name__
+            if recorded and _CALLS:                  # transport ok, parse failed: mark that call
+                _CALLS[-1]["fallback"] = True; _CALLS[-1]["error"] = err
+            else:
+                _record_call(model, ms, None, fallback=True, error=err)
             _emit_io(model, system, user, raw, ms, True, options)
             _emit_trace(model, system, user, raw, None, ms, True, None, options)
             return {"_fallback": True, "_error": f"{type(e).__name__}: {str(e)[:160]}",

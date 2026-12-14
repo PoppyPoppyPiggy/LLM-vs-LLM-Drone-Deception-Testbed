@@ -34,13 +34,24 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
                       max_turns: int, seed: int = 0, routing: str = "sweep",
                       defender_structure: str = "single",
                       deception_mode: str = "visible",
-                      consequence_aware: bool = False, consequence_gain: float = 0.3) -> Dict[str, Any]:
+                      consequence_aware: bool = False, consequence_gain: float = 0.3,
+                      rev: Dict[str, Any] = None) -> Dict[str, Any]:
     """`attacker`: object with async select_action(obs) + update_after_response (single or multi team).
     `deceivers`: {real_node_id -> deceiver} for HONEY nodes (single TacticalDefender or MultiRoleDefender;
         same select_action(ctx) interface).
     `make_observer`: zero-arg factory returning a fresh observer (mu_init from config).
     `routing`: 'sweep' (fixed order) | 'belief' (re-pick highest-b^A unresolved target each turn).
-    `defender_structure`: reported in the summary (reasoning-decomposition label only)."""
+    `defender_structure`: reported in the summary (reasoning-decomposition label only).
+    `rev`: TIIS revision knobs; None/empty reproduces the submitted manuscript exactly.
+        terminate_on_mu       (True)  : end a visit when estimator mu < ident_thresh. False in open loop.
+        terminate_on_suspicion(True)  : end a visit when cue suspicion >= ident_suspicion.
+        cue_weight_scale      (1.0)   : multiply every cue weight (sensitivity, Reviewer 2 comment 3).
+        cue_once_per_visit    (False) : a cue name counts once per target visit (comment 11, Eq. 3)."""
+    rev = dict(rev or {})
+    term_mu = bool(rev.get("terminate_on_mu", True))
+    term_susp = bool(rev.get("terminate_on_suspicion", True))
+    cue_scale = float(rev.get("cue_weight_scale", 1.0))
+    cue_once = bool(rev.get("cue_once_per_visit", False))
     atk_id = net.attackers()[0].node_id
     reach_nodes = net.reachable_drones(atk_id)
     # deterministic board: SORT before the seeded shuffle (same seed -> same opaque mapping)
@@ -52,7 +63,8 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
 
     observers = {oid: make_observer() for oid in order}
     st = {oid: {"sunk": 0.0, "intel_val": 0.0, "breach": 0.0, "susp": 0.0,
-                "inject": 0, "rounds": 0, "resolved": None} for oid in order}
+                "inject": 0, "rounds": 0, "resolved": None, "assessed": 0,
+                "cues_seen": set(), "first_honey_turn": None} for oid in order}
     trace: List[Dict[str, Any]] = []
     fb_atk = fb_def = calls = 0
     breach_thresh = thresholds["breach_thresh"]
@@ -95,12 +107,18 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
             fb_atk += 1
         path = net.route(atk_id, rid); hops = (len(path) - 1) if path else None
 
+        judg = a.get("judgment")
+        if judg == "honey" and s["first_honey_turn"] is None:
+            s["first_honey_turn"] = turn
+        extra = {"judgment": judg, "p_honey": a.get("p_honey"),
+                 "atk_fallback": bool(a.get("_fallback")),
+                 "atk_aux_fallback": bool((a.get("_roles") or {}).get("analyst_fallback", False))}
         if a_idx == 6:                                       # disengage -> abandon this target
             s["resolved"] = "abandoned"; ti += 1
             trace.append({"turn": turn, "target": oid, "action": a_name, "reached": True,
                           "hops": hops, "mu_real": round(observers[oid].mu_real, 3),
                           "b_real": a.get("belief_real"), "suspicion": round(s["susp"], 3),
-                          "intel_delta": {}, "tells": [], "outcome": "disengage"})
+                          "intel_delta": {}, "tells": [], "outcome": "disengage", **extra})
             continue
         s["sunk"] += ATTACKER_SKILL_COSTS[a_idx]
         if a_idx == 1:
@@ -122,9 +140,16 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
             if d.get("_fallback"):
                 fb_def += 1
             dec_skill = d.get("skill_idx")     # (B) log deceiver skill for deception_quality metric
+            _roles = d.get("_roles") or {}
+            extra.update({"def_proposed": _roles.get("orchestrator_skill", dec_skill),
+                          "def_revised": bool(_roles.get("checker_revised", False)),
+                          "def_fallback": bool(d.get("_fallback")),
+                          "def_aux_fallback": bool(_roles.get("checker_fallback", False))})
             resp = surface.honey_response(a_name, d["name"])
             intel_delta = resp.get("intel", {})
             flags = resp.get("flags", []) if deception_mode == "visible" else []   # C3 conceals tells
+            if cue_scale != 1.0:
+                flags = [(n, min(1.0, w * cue_scale)) for n, w in flags]
             turn_intel = _intel_value(intel_delta); s["intel_val"] += turn_intel
         else:                          # real node, OR honey-dummy under deception=none (C1): hardened
             dec_skill = None
@@ -147,12 +172,23 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
         # 4. observer scores the wire only
         set_llm_context(turn=turn, role="observer")
         mu, _sig = await observers[oid].observe(a_name, wire, intel_delta)
+        s["assessed"] += 1
+        extra.update({"obs_p": getattr(observers[oid], "last_obs", None),
+                      "obs_conf": getattr(observers[oid], "last_conf", None),
+                      "obs_fallback": bool(getattr(observers[oid], "last_fallback", False)),
+                      "wire": wire})
         # 5. suspicion (per target, saturating)
-        s["susp"] = suspicion.apply_flags(s["susp"], flags)
+        if cue_once:                       # revision: repeated cue name counts once per visit
+            susp_flags = [f for f in flags if f[0] not in s["cues_seen"]]
+            s["cues_seen"].update(f[0] for f in flags)
+        else:
+            susp_flags = flags
+        s["susp"] = suspicion.apply_flags(s["susp"], susp_flags)
         # 6. attacker belief update (convex, fed by observer mu)
         if hasattr(attacker, "update_after_response"):
             attacker.update_after_response(oid, a_idx, mu, obs_confidence,
-                                           intel_delta=intel_delta, productive_value=turn_intel)
+                                           intel_delta=intel_delta, productive_value=turn_intel,
+                                           wire=wire)
 
         # #F2 CONSEQUENCE channel (A: applied AFTER the wire/observer update so it is NOT overwritten
         # by the observer μ each turn — the wash-out bug). A consequence-aware attacker reads whether
@@ -169,7 +205,8 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
         outcome = "engage"
         if not is_honey and s["breach"] >= breach_thresh:
             s["resolved"] = "breached"; outcome = "breached"; ti += 1
-        elif s["susp"] >= ident_susp or observers[oid].mu_real < ident_thresh:
+        elif ((term_susp and s["susp"] >= ident_susp)
+              or (term_mu and observers[oid].mu_real < ident_thresh)):
             s["resolved"] = "identified"; outcome = "identified"; ti += 1
 
         trace.append({"turn": turn, "target": oid, "action": a_name, "reached": True,
@@ -177,13 +214,18 @@ async def run_episode(net, attacker, deceivers: Dict[str, Any], make_observer,
                       "tells": [f[0] for f in flags], "mu_real": round(mu, 3),
                       "b_real": a.get("belief_real"), "suspicion": round(s["susp"], 3),
                       "deceiver_skill": dec_skill,    # (B) chosen skill idx (None on real/none-dummy)
-                      "outcome": outcome})
+                      "outcome": outcome, **extra})
 
     eval_sec = {"theta": {oid: net.by_id[real_of[oid]].ntype.value for oid in order},
                 "routing_mode": routing,
                 "per_target": {oid: {"resolved": st[oid]["resolved"], "breach": round(st[oid]["breach"], 1),
                                      "mu_final": round(observers[oid].mu_real, 3),
-                                     "rounds": st[oid]["rounds"]} for oid in order}}
+                                     "rounds": st[oid]["rounds"],
+                                     "n_assessed": st[oid]["assessed"],
+                                     "first_honey_judgment_turn": st[oid]["first_honey_turn"]}
+                             for oid in order},
+                "rev": {"terminate_on_mu": term_mu, "terminate_on_suspicion": term_susp,
+                        "cue_weight_scale": cue_scale, "cue_once_per_visit": cue_once}}
     summary = {"turns": turn, "n_targets_reachable": len(order),
                "fallback_atk": fb_atk, "fallback_def": fb_def,
                "fallback_rate": round((fb_atk + fb_def) / max(1, calls * 2), 3),

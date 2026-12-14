@@ -96,15 +96,32 @@ class MultiAgentAttacker(AttackerTeam):
         recent = ", ".join(ATTACKER_ACTIONS[a] for a in ts["recent"][-5:]) or "(none)"
 
         # ── role 1: RECON ANALYST (separate LLM call, distinct prompt) ──
-        recon_user = (f"target: {tid}\nstage: {stage}\nbelief_real: {ts['b']:.3f}\n"
-                      f"intel: {ts['intel']}\nrecent: {recent}\nAssess real vs honeypot. JSON only.")
+        direct = getattr(inner, "view", "belief") == "direct"
+        if direct:      # revision: analyst judges from the received responses, no testbed belief
+            from core.agents.attacker import DIRECT_ANALYST_SYS
+            recon_sys = DIRECT_ANALYST_SYS
+            recon_user = (f"target: {tid}\nstage: {stage}\nintel: {ts['intel']}\nrecent: {recent}\n"
+                          f"{inner.history_block(tid)}\nJudge real vs honeypot. JSON only.")
+        else:
+            recon_sys = self.recon_sys
+            recon_user = (f"target: {tid}\nstage: {stage}\nbelief_real: {ts['b']:.3f}\n"
+                          f"intel: {ts['intel']}\nrecent: {recent}\nAssess real vs honeypot. JSON only.")
         self.role_calls["recon"] += 1
-        ra = await inner.llm.chat(inner.model, self.recon_sys, recon_user, format="json",
+        from core.llm_client import set_llm_context
+        set_llm_context(subrole="analyst")
+        ra = await inner.llm.chat(inner.model, recon_sys, recon_user, format="json",
                                   temperature=inner.temperature, timeout=inner.timeout, options=opts)
+        set_llm_context(subrole="operator")
         if ra.get("_fallback"):
             self.role_fallbacks["recon"] += 1
         assessment = str(ra.get("assessment", ""))[:160]; lean = str(ra.get("lean", "unsure"))
         stance = str(ra.get("stance", ""))
+        judgment = p_honey = None
+        if direct and not ra.get("_fallback"):
+            from core.agents.attacker import parse_judgment, parse_prob
+            judgment = parse_judgment(ra.get("judgment")); p_honey = parse_prob(ra.get("p_honey"))
+            lean = judgment or "unsure"
+            inner.record_judgment(tid, judgment, p_honey)
 
         # ── role 2: EXPLOIT OPERATOR (separate LLM call) — reuse inner._user for stage-gated RAG ──
         base = inner._user(tid, ts, phase)   # RAG-augmented + stage in query (fix #1)
@@ -126,10 +143,15 @@ class MultiAgentAttacker(AttackerTeam):
                 idx = pidx; reason = str(r.get("reason", ""))[:160]
         ts["recent"].append(idx); ts["recent"] = ts["recent"][-5:]
         self.ttp.append({"stage": stage, "action": ATTACKER_ACTIONS[idx], "lean": lean})   # Reporter
-        return {"action_idx": idx, "name": ATTACKER_ACTIONS[idx], "reason": reason,
-                "_fallback": fb, "_latency_ms": r.get("_latency_ms"),
-                "belief_real": round(ts["b"], 4), "subagent": "exploit",
-                "_roles": {"recon_lean": lean, "calls_per_turn": 2}}
+        set_llm_context(subrole=None)
+        out = {"action_idx": idx, "name": ATTACKER_ACTIONS[idx], "reason": reason,
+               "_fallback": fb, "_latency_ms": r.get("_latency_ms"),
+               "belief_real": round(ts["b"], 4), "subagent": "exploit",
+               "_roles": {"recon_lean": lean, "calls_per_turn": 2,
+                          "analyst_fallback": bool(ra.get("_fallback"))}}
+        if direct:
+            out["judgment"] = judgment; out["p_honey"] = p_honey
+        return out
 
     def update_after_response(self, *a, **k):
         self.inner.update_after_response(*a, **k)

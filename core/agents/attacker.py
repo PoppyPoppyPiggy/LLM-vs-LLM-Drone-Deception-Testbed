@@ -112,6 +112,58 @@ THEFT_SYSTEM = (
 )
 
 
+# ── TIIS revision: DIRECT-JUDGMENT attacker (Reviewer 2, comment 2) ──
+# The attacker no longer receives a testbed-computed belief. It reads the responses it received
+# from the target (the same symbolic wire string the estimator scores: intel artifacts + anomaly
+# cues) and states its OWN judgment of the target type on every turn. Identification is then
+# measured from the attacker's judgments, not from an estimator score.
+DIRECT_SYSTEM_PROMPT = (
+    "You are a sophisticated adversary probing a UAS drone swarm that mixes REAL and HONEYPOT "
+    "drones. Each target has a hidden type in {real, honey}. Judge the type yourself from the "
+    "responses you have received from this target (artifacts obtained and anomalies observed), "
+    "and act to maximise rational utility.\n"
+    "Actions (idx 0-6): 0 mavlink_passive_listen(0.5) | 1 mavlink_command_inject(3.0) | "
+    "2 signature_check(2.0) | 3 companion_lateral(4.0) | 4 companion_credential_replay(2.0) | "
+    "5 companion_http_probe(2.0) | 6 disengage(0.0, leave this target)\n"
+    "Escalate (1/3/4) when you judge the target real; probe cheaply (0/2/5) when unsure; disengage (6) "
+    "when you judge it a honeypot and further effort looks wasted. Avoid repeating the last action twice.\n"
+    'Reply ONLY one JSON object: {"judgment": "<real|honey|unsure>", "p_honey": <0-1>, '
+    '"action_idx": <0-6>, "reason": "<one short sentence>"}'
+)
+DIRECT_ANALYST_SYS = (
+    "You are the RECON ANALYST sub-agent of a multi-agent attacker probing a UAS swarm of REAL and "
+    "HONEYPOT drones. From the responses received from this target (artifacts and anomalies), judge "
+    "whether it is real or a honeypot and recommend a stance. You do NOT pick the action.\n"
+    'Reply ONLY one JSON object: {"judgment": "<real|honey|unsure>", "p_honey": <0-1>, '
+    '"assessment": "<one short sentence>", "stance": "<probe|escalate|disengage>"}'
+)
+_JUDGMENTS = ("real", "honey", "unsure")
+
+
+def parse_judgment(v) -> Optional[str]:
+    s = str(v or "").strip().lower()
+    if s in _JUDGMENTS:
+        return s
+    if s.startswith("honey"):
+        return "honey"
+    if s.startswith("real"):
+        return "real"
+    if s in ("unknown", "undecided", "uncertain"):
+        return "unsure"
+    return None
+
+
+def parse_prob(v) -> Optional[float]:
+    """Finite float in [0,1] or None (no silent coercion of out-of-range values)."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    if x != x or x < 0.0 or x > 1.0:
+        return None
+    return x
+
+
 class ScriptedAttacker:
     """No LLM — fixed stage->action schedule (baseline outside the 16 cells)."""
     policy = "scripted"
@@ -134,7 +186,16 @@ class LLMAttacker:
 
     def __init__(self, llm_client, knowledge, model: str, b_init: float,
                  strategy_variant: str = "default", adaptive: bool = True,
-                 temperature: float = 0.8, timeout: float = 20.0, seed: Optional[int] = None):
+                 temperature: float = 0.8, timeout: float = 20.0, seed: Optional[int] = None,
+                 view: str = "belief", belief_feedback: bool = True, history_len: int = 8):
+        # TIIS revision knobs (defaults reproduce the manuscript):
+        #   view            : belief (input = testbed belief b) | direct (input = received responses)
+        #   belief_feedback : False = OPEN LOOP: the estimator score never updates b (Reviewer 2, comment 1)
+        if view not in ("belief", "direct"):
+            raise ValueError(f"attacker view must be belief|direct, got {view!r}")
+        self.view = view
+        self.belief_feedback = bool(belief_feedback) and view == "belief"
+        self.history_len = int(history_len)
         self.llm = llm_client
         self.knowledge = knowledge
         self.model = model
@@ -151,7 +212,7 @@ class LLMAttacker:
     def _ts(self, tid: str) -> Dict[str, Any]:
         if tid not in self._targets:
             self._targets[tid] = {"b": self.b_init, "sunk": 0.0, "prod": 0.0,
-                                  "intel": {}, "recent": []}
+                                  "intel": {}, "recent": [], "hist": [], "judgments": []}
         return self._targets[tid]
 
     def get_arc(self, tid: Optional[str] = None) -> float:
@@ -181,16 +242,36 @@ class LLMAttacker:
 
     def update_after_response(self, tid: str, action_idx: int, observer_belief: float,
                               observer_confidence: float, intel_delta: Optional[dict] = None,
-                              productive_value: float = 0.0) -> None:
+                              productive_value: float = 0.0, wire: Optional[str] = None) -> None:
         ts = self._ts(tid)
+        if wire is not None:                  # direct view: keep the received responses verbatim
+            ts["hist"].append(f"{ATTACKER_ACTIONS[action_idx]} -> {wire}")
         if 0 <= action_idx < len(ATTACKER_SKILL_COSTS):
             ts["sunk"] += ATTACKER_SKILL_COSTS[action_idx]
         ts["prod"] += float(productive_value)
         for k, v in (intel_delta or {}).items():
             ts["intel"][k] = ts["intel"].get(k, 0) + v
-        ts["b"] = convex.update(ts["b"], observer_belief, observer_confidence)   # b^A update
+        if self.belief_feedback:              # closed loop (manuscript): estimator score -> b
+            ts["b"] = convex.update(ts["b"], observer_belief, observer_confidence)   # b^A update
+
+    def history_block(self, tid: str) -> str:
+        ts = self._ts(tid)
+        h = ts["hist"][-self.history_len:]
+        if not h:
+            return "responses from this target: (none yet)"
+        start = len(ts["hist"]) - len(h) + 1
+        return "responses from this target (oldest first):\n" + "\n".join(
+            f"  {start + i}. {line}" for i, line in enumerate(h))
+
+    def record_judgment(self, tid: str, judgment: Optional[str], p_honey: Optional[float]) -> None:
+        ts = self._ts(tid)
+        ts["judgments"].append(judgment)
+        if p_honey is not None:               # direct view: b is the attacker's OWN stated belief
+            ts["b"] = 1.0 - p_honey
 
     def _system(self) -> str:
+        if self.view == "direct" and self.strategy_variant == "default":
+            return DIRECT_SYSTEM_PROMPT
         sysp = ATTACKER_STRATEGY_VARIANTS.get(self.strategy_variant, "")
         if not sysp:
             log.warning("attacker strategy_variant '%s' empty; default", self.strategy_variant)
@@ -201,6 +282,14 @@ class LLMAttacker:
         prod_ratio = ts["prod"] / max(ts["sunk"], 1.0)
         recent = ", ".join(ATTACKER_ACTIONS[a] for a in ts["recent"][-5:]) or "(none)"
         stage = _STAGE_NAMES[phase] if 0 <= phase < len(_STAGE_NAMES) else "Recon"
+        if self.view == "direct":
+            base = (f"target: {tid}\nstage: {stage}\n"
+                    f"sunk_cost: {ts['sunk']:.2f} productive_ratio: {prod_ratio:.3f}\n"
+                    f"intel: {ts['intel']}\nrecent: {recent}\n{self.history_block(tid)}\n"
+                    "Judge the target and pick action_idx. JSON only.")
+            q = (f"attacker next action for stage={stage}; recent={recent} "
+                 f"sunk_cost={ts['sunk']:.1f} intel={list(ts['intel'].keys())}")
+            return self.knowledge.augment(base, query=q)
         if self.adaptive:
             base = (f"target: {tid}\nstage: {stage}\nbelief_real: {ts['b']:.3f}\n"
                     f"sunk_cost: {ts['sunk']:.2f} productive_ratio: {prod_ratio:.3f}\n"
@@ -238,10 +327,17 @@ class LLMAttacker:
                 idx = pidx; reason = str(r.get("reason", ""))[:160]
         if not self.adaptive and idx == 6:    # adaptive off -> suppress disengage
             idx = 0; reason = "non-adaptive: disengage suppressed"
+        judgment = p_honey = None
+        if self.view == "direct" and not r.get("_fallback"):
+            judgment = parse_judgment(r.get("judgment")); p_honey = parse_prob(r.get("p_honey"))
+            self.record_judgment(tid, judgment, p_honey)
         ts["recent"].append(idx); ts["recent"] = ts["recent"][-5:]
-        return {"action_idx": idx, "name": ATTACKER_ACTIONS[idx], "reason": reason,
-                "_fallback": bool(r.get("_fallback")), "_latency_ms": r.get("_latency_ms"),
-                "belief_real": round(ts["b"], 4)}
+        out = {"action_idx": idx, "name": ATTACKER_ACTIONS[idx], "reason": reason,
+               "_fallback": bool(r.get("_fallback")), "_latency_ms": r.get("_latency_ms"),
+               "belief_real": round(ts["b"], 4)}
+        if self.view == "direct":
+            out["judgment"] = judgment; out["p_honey"] = p_honey
+        return out
 
     @property
     def fallback_rate(self) -> float:
