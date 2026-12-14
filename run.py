@@ -6,7 +6,8 @@ Knobs (attacker capacity, single/multi structure per side, retrieval fidelity/co
 on the command line; see README.md.
 """
 from __future__ import annotations
-import argparse, asyncio, copy, csv, hashlib, json
+import argparse
+import os, asyncio, copy, csv, hashlib, json
 from pathlib import Path
 
 import yaml
@@ -194,6 +195,8 @@ def main():
     ap.add_argument("--temp-observer", type=float, default=None)
     ap.add_argument("--model-observer", default=None, help="override estimator model")
     ap.add_argument("--model-deceiver", default=None)
+    ap.add_argument("--ollama-url", default=None,
+                    help="Ollama base URL for chat and embeddings (default: config, or $TIIS_OLLAMA_URL)")
     ap.add_argument("--io-log", action="store_true", help="write every prompt/response to llm_io.jsonl")
     ap.add_argument("--deception", default=None,
                     choices=["none", "visible", "concealed", "on", "off"],
@@ -273,6 +276,10 @@ def main():
         v = getattr(a, flag)
         if v is not None:
             cfg["models"]["gen"][key] = v
+    url = a.ollama_url or os.environ.get("TIIS_OLLAMA_URL")
+    if url:                                   # recorded in config_used.yaml; no effect on conditions
+        cfg["models"]["ollama_url"] = url
+        cfg["models"]["embed_url"] = url
     if a.model_observer:
         cfg["models"]["roles"]["observer"] = a.model_observer
     if a.model_deceiver:

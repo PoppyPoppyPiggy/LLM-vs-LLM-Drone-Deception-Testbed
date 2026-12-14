@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
@@ -119,7 +120,7 @@ def main(argv=None):
     ap.add_argument("--merge-x2", action="store_true")
     ap.add_argument("--max-traces", type=int, default=None)
     ap.add_argument("--model", default="qwen2.5:7b")
-    ap.add_argument("--url", default="http://localhost:11434")
+    ap.add_argument("--url", default=os.environ.get("TIIS_OLLAMA_URL", "http://localhost:11434"))
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--mask-cues", action="store_true")
