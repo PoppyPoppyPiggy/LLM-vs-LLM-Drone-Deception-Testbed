@@ -4,3 +4,4 @@ __pycache__/
 corpus/.cache/
 results_revision/
 revision_out/
+.superpowers/
