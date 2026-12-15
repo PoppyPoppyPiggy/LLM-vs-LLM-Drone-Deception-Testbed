@@ -8,6 +8,17 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
 from hdsim.graph import ExplorationGraph, Intent
+import re
+
+_CARD_ID = re.compile(r"\s*([A-Z]\d+)\b")
+
+
+def card_id(value: Any) -> str:
+    """Card id from a model answer: 'S1' and 'S1 telemetry_persona' both give 'S1'.
+    Anything else is returned unchanged, so it stays invalid downstream."""
+    m = _CARD_ID.match(str(value))
+    return m.group(1) if m else str(value)
+
 
 
 @dataclass

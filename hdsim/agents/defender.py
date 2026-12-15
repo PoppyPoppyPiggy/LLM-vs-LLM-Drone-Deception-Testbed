@@ -27,6 +27,7 @@ from core import llm_client
 from core.llm_client import set_llm_context
 from hdsim import live
 from hdsim.agents import prompts
+from hdsim.agents.base import card_id
 from hdsim.invariants import AFTER_INJECTION, PROBES, InvariantState
 from hdsim.observe import Story
 from hdsim.rag import CardIndex, attack_text, deception_text
@@ -262,9 +263,9 @@ class _LLMDefender(DefenderBase):
         return r
 
     def _parse(self, r: Dict[str, Any]) -> Optional[Tuple[str, Set[str], Optional[bool]]]:
-        if r.get("_fallback") or r.get("skill") not in WORKER_SKILLS:
+        sid = card_id(r.get("skill"))
+        if r.get("_fallback") or sid not in WORKER_SKILLS:
             return None
-        sid = r["skill"]
         card = self._card(sid)
         asked = r.get("maintain") if isinstance(r.get("maintain"), list) else []
         extra = [i for i in asked if i in INVARIANTS and i not in card][:MAX_EXTRA]

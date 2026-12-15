@@ -21,7 +21,7 @@ from core.llm_client import set_llm_context
 from hdsim import live
 from hdsim.agents import prompts
 from hdsim.analysis import features, oddness
-from hdsim.agents.base import Blackboard, Decision
+from hdsim.agents.base import Blackboard, Decision, card_id
 from hdsim.graph import ExplorationGraph, Goal, Intent
 from hdsim.rag import CardIndex, attack_text
 from hdsim.skills.catalog import AttackSkill, load_attack_skills
@@ -291,7 +291,7 @@ class _LLMPlanner:
             if not isinstance(it, dict):
                 o.stats["invalid_intents"] += 1
                 continue
-            pair = (str(it.get("skill")), str(it.get("target")))
+            pair = (card_id(it.get("skill")), str(it.get("target")).strip())
             if pair not in fset or len(out) >= self.k:
                 o.stats["invalid_intents"] += 1
                 continue
@@ -312,7 +312,7 @@ class _LLMWorker:
         if r.get("_fallback"):
             o.stats["worker_fallback"] += 1
             return Decision(intent.skill_id, intent.target, None, "bad json", fallback=True)
-        pair = (str(r.get("skill")), str(r.get("target")))
+        pair = (card_id(r.get("skill")), str(r.get("target")).strip())
         if pair not in set(frontier):
             o.stats["worker_fallback"] += 1
             return Decision(intent.skill_id, intent.target, None, f"invalid choice {pair}", fallback=True)

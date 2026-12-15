@@ -173,7 +173,7 @@ class LLMClient:
             payload["format"] = format
         if _THINK["mode"] is not None:
             payload["think"] = _THINK["mode"]
-        t0 = time.time()
+        t0 = time.perf_counter()               # monotonic: wall-clock corrections must not skew latency
         raw = ""
         recorded = False
         try:
@@ -182,7 +182,7 @@ class LLMClient:
                 resp.raise_for_status()
                 data = await resp.json()
             raw = (data.get("message") or {}).get("content", "") or ""
-            ms = (time.time() - t0) * 1000.0
+            ms = (time.perf_counter() - t0) * 1000.0
             _record_call(model, ms, data)            # token/latency instrumentation
             recorded = True
             if not parse_json:
@@ -196,7 +196,7 @@ class LLMClient:
             _emit_trace(model, system, user, raw, parsed, ms, False, data, options)
             return {**parsed, "_fallback": False, "_latency_ms": round(ms, 1), "_raw": raw}
         except Exception as e:  # network / HTTP / JSON / empty — surface as fallback
-            ms = (time.time() - t0) * 1000.0
+            ms = (time.perf_counter() - t0) * 1000.0
             err = type(e).__name__
             if recorded and _CALLS:                  # transport ok, parse failed: mark that call
                 _CALLS[-1]["fallback"] = True; _CALLS[-1]["error"] = err

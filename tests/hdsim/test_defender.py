@@ -147,6 +147,13 @@ class DefenderTest(unittest.TestCase):
         self.assertEqual(sid, "S5")
         self.assertEqual(len(keep - set(DS["S5"].invariants)), MAX_EXTRA)
 
+    def test_card_id_followed_by_its_name_is_accepted(self):
+        w, a, _ = honey_pair()
+        d = LLMSingle(llm=FakeLLM(script=[{"skill": "S1 telemetry_persona", "maintain": []},
+                                          {"skill": "S12x", "maintain": []}]), model="m")
+        self.assertEqual(run(d.respond(a, SK["I8"], 1.0))[0], "S1")
+        self.assertEqual(run(d.respond(a, SK["I8"], 2.0)), (None, set()))   # no word boundary: invalid
+
     def test_llm_invalid_answer_falls_back(self):
         w, a, _ = honey_pair()
         d = LLMSingle(llm=FakeLLM(script=[{"skill": "S99", "maintain": []}, None]), model="m")
