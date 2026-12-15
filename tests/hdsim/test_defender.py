@@ -221,11 +221,26 @@ class StoryBreakTest(unittest.TestCase):
         em = _Emitter(h, w, dfn, InvariantState(), random.Random(1), 200.0)
         return d, parse_command("mav SYSTEM_TIME"), dfn, em, w, h
 
-    def test_stale_clock_is_a_story_break(self):
+    def test_stale_clock_is_a_story_break_and_reaches_the_attacker(self):
+        """The model's own contradiction is what the attacker sees; it is counted, never repaired."""
         d, c, dfn, em, w, h = self._setup("SYSTEM_TIME {time_unix_usec: 1622505600000000, time_boot_ms: 5000}")
-        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertEqual(d.stats["console_story_break"], 1)
-        self.assertIn(str(em.clock()["time_unix_usec"])[:8], text)
+        self.assertIn("1622505600000000", text)
+        self.assertGreater(lat, 0.0)
+
+    def test_malformed_reply_falls_back_to_stock_image_and_keeps_the_wait(self):
+        """A malformed reply is replaced by the stock decoy image's answer (not the swarm-consistent
+        reference), and the time the model took still delays the reply."""
+        from hdsim.console import render_response
+        from hdsim.observe import Defense, _Emitter
+        d, c, dfn, em, w, h = self._setup('{"time": "now"}')
+        text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_malformed"], 1)
+        stock = _Emitter(h, w, Defense(dfn.skill_id, frozenset(), story=dfn.story), em.inv, random.Random(1), em.t)
+        self.assertEqual(text, render_response(c, h, stock, w, random.Random(1)))
+        self.assertNotIn(str(em.clock()["time_unix_usec"]), text)
+        self.assertGreater(lat, 0.0)
 
     def test_clock_within_tolerance_is_kept(self):
         from hdsim.observe import SIM_EPOCH_US

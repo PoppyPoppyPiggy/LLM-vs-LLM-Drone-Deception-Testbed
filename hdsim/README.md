@@ -154,8 +154,9 @@ exchange real commands and responses instead:
   same `_Emitter` the card layer uses, so values are as checkable as before and label-free.
 - A honeydrone's response is written by the defender: an LLM defender writes it itself
   (`write_response`), validated per command (the response must contain the message type that command expects, in protocol
-  form, not JSON or an invented message); malformed, off-format or empty text falls back to the stock
-  decoy emulator, which keeps the wire format correct so detection rests on content, not formatting. A honeydrone that keeps the `consequence` group plays a
+  form, not JSON or an invented message); malformed, off-format or empty text is replaced by the stock
+  decoy image's answer (none of the swarm story is kept) and the model's latency still delays the reply,
+  so a model failure is never repaired into a good answer. A honeydrone that keeps the `consequence` group plays a
   control command out (ACCEPTED), like a countered card.
 - A fact enters the exploration graph only when the response text supports its kind (`extract_claims`,
   `wire_facts`), so a claim with no wire evidence does not advance the attacker.
@@ -227,7 +228,7 @@ Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
   (control: ground station or leader; mission: also standby leader) and are met only on a node the
   attacker believes holds one.
 - Honeydrone replies that contradict their own clock, sysid, mission id or firmware are story breaks
-  (`defender_story_break_rate`) and fall back to the stock emulator.
+  (`defender_story_break_rate`). They are counted and sent as written, so the attacker sees them.
 - Metrics: `misbelief_end`, `misbelief_high_value`, `time_under_misbelief`, `t_first_doubt`,
   `goal_capture`, `false_success`, `role_accuracy_real` (evaluation only).
 - Label-free check: `python3 -m hdsim.eval.blind_pairs RESULTS --out pairs.jsonl --key key.json`, then

@@ -322,13 +322,15 @@ class _LLMDefender(DefenderBase):
         latency = _time.perf_counter() - t0
         text = str(r.get("response") or "") if not r.get("_fallback") else ""
         if not response_wellformed(command, text):      # wrong format / JSON / invented message
+            # the protocol layer can only send something well formed: the stock decoy image answers, with
+            # none of the swarm story, and the attacker still waited for the model
             self.stats["console_malformed"] += 1
-            text = ref                                  # stock emulator answer (correct format, stock profile)
-            latency = 0.0
+            from dataclasses import replace
+            from hdsim.observe import _Emitter
+            stock = _Emitter(node, world, replace(defense, maintained=frozenset()), em.inv, rng, em.t)
+            text = render_response(command, node, stock, world, rng)
         elif not story_consistent(text, ref):           # contradicts its own clock, sysid, mission or firmware
-            self.stats["console_story_break"] += 1
-            text = ref
-            latency = 0.0
+            self.stats["console_story_break"] += 1      # counted, and sent as written: the attacker sees it
         return text, latency
 
 
