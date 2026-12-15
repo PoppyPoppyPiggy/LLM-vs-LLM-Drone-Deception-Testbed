@@ -45,3 +45,13 @@ class Catalog(unittest.TestCase):
         self.assertEqual((s.tactic, s.cost, s.duration_s, s.noise), ("Injection", 3.0, (5.0, 30.0), "medium"))
         self.assertEqual(self.atk["W1"].cost, 4.0)
         self.assertEqual(self.atk["R2"].requires, ())
+
+
+class CardHygieneTest(unittest.TestCase):
+    def test_no_message_fields_or_theta_words_in_intents(self):
+        import re
+        field = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
+        theta = re.compile(r"\b(honey\w*|decoy|real)\b", re.I)
+        for s in load_attack_skills().values():
+            self.assertIsNone(field.search(s.intent), (s.id, s.intent))
+            self.assertIsNone(theta.search(s.intent), (s.id, s.intent))

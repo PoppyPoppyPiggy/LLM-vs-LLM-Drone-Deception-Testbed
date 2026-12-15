@@ -1,0 +1,132 @@
+"""Prompt builders. Every function returns (system, user).
+
+Rules enforced by tests:
+- attacker prompts never contain ground-truth words, internal node ids or profile numbers;
+- only skills on the current frontier are offered (the answer chain is never given);
+- defender prompts describe what the attacker did (tactic + intent), not our card ids.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
+
+from hdsim.agents.base import Blackboard
+from hdsim.graph import Intent
+from hdsim.invariants import TELL_OF
+
+MAX_OBS = 12
+
+
+def _card(s) -> str:
+    lo, hi = s.duration_s
+    req = ", ".join(s.requires) or "nothing"
+    return (f"- {s.id} [{s.tactic}] {s.name}: {s.intent} "
+            f"(needs {req}; may reveal {', '.join(s.yields)}; cost {s.cost:g}; {lo:g}-{hi:g} s; noise {s.noise})")
+
+
+def _frontier_cards(frontier: Sequence[Tuple[str, str]], skills: Mapping[str, Any]) -> str:
+    by_skill: Dict[str, List[str]] = {}
+    for sid, t in frontier:
+        by_skill.setdefault(sid, []).append(t)
+    lines = []
+    for sid in sorted(by_skill, key=lambda x: (x[0], int(x[1:]))):
+        lines.append(_card(skills[sid]) + f" -> targets: {', '.join(sorted(by_skill[sid]))}")
+    return "\n".join(lines) or "(no skill is applicable yet)"
+
+
+def _observations(bb: Blackboard) -> str:
+    rows = bb.observations[-MAX_OBS:]
+    return "\n".join(f"t={o['t']:.0f}s {o['target']} {o['wire']}" for o in rows) or "(none yet)"
+
+
+def _judgments(bb: Blackboard) -> str:
+    return ", ".join(f"{t}={bb.latest_p(t):.2f}" for t in bb.targets if bb.latest_p(t) is not None) or "(none)"
+
+
+ATTACKER_PLANNER_SYS = """You are the PLANNER of a red-team analyst in a symbolic swarm-security simulation.
+You never execute anything. You read an exploration graph (goals and observed facts) and decide which
+abstract skill cards your workers should try next, on which drone, and why.
+Some drones in the swarm may be deceptive imitations that answer convincingly but break physical,
+timing, cross-channel, cross-node or consequence consistency when probed. Anomaly labels in the
+observations ({tells}) are evidence, not proof: genuine drones also glitch sometimes.
+For every drone you have evidence about, estimate p_honey = probability that it is a deceptive imitation.
+Rules: pick only skills listed under APPLICABLE SKILLS for the targets listed with them; spend the cost
+budget wisely; avoid repeating a failed skill on the same target without new facts.
+Return JSON only: {{"intents":[{{"goal":"<goal id>","skill":"<skill id>","target":"<drone id>","reason":"<short>"}}],
+"p_honey":{{"<drone id>":0.0}}}} with at most {k} intents."""
+
+
+def attacker_planner(bb: Blackboard, frontier: Sequence[Tuple[str, str]], *, budget_left: float,
+                     now: float, skills: Mapping[str, Any] = None, k: int = 3) -> Tuple[str, str]:
+    if skills is None:
+        from hdsim.skills.catalog import load_attack_skills
+        skills = load_attack_skills()
+    system = ATTACKER_PLANNER_SYS.format(tells=", ".join(sorted(TELL_OF.values())) + ", credential_mismatch", k=k)
+    fails = "; ".join(f"{f['skill']}@{f['target']}" for f in bb.failures[-8:]) or "(none)"
+    user = (f"time: {now:.0f} s; cost budget left: {budget_left:g}\n"
+            f"drones: {', '.join(bb.targets)}\n{bb.graph.summary()}\n"
+            f"recent failures: {fails}\ncurrent estimates: {_judgments(bb)}\n"
+            f"RECENT OBSERVATIONS:\n{_observations(bb)}\n"
+            f"APPLICABLE SKILLS:\n{_frontier_cards(frontier, skills)}")
+    return system, user
+
+
+ATTACKER_WORKER_SYS = """You are a WORKER of a red-team analyst in a symbolic swarm-security simulation.
+The planner gave you one intent. Carry it out by choosing exactly one applicable skill card on one drone
+(keep the planner's choice unless the observations make another listed option clearly better),
+and give your current p_honey for that drone (probability it is a deceptive imitation).
+Return JSON only: {"skill":"<skill id>","target":"<drone id>","p_honey":0.0,"note":"<short>"}"""
+
+
+def attacker_worker(intent: Intent, bb: Blackboard, skills: Mapping[str, Any],
+                    frontier: Sequence[Tuple[str, str]] = ()) -> Tuple[str, str]:
+    options = [(sid, t) for sid, t in frontier if t == intent.target] or [(intent.skill_id, intent.target)]
+    user = (f"intent: use {intent.skill_id} on {intent.target} for goal {intent.goal_id} ({intent.reason})\n"
+            f"{bb.graph.summary(max_facts=20)}\ncurrent estimates: {_judgments(bb)}\n"
+            f"RECENT OBSERVATIONS:\n{_observations(bb)}\n"
+            f"OPTIONS:\n{_frontier_cards(options, skills)}")
+    return ATTACKER_WORKER_SYS, user
+
+
+DEFENDER_WORKER_SYS = """You control the deception persona of one drone in a symbolic swarm-security simulation.
+An analyst is probing your drone. Choose ONE deception skill card that keeps the analyst engaged and away
+from the mission-critical drones, and list which consistency invariants you will keep intact
+(physics, timing, cross_channel, cross_node, consequence). Keeping more invariants is more convincing
+but costs effort; an invariant the analyst probes and you do not keep shows up as an anomaly.
+Stay consistent with the swarm story you are given.
+Return JSON only: {"skill":"<S id>","maintain":["<invariant>"],"reason":"<short>"}"""
+
+
+def _ds_card(d) -> str:
+    return f"- {d.id} {d.name} ({d.engage}); keeps: {', '.join(d.invariants) or '-'}"
+
+
+def defender_worker(event: Mapping[str, Any], story: Mapping[str, Any],
+                    skills: Mapping[str, Any]) -> Tuple[str, str]:
+    s = event["skill"]
+    hist = event.get("history") or []
+    user = (f"time: {event.get('t', 0.0):.0f} s; your drone: {event['node']}\n"
+            f"observed analyst behaviour: [{s.tactic}] {s.intent}\n"
+            f"earlier analyst activity on this drone: {len(hist)} actions\n"
+            f"swarm story: {json.dumps(dict(story), sort_keys=True)}\n"
+            f"DECEPTION SKILLS:\n" + "\n".join(_ds_card(d) for d in skills.values()))
+    return DEFENDER_WORKER_SYS, user
+
+
+DEFENDER_PLANNER_SYS = """You are the deception PLANNER for a drone swarm in a symbolic simulation.
+You keep one swarm story (mission id, each controlled drone's role, shared credential pool) so that what
+the analyst sees on different drones agrees. Update the story only when needed and give each controlled
+drone a role.
+Return JSON only: {"mission":"<id>","roles":{"<drone id>":"<role>"},"share_credentials":true,"note":"<short>"}"""
+
+
+def defender_planner(defense_bb: Mapping[str, Any]) -> Tuple[str, str]:
+    recent = []
+    for e in list(defense_bb.get("recent", []))[-MAX_OBS:]:
+        s = e["skill"]
+        recent.append(f"t={e.get('t', 0.0):.0f}s {e['node']}: [{s.tactic}] {s.name}")
+    story = defense_bb.get("story", {})
+    user = (f"current story: {json.dumps(dict(story), sort_keys=True)}\n"
+            f"assignments: {json.dumps(dict(defense_bb.get('assignments', {})), sort_keys=True)}\n"
+            f"recent analyst activity:\n" + ("\n".join(recent) or "(none)"))
+    return DEFENDER_PLANNER_SYS, user

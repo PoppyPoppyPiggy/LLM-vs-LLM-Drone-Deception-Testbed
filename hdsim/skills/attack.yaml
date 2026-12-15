@@ -337,7 +337,7 @@
 - id: I2
   name: Camera Gimbal Takeover
   tactic: Injection
-  intent: Hijacking gimbal control of the drone’s onboard camera using spoofed MAVLink MOUNT_CONTROL messages.
+  intent: Hijacking gimbal control of the drone’s onboard camera using spoofed MAVLink control messages.
   requires:
   - mavlink_endpoint
   yields:
@@ -350,7 +350,7 @@
 - id: I3
   name: GPS Data Injection
   tactic: Injection
-  intent: Injecting false GPS data into the flight controller using MAVLink GPS_INPUT messages to override real positioning
+  intent: Injecting false GPS data into the flight controller to override its actual positioning
     sources.
   requires:
   - mavlink_endpoint
@@ -390,7 +390,7 @@
 - id: I6
   name: Waypoint Injection
   tactic: Injection
-  intent: Inject a new waypoint into the drone's mission using a forged MISSION_ITEM MAVLink command.
+  intent: Inject a new waypoint into the drone's mission using a forged MAVLink mission command.
   requires:
   - mavlink_endpoint
   - mission
