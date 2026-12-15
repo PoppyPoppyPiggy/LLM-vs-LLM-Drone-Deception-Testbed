@@ -128,8 +128,15 @@ Metrics (`attack_metrics`): `decoy_assets_exposed`, `t_first_exposure`, `actions
 `intents_on_breadcrumbs`, `fake_goal_reached`, `real_goal_reached`. The honey/real denominators stay
 drone-only (`eval.theta`); decoy assets are listed under `eval.assets` and `eval.exposed`.
 
-The rule defender (first counter in card order) rarely reaches S14, so path shaping shows up with the
-fixed-S14, random and LLM defenders. The dashboard draws the decoy station in an "isolated decoy
+The fixed baselines (rule and random defenders) keep the original cards S1–S12, so their behaviour
+is unchanged; path shaping comes from the fixed-S14 defender and the LLM defenders. The decoy station
+runs a copy of the real ground-station image (same mission ID and link timing), and its breadcrumb
+facts have the same value shape as a real ground station's. Cards X3–X6 draw their vulnerability
+profile from a separate random stream, so profiles of the older cards are unchanged for every seed.
+Fake and real goals count start goals only (c2_control, mission); a goal met on the real ground
+station counts as real. `intents_on_breadcrumbs` follows the exploration-graph lineage from facts that
+point into the decoy network (including the decoy-issued key), and `cost_diversion` counts cost spent
+on decoy assets as diverted. Exposure is off in legacy mode, which visits a fixed list of drones. The dashboard draws the decoy station in an "isolated decoy
 network" box (actual view always, attacker's view after exposure) and the attack-path view puts it
 in the decoy band with the fake goal.
 

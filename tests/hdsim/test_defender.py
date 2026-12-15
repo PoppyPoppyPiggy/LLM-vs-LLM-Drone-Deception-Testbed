@@ -178,3 +178,10 @@ class DefenderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BaselineCardSetTest(unittest.TestCase):
+    def test_rule_and_random_baselines_keep_the_original_twelve_cards(self):
+        from hdsim.agents.defender import BASELINE_SKILLS, _rule_choice
+        self.assertNotIn("S14", BASELINE_SKILLS)
+        self.assertIsNone(_rule_choice(load_deception_skills(), "X2"))

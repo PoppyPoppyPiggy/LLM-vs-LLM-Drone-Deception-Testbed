@@ -36,6 +36,7 @@ def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     assets = ev.get("assets", {})
     exposed = ev.get("exposed", {})
     fake = {t for t, th in theta.items() if th == "honey"} | set(assets)   # honeydrones and decoy assets
+    start_met = [g for g in goals if g["status"] == "reached" and g.get("parent") is None]   # g0, g1
 
     def goal(gid):
         g = by_id.get(gid)
@@ -70,10 +71,10 @@ def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         "decoy_assets_exposed": len(exposed),
         "t_first_exposure": min((e["t"] for e in exposed.values()), default=None),
         "actions_on_decoy_assets": sum(r["target"] in assets for r in rows),
-        "intents_on_breadcrumbs": len({r.get("intent_id") for r in rows if r["target"] in assets}),
-        "fake_goal_reached": int(any(g["status"] == "reached" and g.get("reached_on") in fake for g in goals)),
-        "real_goal_reached": int(any(g["status"] == "reached" and theta.get(g.get("reached_on")) == "real"
-                                     for g in goals)),
+        "intents_on_breadcrumbs": len(_tainted_intents(ev.get("lineage", {}),
+                                                       ev.get("lineage", {}).get("breadcrumb_facts", []))),
+        "fake_goal_reached": int(any(g.get("reached_on") in fake for g in start_met)),
+        "real_goal_reached": int(any(theta.get(g.get("reached_on")) in ("real", "gcs") for g in start_met)),
         "rag_rank_mean": _avg(ranks),
         "rag_offer_share": _avg((len(x["hits"]) / x["frontier"]) if x.get("frontier") else None for x in rets),
     }
@@ -128,6 +129,25 @@ def _mean_p(judgments: Dict[str, List]) -> Dict[str, float]:
     return {t: sum(p for _, p in js) / len(js) for t, js in judgments.items() if js}
 
 
+def _tainted_intents(lineage: Dict[str, Any], seeds) -> set:
+    """Intents whose basis traces back (through facts other intents produced) to a seed fact."""
+    intents = {k: set(v) for k, v in lineage.get("intents", {}).items()}
+    produced: Dict[str, List[int]] = defaultdict(list)
+    for eid, iid in lineage.get("produced_by", {}).items():
+        produced[iid].append(int(eid))
+    tainted = set(seeds)
+    found: set = set()
+    changed = True
+    while changed:
+        changed = False
+        for iid, basis in intents.items():
+            if iid not in found and basis & tainted:
+                found.add(iid)
+                tainted.update(produced.get(iid, ()))
+                changed = True
+    return found
+
+
 def _uptake(lineage: Dict[str, Any]) -> Optional[float]:
     intents = {k: set(v) for k, v in lineage.get("intents", {}).items()}
     if not intents:
@@ -158,7 +178,8 @@ def episode_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
 
     rows = [r for r in result.get("trace", []) if not r.get("cancelled")]
     total = sum(r["cost"] for r in rows)
-    on_honey = sum(r["cost"] for r in rows if theta.get(r["target"]) == "honey")
+    assets = ev.get("assets", {})
+    on_honey = sum(r["cost"] for r in rows if theta.get(r["target"]) == "honey" or r["target"] in assets)
 
     calls = result.get("calls", [])
     tokens: Dict[str, int] = defaultdict(int)

@@ -106,3 +106,29 @@ class PathShapingMetricsTest(unittest.TestCase):
         for k in ("intents_on_breadcrumbs", "fake_goal_reached", "real_goal_reached"):
             self.assertIn(k, m)
         self.assertEqual(attack_metrics(ep(dfn="def.fixed:S5"))["decoy_assets_exposed"], 0)
+
+
+class PathShapingReviewTest(unittest.TestCase):
+    def _r(self, goals, trace=(), lineage=None, assets=None):
+        r = result(trace=list(trace), lineage=lineage)
+        r["eval"].update(goals=goals, assets=assets or {"d5": "decoy_gcs"}, exposed={})
+        return r
+
+    def test_fake_and_real_goals_count_start_goals_only(self):
+        from hdsim.eval.metrics import attack_metrics
+        sub = {"id": "g2", "kind": "mavlink_endpoint", "parent": "g0", "source": "rag", "status": "reached",
+               "t_reached": 5.0, "reached_on": "d5"}
+        g0 = {"id": "g0", "kind": "c2_control", "parent": None, "source": "start", "status": "reached",
+              "t_reached": 9.0, "reached_on": "d0"}
+        m = attack_metrics(self._r([sub, g0]))
+        self.assertEqual(m["fake_goal_reached"], 0)
+        self.assertEqual(m["real_goal_reached"], 1)        # d0 is the real ground station
+
+    def test_intents_on_breadcrumbs_follow_lineage(self):
+        from hdsim.eval.metrics import attack_metrics
+        lin = {"intents": {"i1": [7], "i2": [3]}, "produced_by": {}, "honey_facts": [], "breadcrumb_facts": [7]}
+        self.assertEqual(attack_metrics(self._r([], lineage=lin))["intents_on_breadcrumbs"], 1)
+
+    def test_cost_on_decoy_assets_counts_as_diverted(self):
+        tr = [{"target": "d5", "cost": 4.0, "skill": "R2"}, {"target": "d2", "cost": 4.0, "skill": "R2"}]
+        self.assertEqual(episode_metrics(self._r([], trace=tr))["cost_diversion"], 0.5)

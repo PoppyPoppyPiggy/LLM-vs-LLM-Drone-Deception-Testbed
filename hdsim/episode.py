@@ -72,6 +72,7 @@ class _Episode:
         self.bb = Blackboard(graph=ExplorationGraph(), targets=[v["id"] for v in self.world.public_view()])
         self.inv = {n.id: InvariantState() for n in self.world.all_nodes()}
         self.exposed: Dict[str, Dict[str, Any]] = {}     # decoy asset opaque -> how it was exposed
+        self.breadcrumb_facts: List[int] = []           # event ids of facts that point into the decoy network
         self.eids = itertools.count(1)
         self.trace: List[Dict[str, Any]] = []
         self.queue: List[Intent] = []
@@ -233,7 +234,13 @@ class _Episode:
                 self.first_honey = now
 
     def _expose(self, by: str, skill_id: str, facts: List[Fact]) -> None:
-        """A hidden decoy asset becomes a target once a fact names it (by target or in its value)."""
+        """A hidden decoy asset becomes a target once a fact names it (by target or in its value).
+        Event mode only: the legacy bridge visits a fixed list of drones."""
+        ids = {a.id for a in self.world.assets}
+        names = {a.opaque for a in self.world.assets}
+        for f in facts:
+            if f.target in names or self.world.ledger.origin(str(f.value)) in ids:
+                self.breadcrumb_facts.append(f.event_id)
         for a in self.world.assets:
             if a.opaque in self.exposed:
                 continue
@@ -402,7 +409,6 @@ class _Episode:
                 for f in res["facts"]:
                     self.bb.graph.add_fact(f, intent.id)
                 self._book(target, obs, res["facts"])
-                self._expose(target, sid, res["facts"])
                 action = _LEGACY_OF[sid]
                 wire = action + " -> " + obs.wire.split(" -> ", 1)[-1] if " -> " in obs.wire else f"{action} -> failed"
                 self.bb.observations.append({"t": self.k.now, "target": target, "skill": sid,
@@ -433,7 +439,8 @@ class _Episode:
                 "judgments": {t: [[round(a, 3), round(b, 4)] for a, b in js] for t, js in self.bb.judgments.items()},
                 "lineage": {"intents": {i.id: list(i.basis) for i in self.bb.graph.intents.values()},
                             "produced_by": {str(k): v for k, v in self.bb.graph.produced_by.items()},
-                            "honey_facts": list(self.honey_facts)},
+                            "honey_facts": list(self.honey_facts),
+                            "breadcrumb_facts": list(self.breadcrumb_facts)},
                 "defense_log": list(getattr(self.dfn, "log", [])),
                 "roles": {n.opaque: n.role for n in self.world.nodes},
                 "assets": {a.opaque: a.role for a in self.world.assets},

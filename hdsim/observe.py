@@ -108,7 +108,8 @@ class _Emitter:
     def __init__(self, node: Node, world: World, defense: Optional[Defense], inv: InvariantState,
                  rng: random.Random, now: float):
         self.n, self.w, self.d, self.inv, self.rng, self.t = node, world, defense, inv, rng, now
-        self.honey = node.theta == "honey"
+        # the decoy ground station runs a copy of the real ground-station image (mission, timing)
+        self.honey = node.theta == "honey" and not node.hidden
         self.ground = node.role in ("gcs", "decoy_gcs")
 
     def keeps(self, group: str) -> bool:
@@ -252,5 +253,5 @@ def _breadcrumbs(skill: AttackSkill, world: World, rng: random.Random) -> List[T
     a = world.assets[0]
     if skill.tactic == "Reconnaissance":
         return [("wifi_psk", None, world.ledger.issue("wifi_psk", a.id))]
-    return [("gcs_located", None, _enc({"node": a.opaque, "rssi": round(-70.0 + rng.gauss(0, 3), 1)})),
+    return [("gcs_located", a.opaque, _enc({"ref": f"gcs_located-{rng.randrange(10**6):06d}"})),
             ("mavlink_endpoint", a.opaque, _enc({"sysid": 255}))]

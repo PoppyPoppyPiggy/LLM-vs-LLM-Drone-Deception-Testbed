@@ -114,3 +114,11 @@ class DecoyAssetTest(unittest.TestCase):
         real = next(n for n in w.nodes if n.theta == "real")
         self.assertEqual(w.auth(tok, real, set()), "rejected")
         self.assertEqual(w.auth(tok, w.assets[0], set()), "accepted")
+
+
+class ProfileStabilityTest(unittest.TestCase):
+    def test_swarm_cards_do_not_shift_existing_profiles(self):
+        old = {k: v for k, v in SK.items() if k not in ("X3", "X4", "X5", "X6")}
+        a, b = build_world(10, 0.3, 5, SK), build_world(10, 0.3, 5, old)
+        common = {k: v for k, v in b.profile.items()}
+        self.assertEqual({k: a.profile[k] for k in common}, common)

@@ -108,6 +108,9 @@ class World:
         return [{"id": n.opaque} for n in sorted(self.nodes, key=lambda n: n.opaque)]
 
 
+SWARM_CARDS = frozenset({"X3", "X4", "X5", "X6"})
+
+
 def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
                 honey_roles: Tuple[str, ...] = ("follower",)) -> World:
     """GCS + real leader + followers (two-tier swarm with mesh links and relays, N >= 10)."""
@@ -139,16 +142,18 @@ def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
     for k, idx in enumerate(order):
         nodes[idx].opaque = f"d{k}"
     profile: Dict[Tuple[str, str], float] = {}
+    swarm_rng = random.Random(f"world-swarm-cards:{seed}")   # X3-X6 draw apart, so older profiles stay the same
     for n in nodes:
         weak = set(rng.sample(TACTICS[1:], 2))
         for sid, s in skills.items():
+            r = swarm_rng if sid in SWARM_CARDS else rng
             if n.theta == "gcs":
-                p = rng.uniform(0.2, 0.6) if sid in GCS_SKILLS else 0.0
+                p = r.uniform(0.2, 0.6) if sid in GCS_SKILLS else 0.0
             elif n.theta == "real":
                 if s.tactic == "Reconnaissance":
                     p = RECON_P
                 else:
-                    p = rng.uniform(0.2, 0.6) if s.tactic in weak else 0.05
+                    p = r.uniform(0.2, 0.6) if s.tactic in weak else 0.05
             else:
                 p = 0.0       # honey outcomes are decided by the defender
             profile[(n.id, sid)] = p

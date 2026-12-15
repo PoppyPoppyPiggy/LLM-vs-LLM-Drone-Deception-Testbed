@@ -127,3 +127,9 @@ class PathShapingEpisodeTest(unittest.TestCase):
         from hdsim.agents.defender import WORKER_SKILLS
         self.assertIn("S14", WORKER_SKILLS)
         make("def.fixed:S14", seed=1)
+
+
+class LegacyExposureTest(unittest.TestCase):
+    def test_legacy_mode_does_not_expose_assets(self):
+        r = ep(dfn="def.fixed:S14", mode="legacy")
+        self.assertEqual(r["eval"]["exposed"], {})

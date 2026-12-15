@@ -215,3 +215,26 @@ class BreadcrumbTest(unittest.TestCase):
         tr = [parse_value(v) for k, _, v in obs.facts if k == "telemetry_series"]
         for t in tr:
             self.assertEqual(t["mode"], "ground")
+
+
+class DecoyEmissionTest(unittest.TestCase):
+    """Review fixes: the decoy station runs a copy of the ground-station image, and breadcrumbs use
+    the same value shape a real ground station's facts have."""
+
+    def test_decoy_station_reports_the_swarm_mission_and_real_timing(self):
+        from hdsim.observe import _Emitter
+        w, honey, real = setup(3)
+        em = _Emitter(w.assets[0], w, Defense("S14", frozenset()), InvariantState(), random.Random(1), 10.0)
+        gcs = next(n for n in w.nodes if n.theta == "gcs")
+        ref = _Emitter(gcs, w, None, InvariantState(), random.Random(1), 10.0)
+        self.assertEqual(em.mission()["mission"], w.swarm.mission_id)
+        self.assertEqual(em.delays(), ref.delays())
+
+    def test_breadcrumb_location_has_the_real_value_shape(self):
+        w, honey, real = setup(3)
+        obs = execute(SK["I8"], honey, w, full_graph(w), Defense("S14", frozenset({"cross_node"})),
+                      random.Random(1), now=10.0)
+        loc = [(t, parse_value(v)) for k, t, v in obs.facts if k == "gcs_located"]
+        self.assertEqual(len(loc), 1)
+        self.assertEqual(loc[0][0], w.assets[0].opaque)
+        self.assertEqual(set(loc[0][1]), {"ref"})

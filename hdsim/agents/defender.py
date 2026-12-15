@@ -35,7 +35,8 @@ from hdsim.skills.catalog import INVARIANTS, AttackSkill, load_deception_skills
 from hdsim.world import Node
 
 MAX_EXTRA = 1
-WORKER_SKILLS = tuple(f"S{i}" for i in range(1, 13)) + ("S14",)   # S13 is the swarm planner's role
+BASELINE_SKILLS = tuple(f"S{i}" for i in range(1, 13))   # fixed baselines (rule, random) keep the original cards
+WORKER_SKILLS = BASELINE_SKILLS + ("S14",)                 # LLM workers may also shape paths; S13 is the swarm planner's role
 DEC_K = 4                # deception cards retrieved per probe (0 = all twelve, the no-RAG ablation)
 LURE_SKILLS = frozenset({"S4", "S11", "S12", "S14"})       # Engage lures / decoy network / decoy persona / breadcrumbs
 Response = Tuple[Optional[str], Set[str]]
@@ -117,7 +118,7 @@ class DefenderBase:
 
 
 def _rule_choice(ds, attack_id: str) -> Optional[str]:
-    for sid in WORKER_SKILLS:
+    for sid in BASELINE_SKILLS:
         if attack_id in ds[sid].counters:
             return sid
     return None
@@ -170,7 +171,7 @@ class RandomDef(DefenderBase):
         self.rng = random.Random(f"def-random:{seed}")
 
     async def respond(self, node, skill, now, inv=None) -> Response:
-        sid = self.rng.choice(WORKER_SKILLS)
+        sid = self.rng.choice(BASELINE_SKILLS)
         return self._done(node, skill, now, sid, self._card(sid))
 
 
