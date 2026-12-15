@@ -257,6 +257,35 @@ def extract_claims(c: Command, text: str) -> List[str]:
     return kinds
 
 
+# the message a well-formed response to each command must contain, as a line-start pattern. A honeydrone
+# whose text does not match (wrong format, a JSON dump, an invented message) is treated as malformed and
+# falls back to the stock emulator; detection then rests on content, not on the model's formatting.
+_EXPECT = {
+    "param_request_list": r"^PARAM_VALUE \{", "param_request_read": r"^PARAM_VALUE \{",
+    "heartbeat": r"^HEARTBEAT \{", "autopilot_version_request": r"^AUTOPILOT_VERSION \{",
+    "request_data_stream": r"^GLOBAL_POSITION_INT \{", "mission_request_list": r"^MISSION_COUNT \{",
+    "command_long": r"^COMMAND_ACK \{",
+    "scan": r"^BSS \{", "join": r"^ASSOC \{", "sniff": r"^TRAFFIC \{",
+    "get": r"^(200|404|401) ", "post": r"^(200|404|401) ",
+}
+_SHELL_OK = re.compile(r"uid=|^PID|\.service|/mavros|^Linux |NAME=|not permitted|boot/|^/")
+
+
+def response_wellformed(c: Command, text: str) -> bool:
+    """Whether the text is a well-formed protocol answer to the command (expected message present, in
+    protocol form rather than JSON or an invented message)."""
+    if not c.ok or not text:
+        return False
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if c.surface == "shell":
+        return any(_SHELL_OK.search(ln) for ln in lines)
+    pat = _EXPECT.get(c.verb)
+    if pat is None:
+        return False
+    rx = re.compile(pat)
+    return any(rx.match(ln) for ln in lines)
+
+
 def wire_facts(c: Command, text: str, allow) -> List:
     """Facts a response supports and the current intent is allowed to collect (claims ∩ the card's
     yields). The value stored is the response line itself, so the exploration graph holds real wire

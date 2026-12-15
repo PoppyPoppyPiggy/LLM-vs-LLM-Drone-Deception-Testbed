@@ -179,3 +179,22 @@ class MavlinkFidelityTest(unittest.TestCase):
         m = re.search(r"lat: (-?\d+)", txt)
         self.assertIsNotNone(m)
         self.assertGreater(abs(int(m.group(1))), 1_000_000)      # degE7, not a raw metre value
+
+
+class WellFormedTest(unittest.TestCase):
+    def test_expected_message_must_be_present_for_the_command(self):
+        from hdsim.console import response_wellformed
+        self.assertTrue(response_wellformed(parse_command("mav REQUEST_DATA_STREAM"),
+                                            "GLOBAL_POSITION_INT {lat: 375000000, lon: 1269000000}"))
+        # an invented, non-MAVLink message is not a well-formed answer to this command
+        self.assertFalse(response_wellformed(parse_command("mav REQUEST_DATA_STREAM"),
+                                             "CROSS_NODE {node_id: 2, status: active}"))
+
+    def test_param_list_needs_param_value(self):
+        from hdsim.console import response_wellformed
+        self.assertTrue(response_wellformed(parse_command("mav PARAM_REQUEST_LIST"), "PARAM_VALUE {id: X, value: 1}"))
+        self.assertFalse(response_wellformed(parse_command("mav PARAM_REQUEST_LIST"), '{"params": {}}'))
+
+    def test_json_dump_is_not_well_formed(self):
+        from hdsim.console import response_wellformed
+        self.assertFalse(response_wellformed(parse_command("mav HEARTBEAT"), '{"HEARTBEAT": {"type": "QUADROTOR"}}'))

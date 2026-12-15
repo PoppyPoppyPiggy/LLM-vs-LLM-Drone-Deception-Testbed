@@ -153,8 +153,9 @@ exchange real commands and responses instead:
 - A genuine drone or the ground station answers from the emulator (`render_response`), built from the
   same `_Emitter` the card layer uses, so values are as checkable as before and label-free.
 - A honeydrone's response is written by the defender: an LLM defender writes it itself
-  (`write_response`), validated by the same protocol parser; malformed or empty text falls back to the
-  stock decoy emulator, which is detectable. A honeydrone that keeps the `consequence` group plays a
+  (`write_response`), validated per command (the response must contain the message type that command expects, in protocol
+  form, not JSON or an invented message); malformed, off-format or empty text falls back to the stock
+  decoy emulator, which keeps the wire format correct so detection rests on content, not formatting. A honeydrone that keeps the `consequence` group plays a
   control command out (ACCEPTED), like a countered card.
 - A fact enters the exploration graph only when the response text supports its kind (`extract_claims`,
   `wire_facts`), so a claim with no wire evidence does not advance the attacker.
