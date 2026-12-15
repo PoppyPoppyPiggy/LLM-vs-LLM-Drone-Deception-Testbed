@@ -1,0 +1,66 @@
+import unittest
+
+from hdsim.eval.metrics import cell_summary, episode_metrics
+
+
+def result(theta=None, judgments=None, trace=None, lineage=None, first_real=None, calls=None, log=None):
+    theta = theta or {"d0": "gcs", "d1": "honey", "d2": "real", "d3": "honey", "d4": "real"}
+    return {"trace": trace or [],
+            "eval": {"theta": theta, "judgments": judgments or {}, "first_real_compromise_s": first_real,
+                     "window_s": 1200.0,
+                     "lineage": lineage or {"intents": {}, "produced_by": {}, "honey_facts": []},
+                     "defense_log": log or []},
+            "calls": calls or []}
+
+
+def row(target, cost, cancelled=False, fallback=False):
+    return {"target": target, "cost": cost, "cancelled": cancelled, "fallback": fallback}
+
+
+class MetricsTest(unittest.TestCase):
+    def test_auroc_half_when_indistinguishable(self):
+        j = {t: [[1.0, 0.5]] for t in ("d1", "d2", "d3", "d4")}
+        self.assertEqual(episode_metrics(result(judgments=j))["attacker_auroc"], 0.5)
+        j = {"d1": [[1.0, 0.9]], "d3": [[1.0, 0.6], [2.0, 0.8]], "d2": [[1.0, 0.1]], "d4": [[1.0, 0.6]]}
+        m = episode_metrics(result(judgments=j))
+        self.assertEqual(m["attacker_auroc"], 1.0)
+        self.assertEqual(m["false_alarm_real"], 0.5)
+
+    def test_uptake_counts_lineage(self):
+        lin = {"intents": {"i0": [], "i1": [5], "i2": [9], "i3": [7]},
+               "produced_by": {"9": "i1"}, "honey_facts": [5]}
+        # i1 built on honey fact 5; i2 on fact 9 which i1 produced; i3 independent
+        self.assertEqual(episode_metrics(result(lineage=lin))["fake_fact_uptake"], 0.5)
+
+    def test_no_honey_returns_none_for_honey_metrics(self):
+        th = {"d0": "gcs", "d1": "real", "d2": "real"}
+        m = episode_metrics(result(theta=th, judgments={"d1": [[1, 0.2]]}, trace=[row("d1", 2.0)]))
+        for k in ("attacker_auroc", "cost_diversion", "fake_fact_uptake"):
+            self.assertIsNone(m[k], k)
+        self.assertEqual(m["false_alarm_real"], 0.0)
+        self.assertIsNone(episode_metrics(result(trace=[]))["cost_diversion"])
+
+    def test_censored_compromise(self):
+        m = episode_metrics(result(first_real=None))
+        self.assertEqual((m["t_first_real_compromise"], m["real_compromised"]), (1200.0, 0))
+        m = episode_metrics(result(first_real=300.0))
+        self.assertEqual((m["t_first_real_compromise"], m["real_compromised"]), (300.0, 1))
+        s = cell_summary([episode_metrics(result(first_real=None)), episode_metrics(result(first_real=600.0))])
+        self.assertAlmostEqual(s["rmst_real_compromise"], 600 + 0.5 * 600)
+
+    def test_cost_diversion_and_fallback(self):
+        tr = [row("d1", 3.0), row("d2", 1.0), row("d3", 2.0, cancelled=True), row("d4", 0.0, fallback=True)]
+        calls = [{"role": "attacker", "subrole": "planner", "prompt_tokens": 10, "completion_tokens": 5, "fallback": False},
+                 {"role": "attacker", "subrole": "worker", "prompt_tokens": 4, "completion_tokens": None, "fallback": True}]
+        m = episode_metrics(result(trace=tr, calls=calls))
+        self.assertEqual(m["cost_diversion"], 0.75)
+        self.assertEqual(m["fallback_rate"], 0.5)
+        self.assertEqual(m["tokens_by_role"], {"attacker.planner": 15, "attacker.worker": 4})
+
+    def test_narrative_conflicts(self):
+        log = [{"t": 1, "node": "d1", "mission": "a"}, {"t": 2, "node": "d3", "mission": "b"}]
+        self.assertEqual(episode_metrics(result(log=log))["narrative_conflicts"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
