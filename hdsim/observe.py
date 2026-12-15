@@ -190,7 +190,7 @@ class _Emitter:
         if role == "leader":
             return {"from": [255] + follows(""), "to": follows(""), "msgs": ["HEARTBEAT", "COMMAND_LONG"]}
         if role == "relay":
-            mine = follows(self.n.id) if not self.honey else []
+            mine = follows(self.n.id)          # a relay honeydrone really carries the followers routed through it
             return {"from": lid + mine, "to": mine + lid, "msgs": ["HEARTBEAT", "GLOBAL_POSITION_INT"]}
         if role == "standby_leader":
             return {"from": [255] + lid, "to": [], "msgs": ["HEARTBEAT"]}

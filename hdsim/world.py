@@ -112,8 +112,34 @@ SWARM_CARDS = frozenset({"X3", "X4", "X5", "X6"})
 HONEY_ROLES = frozenset({"follower", "relay", "standby_leader"})   # roles a honeydrone may claim
 
 
+STANDBY_REAL_P = 0.5   # with standby-leader honeydrones, half the genuine swarms also fly a real hot spare
+
+
+def _place_roles(nodes: List[Node], n_real: int, seed: int, honey_roles) -> None:
+    """Role-claiming honeydrones get a place that makes their claim checkable rather than free:
+    - a relay honeydrone sits on a formation slot after the genuine ones and really carries up to two
+      genuine followers (they reach the swarm through it), as decoy-and-relay nodes do in Wan et al.;
+    - when honeydrones may claim standby_leader, about half the genuine swarms also fly a real hot spare,
+      so the role itself never tells a decoy apart.
+    Uses its own random stream, so worlds without these roles are unchanged."""
+    r = random.Random(f"world-roles:{seed}")
+    spare_slot = n_real + len(nodes)            # behind every formation slot in use
+    honey_relays = [n for n in nodes if n.theta == "honey" and n.role == "relay"]
+    for k, h in enumerate(honey_relays):
+        h.slot = n_real + k
+        free = [n for n in nodes if n.theta == "real" and n.role == "follower" and not n.relay_via]
+        for n in r.sample(free, min(2, len(free))):
+            n.relay_via = h.id
+    if "standby_leader" in honey_roles and r.random() < STANDBY_REAL_P:
+        cands = [n for n in nodes if n.theta == "real" and n.role == "follower" and not n.relay_via
+                 and not any(m.relay_via == n.id for m in nodes)]
+        if cands:
+            c = cands[-1]
+            c.role, c.slot = "standby_leader", spare_slot
+
+
 def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
-                honey_roles: Tuple[str, ...] = ("follower",)) -> World:
+                honey_roles: Tuple[str, ...] = ("follower", "relay")) -> World:
     """GCS + real leader + followers (two-tier swarm with mesh links and relays, N >= 10)."""
     if n_nodes < 2:
         raise ValueError("need at least a GCS and one drone")
@@ -141,6 +167,7 @@ def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
         for k, n in enumerate(followers[len(relays):]):
             if k % 3 == 0:
                 n.relay_via = relays[k % len(relays)].id
+    _place_roles(nodes, n_real, seed, honey_roles)
     order = list(range(len(nodes)))
     rng.shuffle(order)
     for k, idx in enumerate(order):

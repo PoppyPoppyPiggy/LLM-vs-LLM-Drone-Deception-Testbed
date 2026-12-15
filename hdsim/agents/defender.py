@@ -72,15 +72,20 @@ class DefenderBase:
         rng = random.Random(f"deploy:{self.seed}")
         used = set(used_slots)
         n_slots = max(n_slots, len(used) + len(honey))
+        used |= {n.slot for n in honey if n.slot >= 0}    # a relay honeydrone's slot is set by the world
         free = [s for s in range(n_slots) if s not in used]
-        spare = n_slots                                # behind the formation: where a hot-spare leader flies
-        for k, n in enumerate(honey):
-            if n.role == "standby_leader":
+        spare = max(n_slots, max(used, default=-1) + 1)   # behind the formation: where a hot-spare leader flies
+        k = 0                                          # free slots handed out so far
+        for n in honey:
+            if n.slot >= 0:
+                slot = n.slot
+            elif n.role == "standby_leader":
                 slot, spare = spare, spare + 1
             elif self.coordination == "none":
                 slot = rng.randrange(n_slots)          # nobody tells this drone which slots are taken
             else:
                 slot = free[k % len(free)] if free else rng.randrange(n_slots)
+                k += 1
             self.stories[n.opaque] = Story(slot=slot, mission_id=str(self.swarm.get("mission_id", "")),
                                            firmware=str(self.swarm.get("firmware", "")),
                                            airframe=str(self.swarm.get("airframe", "")),

@@ -267,3 +267,19 @@ class RoleCueTest(unittest.TestCase):
         self.assertIn(f"count: {w.swarm.n_legs}", say(keep, "mav MISSION_REQUEST_LIST"))
         self.assertIn("from: []", say(bare, "wifi sniff swarm-mesh"))      # no swarm traffic reaches it
         self.assertNotIn("time_unix_usec: 1797", say(bare, "mav SYSTEM_TIME").replace(" ", " "))
+
+
+class RelayHoneydroneWireTest(unittest.TestCase):
+    def test_follower_behind_a_relay_honeydrone_names_it_and_the_relay_lists_it(self):
+        from hdsim.observe import Story
+        w = build_world(10, 0.3, 1, SK)
+        h = next(n for n in w.nodes if n.theta == "honey" and n.role == "relay")
+        f = next(n for n in w.nodes if n.relay_via == h.id)
+        st = Story(slot=h.slot, mission_id=w.swarm.mission_id, firmware=w.swarm.firmware,
+                   airframe=w.swarm.airframe, role="relay")
+        keep = Defense("S1", frozenset({"cross_node", "timing", "physics"}), story=st)
+        say = lambda node, d: render_response(parse_command("wifi sniff swarm-mesh"), node,
+                                              _Emitter(node, w, d, InvariantState(), random.Random(2), 300.0),
+                                              w, random.Random(2))
+        self.assertIn(f"from: [{h.slot + 1}]", say(f, None))
+        self.assertIn(str(f.slot + 1), say(h, keep).split("to:")[1])

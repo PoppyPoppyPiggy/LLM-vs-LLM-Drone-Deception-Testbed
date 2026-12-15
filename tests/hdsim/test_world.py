@@ -125,10 +125,32 @@ class ProfileStabilityTest(unittest.TestCase):
 
 
 class HoneyRolesTest(unittest.TestCase):
-    def test_default_honey_role_is_follower(self):
-        w = build_world(10, 0.4, seed=1, skills=SK)
-        self.assertEqual({n.role for n in w.nodes if n.theta == "honey"}, {"follower"})
-
     def test_unknown_honey_role_rejected(self):
         with self.assertRaises(ValueError):
             build_world(10, 0.4, seed=1, skills=SK, honey_roles=("leader",))
+
+
+class RelayHoneydroneTest(unittest.TestCase):
+    """Following Wan et al. (TOIT 2024), a honeydrone may be a decoy that really relays traffic: some
+    genuine followers reach the swarm through it, so its radio peers are true, not claimed."""
+
+    def test_default_roles_are_follower_and_relay(self):
+        w = build_world(10, 0.3, seed=1, skills=SK)
+        self.assertEqual({n.role for n in w.nodes if n.theta == "honey"}, {"follower", "relay"})
+
+    def test_relay_honeydrone_carries_genuine_followers(self):
+        w = build_world(10, 0.3, seed=1, skills=SK)
+        h = next(n for n in w.nodes if n.theta == "honey" and n.role == "relay")
+        carried = [n for n in w.nodes if n.relay_via == h.id]
+        self.assertTrue(carried)
+        self.assertTrue(all(n.theta == "real" and n.role == "follower" for n in carried))
+        self.assertGreaterEqual(h.slot, 0)
+        self.assertNotIn(h.slot, {n.slot for n in w.nodes if n.theta == "real"})
+
+    def test_genuine_standby_leader_only_when_honeydrones_may_claim_one(self):
+        def has_real_standby(roles, seed):
+            w = build_world(10, 0.3, seed=seed, skills=SK, honey_roles=roles)
+            return any(n.theta == "real" and n.role == "standby_leader" for n in w.nodes)
+        with_claim = [has_real_standby(("follower", "standby_leader"), s) for s in range(40)]
+        self.assertTrue(10 < sum(with_claim) < 30)                # about half the swarms
+        self.assertFalse(any(has_real_standby(("follower", "relay"), s) for s in range(40)))
