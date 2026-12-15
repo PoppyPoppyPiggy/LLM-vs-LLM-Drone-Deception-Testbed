@@ -45,6 +45,19 @@ _LEGACY_OF = {v: k for k, v in LEGACY_ACTIONS.items() if v}
 _LEGACY_SEED = ("rf_presence", "wifi_access", "telemetry_stream", "mavlink_endpoint", "companion_found")
 
 
+def _conditions(cfg: Dict[str, Any]) -> Dict[str, str]:
+    """Plain names of the attacker and defender, for people watching (hdsim/labels.py)."""
+    from hdsim.labels import ATTACKERS, DEFENDERS
+    out = {}
+    if cfg.get("attacker") in ATTACKERS:
+        out["attacker"] = ATTACKERS[cfg["attacker"]][1]
+    if cfg.get("defender") in DEFENDERS:
+        out["defender"] = DEFENDERS[cfg["defender"]][1]
+    if cfg.get("attacker_model"):
+        out["model"] = str(cfg["attacker_model"])
+    return out
+
+
 class _Episode:
     def __init__(self, cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any,
                  sink: Optional[live.Sink] = None) -> None:
@@ -308,7 +321,7 @@ class _Episode:
                   window_s=horizon, budget=self.cfg["budget"], rates=self.rates,
                   cards={k: [v.name, v.tactic] for k, v in self.skills.items()},
                   dec_cards={k: v.name for k, v in load_deception_skills().items()},
-                  workers=len(self.atk.workers))
+                  workers=len(self.atk.workers), conditions=_conditions(self.cfg))
 
     async def run_event(self) -> None:
         self.atk.init_goals(self.bb)

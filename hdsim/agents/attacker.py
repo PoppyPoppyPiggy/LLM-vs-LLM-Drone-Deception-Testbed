@@ -128,7 +128,8 @@ class AttackerBase:
             hit = next((f for f in g.facts if f.kind == goal.kind and (goal.target is None or f.target == goal.target)), None)
             if hit is not None:
                 goal.status, goal.t_reached, goal.reached_by, goal.reached_on = "reached", now, hit.event_id, hit.target
-                changes.append({"goal": goal.id, "kind": goal.kind, "change": "reached", "t": now, "on": hit.target})
+                changes.append({"goal": goal.id, "kind": goal.kind, "change": "reached", "t": now, "on": hit.target,
+                                "by": hit.event_id})
         kinds = {x.kind for x in g.goals.values()}
         for goal in list(g.goals.values()):
             if goal.status != "open" or self._depth(g, goal) >= SUBGOAL_DEPTH:

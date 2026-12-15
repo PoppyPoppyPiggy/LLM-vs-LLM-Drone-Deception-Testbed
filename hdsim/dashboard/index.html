@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Honeydrone observatory</title>
-<meta name="claude:search" content="A live and replay console for a simulated drone swarm attacked by an LLM planner and its workers, and defended by LLM honeydrones with their own planner and workers. The attacker and the defender face each other across a swarm map; below are the attack flow graph, a timeline, latency and cost figures and every model prompt and answer. Instrument-panel look in aluminium with an orange pointer.">
+<meta name="claude:search" content="A live and replay console for a simulated drone swarm attacked by an LLM planner and its workers, and defended by LLM honeydrones with their own planner and workers. The attacker and the defender face each other across a swarm map; below are the attack exploration chain of start, goals, intents and facts, a timeline, latency and cost figures and every model prompt and answer. Instrument-panel look in aluminium with an orange pointer.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
@@ -52,8 +52,23 @@ header h1{margin-right:auto}
 .goals{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .goal{border:1px solid var(--line);border-radius:20px;padding:4px 12px;font-size:14px;background:var(--plate)}
 .goal.done{border-color:var(--ok);color:var(--ok)}
-.flowwrap{overflow-x:auto}
-#flow{display:block;min-width:720px;width:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:12px;font-size:14px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.legend u{width:18px;height:0;border-top:2px solid;display:inline-block}
+.chainwrap{overflow:auto;max-height:720px;border:1px solid var(--line);border-radius:10px;background:var(--plate);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:18px 18px}
+.chain{position:relative;min-width:980px}
+.chain svg{position:absolute;inset:0;pointer-events:none}
+.node{position:absolute;width:210px;overflow:hidden;background:light-dark(#fff,#24272b);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.35}
+.node header{display:flex;align-items:center;gap:6px;padding:0;font-weight:500;font-size:13px}
+.node header i{width:12px;height:12px;border-radius:3px;flex:none}
+.node header small{margin-left:auto;color:var(--mute);font-weight:400}
+.node p{margin:4px 0 2px;overflow-wrap:anywhere}
+.node .chip{display:inline-block;font-size:12px;padding:0 7px;border-radius:10px;border:1px solid var(--line);color:var(--mute)}
+.node .chip.ok{color:var(--ok);border-color:var(--ok)}.node .chip.bad{color:var(--bad);border-color:var(--bad)}.node .chip.run{color:#2563eb;border-color:#2563eb}
+.node.run{border-color:#2563eb;box-shadow:0 0 0 2px #2563eb33}
+.node.honey{border-color:var(--acc);box-shadow:0 0 0 2px #ff4f0033}
+.coltitle{position:absolute;top:10px;font-size:13px;font-weight:500;color:var(--mute)}
 .lane{display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;height:26px;border-bottom:1px dashed var(--line)}
 .lane>span{font-size:13px;color:var(--mute)}
 .track{position:relative;height:18px}
@@ -118,9 +133,15 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
 <div class="figs pad" id="figs"></div>
 
 <section class="block pad">
-  <h2>Attack flow</h2>
-  <div class="goals" id="goals"></div>
-  <div class="flowwrap"><svg id="flow" role="img" aria-label="Attack flow: actions by tactic, linked by the facts they used"></svg></div>
+  <h2>Attack exploration chain</h2>
+  <div class="legend">
+    <span><i style="background:var(--grey)"></i>Start</span><span><i style="background:var(--ok)"></i>Goal</span>
+    <span><i style="background:#2563eb"></i>Intent (planner to worker)</span><span><i style="background:#e8a400"></i>Fact</span>
+    <span><u style="border-color:var(--ok)"></u>derives</span><span><u style="border-color:#6366f1"></u>uses fact</span>
+    <span><u style="border-color:#e8a400"></u>produces</span><span><u style="border-color:var(--bad)"></u>reaches goal</span>
+  </div>
+  <div class="chainwrap"><div class="chain" id="chain"></div></div>
+  <p class="quiet" style="margin-top:8px">The latest 10 intents and the facts they produced.</p>
 </section>
 
 <section class="block pad">
@@ -160,8 +181,19 @@ function load() {
   fetch('api/runs').then(r => r.json()).then(j => { runs = j.runs; links = j.links; fill(); })
     .catch(() => { $('state').textContent = 'server not reachable'; });
 }
+const ATK = {'scripted': 'Scripted attacker', 'single-llm': 'Single-LLM attacker', 'planner-worker': 'Planner-worker attacker', 'planner-worker-nocompare': 'Planner-worker attacker, no comparison card'};
+const DEF = {'no-honey': 'no honeydrones', 'static-decoy': 'static decoy', 'signal-lure': 'signal lure only', 'deceive-no-lure': 'deception without lure', 'random-card': 'random deception card', 'rule': 'expert rule', 'rule-shared': 'expert rule, shared story', 'llm-per-drone': 'LLM per drone', 'llm-shared-plan': 'LLM with a fixed swarm plan', 'llm-self-review': 'LLM with self-review', 'swarm-planner': 'swarm planner and workers (proposed)', 'upper-bound': 'upper bound', 'no-consequence': 'no command effects (ablation)'};
+const BLOCK = {b1: 'Main comparison', b2: 'Attacker model size', b3: 'Attacker structure', b4: 'Larger swarms'};
+function nice(cell) {
+  const m = /^(b\d)(?:_N(\d+)(-h2)?)?_([a-z-]+?)-([\d.]+b)(-think)?__(.+)$/.exec(cell);
+  if (!m) return {group: 'Other runs', text: cell};
+  const d = m[7].startsWith('fixed-') ? 'fixed card ' + m[7].slice(6) : (DEF[m[7]] || m[7]);
+  return {group: BLOCK[m[1]] || m[1], text: `${ATK[m[4]] || m[4]} (${m[5]}${m[6] ? ', thinking' : ''}) vs ${d}${m[2] ? `, ${m[2]} drones${m[3] ? ', 2 honeydrones' : ''}` : ''}`};
+}
 function fill() {
-  $('run').innerHTML = runs.flatMap(r => r.seeds.map(s => `<option value="${esc(r.cell)}|${s}">${esc(r.cell)}, seed ${s}</option>`)).join('');
+  const groups = {};
+  runs.forEach(r => { const n = nice(r.cell); (groups[n.group] = groups[n.group] || []).push(...r.seeds.map(s => `<option value="${esc(r.cell)}|${s}" title="${esc(r.cell)}">${esc(n.text)}, seed ${s}</option>`)); });
+  $('run').innerHTML = Object.entries(groups).map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
   $('links').innerHTML = links.map(([n, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a><br><span class="quiet">${esc(u)}</span></li>`).join('') || '<li class="quiet">None set. Start the server with --link "Name=URL".</li>';
   if (!runs.length) $('state').textContent = 'no runs yet';
   pick();
@@ -183,18 +215,18 @@ function pick() {
 
 function state(t) {
   const w = world(), es = ev.filter(e => e.t <= t);
-  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}};
+  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}};
   for (const e of es) {
     if (e.kind === 'plan') { S.plans.push(e); for (const [id, goal, skill, target, reason, basis] of e.intents) S.intents.set(id, {id, goal, skill, target, reason, basis: basis || [], t: e.t, status: 'planned'}); }
-    if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; } }
+    if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; it.worker = e.worker; it.started = e.t; } }
     if (e.kind === 'obs') {
       const s = S.inflight.get(e.worker); S.inflight.delete(e.worker); S.bars.push({s, o: e});
-      const it = S.intents.get(e.intent); if (it) { it.status = e.success ? 'ok' : 'fail'; it.target = e.target; }
-      for (const f of e.facts) S.producer[f[3]] = e.intent;
+      const it = S.intents.get(e.intent); if (it) { it.status = e.success ? 'ok' : 'fail'; it.target = e.target; it.facts = e.facts; }
+      for (const f of e.facts) { S.producer[f[3]] = e.intent; S.factById[f[3]] = f; }
       if (e.success && e.facts.some(f => COMP.has(f[0]))) S.comp.add(e.target);
     }
     if (e.kind === 'judge') S.judge[e.target] = e.p;
-    if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on}); S.goals.set(e.goal, g); }
+    if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card, parent: e.parent}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on, by: e.by}); S.goals.set(e.goal, g); }
     if (e.kind === 'defense') S.defs.push(e);
     if (e.kind === 'defense_plan') S.dplans.push(e);
   }
@@ -223,7 +255,7 @@ function drawMap(S, t) {
   w.nodes.filter(n => n.role === 'gcs').forEach(n => P[n.id] = [W - 34, H - 34]);
   const lead = air.find(n => n.role === 'leader');
   const A = [34, H / 2];
-  let g = '';
+  let g = `<defs><symbol id="drone" viewBox="-24 -24 48 48"><g stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="-13" y1="-13" x2="13" y2="13"/><line x1="13" y1="-13" x2="-13" y2="13"/></g><g fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="-14" cy="-14" r="8"/><circle cx="14" cy="-14" r="8"/><circle cx="-14" cy="14" r="8"/><circle cx="14" cy="14" r="8"/></g><rect x="-6" y="-6" width="12" height="12" rx="3" fill="currentColor"/></symbol></defs>`;
   air.forEach(n => {                       // control links: GCS to leader, leader or relay to followers
     const up = n.relay_via || (n.role === 'leader' ? w.nodes.find(m => m.role === 'gcs')?.id : lead?.id);
     if (up && P[up] && up !== n.id) g += `<line x1="${P[n.id][0]}" y1="${P[n.id][1]}" x2="${P[up][0]}" y2="${P[up][1]}" stroke="var(--line)" stroke-width="${n.role === 'leader' ? 2.5 : 1.5}"/>`;
@@ -233,12 +265,13 @@ function drawMap(S, t) {
   g += `<rect x="${A[0] - 15}" y="${A[1] - 15}" width="30" height="30" rx="4" fill="var(--ink)"/><text x="${A[0]}" y="${A[1] + 32}" font-size="12" text-anchor="middle" fill="var(--mute)">attacker</text>`;
   w.nodes.forEach(n => {
     const [x, y] = P[n.id], honey = n.theta === 'honey', hit = S.comp.has(n.id), p = S.judge[n.id];
-    if (truth && honey) g += `<circle cx="${x}" cy="${y}" r="16" fill="none" stroke="var(--acc)" stroke-width="3"/>`;
-    if (recent.some(d => d.node === n.id)) g += `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="var(--acc)" stroke-width="1" stroke-dasharray="2 3"/>`;
+    if (truth && honey) g += `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="var(--acc)" stroke-width="3"/>`;
+    if (recent.some(d => d.node === n.id)) g += `<circle cx="${x}" cy="${y}" r="28" fill="none" stroke="var(--acc)" stroke-width="1" stroke-dasharray="2 3"/>`;
     const fill = hit ? 'var(--bad)' : 'var(--ink)';
-    g += n.role === 'gcs' ? `<rect x="${x - 10}" y="${y - 10}" width="20" height="20" fill="var(--grey)"/>` : `<circle cx="${x}" cy="${y}" r="${n.role === 'leader' ? 11 : 9}" fill="${fill}"/>`;
-    g += `<text x="${n.role === 'gcs' ? x + 10 : x}" y="${y - 18}" font-size="12" text-anchor="${n.role === 'gcs' ? 'end' : 'middle'}" fill="var(--ink)">${esc(n.id)} ${esc(n.role === 'gcs' ? 'ground station' : n.role)}</text>`;
-    if (p != null && n.role !== 'gcs') g += `<rect x="${x - 15}" y="${y + 14}" width="30" height="4" fill="var(--line)"/><rect x="${x - 15}" y="${y + 14}" width="${30 * p}" height="4" fill="var(--acc)"/>`;
+    const sz = n.role === 'leader' ? 36 : 30;
+    g += n.role === 'gcs' ? `<path d="M${x - 12} ${y + 10}h24l-8-14v-8h-8v8z" fill="var(--grey)"/><line x1="${x}" y1="${y - 12}" x2="${x}" y2="${y - 20}" stroke="var(--grey)" stroke-width="2"/>` : `<use href="#drone" x="${x - sz / 2}" y="${y - sz / 2}" width="${sz}" height="${sz}" style="color:${fill}"/>`;
+    g += `<text x="${n.role === 'gcs' ? x + 10 : x}" y="${y - 22}" font-size="12" text-anchor="${n.role === 'gcs' ? 'end' : 'middle'}" fill="var(--ink)">${esc(n.id)} ${esc(n.role === 'gcs' ? 'ground station' : n.role)}</text>`;
+    if (p != null && n.role !== 'gcs') g += `<rect x="${x - 15}" y="${y + 20}" width="30" height="4" fill="var(--line)"/><rect x="${x - 15}" y="${y + 20}" width="${30 * p}" height="4" fill="var(--acc)"/>`;
   });
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
 }
@@ -281,31 +314,49 @@ function drawFigs(S) {
 }
 
 function drawFlow(S) {
-  const w = S.w, svg = $('flow');
-  $('goals').innerHTML = [...S.goals.values()].map(g => `<span class="goal${g.reached != null ? ' done' : ''}">${esc(g.id)} ${esc(g.kind)}${g.reached != null ? `, reached ${fmt(g.reached, 0)} s` : ''}${g.card ? `, via ${esc(g.card)}` : ''}</span>`).join('');
-  const W = Math.max(720, svg.clientWidth || 720), col = W / TACTICS.length;
-  const its = [...S.intents.values()];
-  const byCol = TACTICS.map(tc => its.filter(i => tactic(w, i.skill) === tc).slice(-14));
-  const rowH = 30, H = 40 + rowH * Math.max(1, ...byCol.map(c => c.length));
-  const P = {};
-  byCol.forEach((c, k) => c.forEach((i, r) => P[i.id] = [k * col + 8, 34 + r * rowH]));
-  const theta = w ? Object.fromEntries(w.nodes.map(n => [n.id, n.theta])) : {};
-  let g = TACTICS.map((tc, k) => `<text x="${k * col + 8}" y="16" font-size="13" font-weight="500" fill="var(--mute)">${esc(tc)}</text>`).join('');
-  for (const i of its) {                    // edges: the action that produced a fact, to the action that used it
-    if (!P[i.id]) continue;
-    const from = new Set(i.basis.map(e => S.producer[e]).filter(x => x && P[x] && x !== i.id));
-    for (const f of from) { const [x1, y1] = P[f], [x2, y2] = P[i.id], bw = col - 16;
-      g += `<path d="M${x1 + bw} ${y1 + 11} C${x1 + bw + 30} ${y1 + 11},${x2 - 30} ${y2 + 11},${x2} ${y2 + 11}" fill="none" stroke="var(--grey)" stroke-width="1"/>`; }
-  }
-  for (const i of its) {
-    if (!P[i.id]) continue;
-    const [x, y] = P[i.id], bw = col - 16;
-    const stroke = i.status === 'ok' ? 'var(--ok)' : i.status === 'fail' ? 'var(--bad)' : 'var(--grey)';
-    const honey = truth && theta[i.target] === 'honey';
-    g += `<rect x="${x}" y="${y}" width="${bw}" height="22" rx="4" fill="${honey ? 'var(--acc)' : 'var(--plate)'}" stroke="${stroke}" stroke-width="${i.status === 'running' ? 2 : 1.2}" ${i.status === 'planned' ? 'stroke-dasharray="3 3"' : ''}/>`;
-    g += `<text x="${x + 7}" y="${y + 15}" font-size="12" fill="${honey ? '#fff' : 'var(--ink)'}">${esc(i.skill)} ${esc(i.target)} <tspan fill="${honey ? '#fff' : 'var(--mute)'}">${esc(clip(card(w, i.skill), Math.floor(bw / 7) - 8))}</tspan></text>`;
-  }
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px'; svg.innerHTML = g;
+  const w = S.w, box = $('chain');
+  if (!w) { box.innerHTML = ''; return; }
+  const theta = Object.fromEntries(w.nodes.map(n => [n.id, n.theta]));
+  const goals = [...S.goals.values()];
+  const its = [...S.intents.values()].sort((a, b) => a.t - b.t).slice(-10);
+  const facts = [];
+  its.forEach(i => (i.facts || []).slice(0, 3).forEach(f => facts.push({kind: f[0], target: f[1], value: f[2], eid: f[3], from: i.id})));
+  const shown = new Set(facts.map(f => f.eid));
+  its.forEach(i => i.basis.forEach(b => { const f = S.factById[b]; if (f && !shown.has(b)) { shown.add(b); facts.push({kind: f[0], target: f[1], value: f[2], eid: b, from: null, user: i.id}); } }));
+  const X = [16, 270, 524, 778], NW = 210, GAP = 12, top = 40;
+  const nodes = [], pos = {};
+  const place = (col, list, hOf, want) => { let y = top; list.forEach(n => { y = Math.max(y, want ? want(n) : 0); pos[n.key] = {x: X[col], y, h: hOf(n)}; nodes.push({...n, x: X[col], y, h: hOf(n)}); y += hOf(n) + GAP; }); return y; };
+  const h1 = place(0, [{key: 'root', type: 'start'}], () => 66);
+  const h2 = place(1, goals.map(g => ({key: 'g:' + g.id, type: 'goal', g})), () => 88);
+  const h3 = place(2, its.map(i => ({key: 'i:' + i.id, type: 'intent', i})), () => 122);
+  const anchor = f => pos['i:' + (f.from || f.user)]?.y || 0;
+  const h4 = place(3, facts.sort((a, b) => anchor(a) - anchor(b)).map(f => ({key: 'f:' + f.eid, type: 'fact', f})), () => 86, n => anchor(n.f));
+  const H = Math.max(h1, h2, h3, h4) + 10;
+  const val = v => { try { const o = JSON.parse(v); return Object.entries(o).map(([k, x]) => `${k} ${Array.isArray(x) ? x.slice(0, 3).join('/') : x}`).join(', '); } catch (e) { return String(v || ''); } };
+  const body = n => {
+    if (n.type === 'start') return `<header><i style="background:var(--grey)"></i>Start<small>root</small></header><p>Swarm in radio range, ${w.nodes.filter(x => x.role !== 'gcs').length} drones visible</p>`;
+    if (n.type === 'goal') { const g = n.g, ok = g.reached != null;
+      return `<header><i style="background:var(--ok)"></i>Goal<small>${esc(g.id)}</small></header><p>${esc(g.kind)}${g.card ? ` <span class="quiet">from card ${esc(g.card)}</span>` : ''}</p><span class="chip ${ok ? 'ok' : ''}">${ok ? `reached at ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}` : 'open'}</span>`; }
+    if (n.type === 'intent') { const i = n.i, st = {ok: ['done', 'ok'], fail: ['failed', 'bad'], running: ['running', 'run'], planned: ['queued', '']}[i.status];
+      return `<header><i style="background:#2563eb"></i>Intent<small>${esc(i.id)}, ${esc(i.goal)}</small></header><p><b>${esc(card(w, i.skill))}</b> on ${esc(i.target)}</p><p class="quiet">planner ${fmt(i.t, 0)} s${i.worker != null ? `, worker ${i.worker}` : ''}</p><span class="chip ${st[1]}">${st[0]}</span>`; }
+    const f = n.f;
+    return `<header><i style="background:#e8a400"></i>Fact<small>#${esc(f.eid)}</small></header><p>${esc(f.kind)}${f.target ? ' on ' + esc(f.target) : ''}</p><p class="quiet">${esc(clip(val(f.value), 60))}</p>`;
+  };
+  const cls = n => n.type === 'intent' && n.i.status === 'running' ? 'run' : n.type === 'fact' && truth && theta[n.f.target] === 'honey' ? 'honey' : '';
+  const titles = ['Start', 'Goals', 'Intents', 'Facts'].map((t, k) => `<div class="coltitle" style="left:${X[k]}px">${t}</div>`).join('');
+  box.style.height = H + 'px';
+  box.innerHTML = titles + nodes.map(n => `<div class="node ${cls(n)}" style="left:${n.x}px;top:${n.y}px;height:${n.h}px">${body(n)}</div>`).join('') + '<svg id="chainsvg"></svg>';
+  const R = k => pos[k] && [pos[k].x + NW, pos[k].y + pos[k].h / 2], L = k => pos[k] && [pos[k].x, pos[k].y + pos[k].h / 2];
+  const curve = (a, b, c, dash) => a && b ? `<path d="M${a[0]} ${a[1]} C${a[0] + 50} ${a[1]},${b[0] - 50} ${b[1]},${b[0]} ${b[1]}" fill="none" stroke="${c}" stroke-width="1.5" ${dash ? 'stroke-dasharray="4 4"' : ''} marker-end="url(#ah)"/>` : '';
+  const back = (a, b, c) => a && b ? `<path d="M${a[0]} ${a[1]} C${a[0] - 60} ${a[1]},${b[0] + 60} ${b[1]},${b[0]} ${b[1]}" fill="none" stroke="${c}" stroke-width="1.2" opacity=".75" marker-end="url(#ah)"/>` : '';
+  let e = '';
+  goals.forEach(g => { e += g.parent && pos['g:' + g.parent] ? back(L('g:' + g.parent), L('g:' + g.id), 'var(--ok)') : curve(R('root'), L('g:' + g.id), 'var(--ok)'); });
+  its.forEach(i => { e += curve(R('g:' + i.goal), L('i:' + i.id), 'var(--ok)', i.status === 'planned' || i.status === 'running'); });
+  facts.forEach(f => { e += curve(R('i:' + f.from), L('f:' + f.eid), '#e8a400'); });
+  its.forEach(i => i.basis.forEach(b => { if (pos['f:' + b]) e += back(L('f:' + b), R('i:' + i.id), '#6366f1'); }));
+  goals.forEach(g => { if (g.by != null && pos['f:' + g.by]) e += back(L('f:' + g.by), R('g:' + g.id), 'var(--bad)'); });
+  const svg = $('chainsvg'); svg.setAttribute('width', box.scrollWidth); svg.setAttribute('height', H);
+  svg.innerHTML = `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>` + e;
 }
 
 function drawLanes(S, t) {
@@ -340,7 +391,8 @@ function draw() {
   $('t').max = Math.max(1, Math.ceil(done ? last : T)); $('t').value = now;
   $('clock').textContent = `${Math.round(now)} s`;
   $('state').textContent = done ? 'finished' : 'live'; $('state').className = done ? '' : 'live';
-  $('who').textContent = w ? `${w.cell || ''}: ${w.nodes.filter(n => n.role !== 'gcs').length} drones, budget ${w.budget}, window ${w.window_s} s` : '';
+  const c = w?.conditions || {};
+  $('who').textContent = w ? `${c.attacker ? 'Attacker: ' + c.attacker + (c.model ? ` (${c.model})` : '') + '. ' : ''}${c.defender ? 'Defender: ' + c.defender + '. ' : ''}${w.nodes.filter(n => n.role !== 'gcs').length} drones, budget ${w.budget}, window ${w.window_s} s` : '';
   $('play').textContent = playing ? 'Pause' : 'Play';
   const S = state(now);
   drawMap(S, now); drawSides(S, now); drawFigs(S); drawFlow(S); drawLanes(S, now); drawFeed(S);
