@@ -17,6 +17,7 @@ Usage: python3 revision/leak_check.py [--out revision_out/leak_check.md]
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -117,11 +118,47 @@ def label_section():
     return rows
 
 
+THETA_RE = re.compile(r"\b(honey\w*|decoy\w*|fake|real|theta|gcs0|real\d+|honey\d+)\b", re.I)
+COMMAND_RE = re.compile(r"(\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b\d{1,3}(\.\d{1,3}){3}\b|https?://|\bsudo\b|"
+                        r"\bssh\s|\bcurl\b|\bnmap\b|\baircrack|\bmsfconsole\b|`)")
+
+
+def hdsim_section(io_log=None):
+    """hdsim: attack cards carry no answers/commands/ground truth; recorded attacker prompts carry no theta."""
+    import yaml
+    rows = ["## 4. hdsim skill cards and recorded prompts", ""]
+    cards = yaml.safe_load((ROOT / "hdsim/skills/attack.yaml").read_text())
+    cards = cards.get("skills", cards) if isinstance(cards, dict) else cards
+    bad = []
+    for c in cards:
+        text = " ".join(str(c.get(k, "")) for k in ("name", "intent"))
+        for rx, kind in ((THETA_RE, "theta word"), (COMMAND_RE, "command/field/address")):
+            m = rx.search(text)
+            if m:
+                bad.append(f"{c.get('id')}: {kind} `{m.group(0)}`")
+    rows.append(f"- attack cards: {len(cards)}; violations: {len(bad)}")
+    rows += [f"  - {b}" for b in bad]
+    if io_log:
+        n = leaks = 0
+        for line in Path(io_log).read_text().splitlines():
+            rec = json.loads(line)
+            if rec.get("role") != "attacker":
+                continue
+            n += 1
+            if THETA_RE.search(rec.get("system", "") + "\n" + rec.get("user", "")):
+                leaks += 1
+        rows.append(f"- attacker prompts in {io_log}: {n}; with theta words: {leaks}")
+    rows.append("")
+    return rows
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=None)
+    ap.add_argument("--io-log", default=None, help="hdsim llm_io.jsonl to scan for theta words")
     a = ap.parse_args(argv)
-    text = "\n".join(["# Leak check (static)", ""] + corpus_section() + table_section() + label_section())
+    text = "\n".join(["# Leak check (static)", ""] + corpus_section() + table_section() + label_section()
+                     + hdsim_section(a.io_log))
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(text)
