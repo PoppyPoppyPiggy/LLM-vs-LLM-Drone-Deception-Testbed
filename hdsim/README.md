@@ -220,8 +220,11 @@ Episodes whose LLM fallback rate exceeds 0.2 are flagged `excluded` in `metrics.
 
 Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
 
-- Honeydrones may claim a role: `--set honey_roles=follower,standby_leader` (also `relay`). A standby
-  leader flies a spare slot behind the formation.
+- Honeydrones may claim a role. Default `honey_roles=follower,relay`: a relay honeydrone gets a
+  formation slot and really carries up to two genuine followers (decoy-and-relay, as in Wan et al.,
+  TOIT 2024), so its radio peers are true. `standby_leader` is a side condition: when honeydrones may
+  claim it, half the genuine swarms also fly a real hot spare (`STANDBY_REAL_P`), so the role alone never
+  marks a decoy.
 - Roles leave wire traces: `wifi sniff` lists frame peers by sysid (the leader hears 255, the ground
   station), `MISSION_COUNT` is the whole plan only on the ground station, leader or standby leader,
   `mav SYSTEM_TIME` follows the sim clock (stale image clock when timing is not kept). Genuine drones
@@ -237,5 +240,15 @@ Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
   ready answer (`defender_prompt: state`, default). `--set defender_prompt=reference` is the ablation in
   which it also sees the emulator's answer. `defender_copy_rate` is the mean similarity of written replies
   to the emulator's answer in either mode.
+- Genuine drones differ from one another in process ids, kernel build and log names; stock decoy
+  images are clones. A honeydrone that does not keep timing answers from a lognormal around 32 ms
+  (`STOCK_DELAY_MS`, `STOCK_DELAY_SIGMA`), which overlaps the swarm's 45 ms distribution.
+- Framing factors for the attacker (review H2): `deception_hint` (default true) says whether decoys are
+  mentioned at all; `ask_p_honey=every_plan|end_only`. In end_only p_honey is never asked during the run
+  and one call after the window asks every drone's role and p_honey.
+- Baseline metrics (review H3): `effort_lift` (share of goal-pursuing actions on honeydrones divided by
+  their share of drones), `p_gap_paired` (honeydrone p_honey minus genuine drones probed the same way),
+  `brier`, `misbelief_acted_on`, `real_compromise_events`, `real_compromise_per_h`. Report
+  `misbelief_high_value` only as a difference from a cell without role claims.
 - Label-free check: `python3 -m hdsim.eval.blind_pairs RESULTS --out pairs.jsonl --key key.json`, then
   `--score answers.json --key key.json`.

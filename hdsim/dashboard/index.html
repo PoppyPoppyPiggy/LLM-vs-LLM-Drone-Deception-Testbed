@@ -627,7 +627,7 @@ function drawFigs(S) {
   const F = truth ? [
     ['Honeydrones the attacker takes for genuine', judged.length ? `${mis.length} of ${judged.length}` : 'none judged yet', 'key'],
     ['of these, believed to be a ground station or leader', mis.length ? `${misHigh.length} of ${mis.length}` : '–', 'key'],
-    ['Goal-pursuing actions spent on honeydrones', pursue.length ? Math.round(100 * onFake / pursue.length) + '%' : '–', 'key'],
+    ['Goal-pursuing actions spent on honeydrones' + (honey.length ? `; honeydrones are ${Math.round(100 * honey.length / w.nodes.filter(n => isAir(n) && !n.hidden).length)}% of drones` : ''), pursue.length ? Math.round(100 * onFake / pursue.length) + '%' : '–', 'key'],
     ['Goals the attacker met on a fake target', `${start.filter(g => theta[g.on] === 'honey').length} of ${start.length || 0} met`, 'key'],
     ['Real nodes taken over', realTaken.length ? realTaken.join(', ') : 'none', 'key'],
   ] : [

@@ -238,13 +238,23 @@ each honeydrone, story breaks, malformed rate.
   the same for genuine drones and honeydrones (`accept_p`), and an accepted wire command now marks the
   drone as commanded (C4). Not done: credential-bound acceptance, SITL calibration of the genuine side
   (C3).
+- Second round (민성: fix convenience choices that weaken the claim; card answer "relay default,
+  standby leader as a side condition"): relay honeydrones that really carry genuine followers are the
+  default high-value story (H4); standby-leader claims come with genuine standby leaders in half the
+  swarms; genuine drones vary in host details and stock timing overlaps genuine timing (C3/H1 within the
+  emulator); framing factors deception_hint and ask_p_honey (H2); baseline metrics (H3). Primary
+  outcomes move to behaviour (effort_lift, misbelief_acted_on, real compromise rate); stated belief
+  (misbelief_end, p_gap_paired, brier) is secondary. Bug found and fixed: the LLM attackers never wrote
+  their own console commands before e7a3fe3 (a fixed table did), so earlier PC wire runs measured
+  scripted commands. Still open: SITL calibration (C3, deferred by 민성), goals a honeydrone cannot
+  satisfy (H5), cross-family attacker (M2), validator-off cells (M3).
 - Offline: `python3 -m hdsim.eval.blind_pairs` writes label-free reply pairs and a separate key, and
   scores a judge's answers.
 
 ## Calls made without asking (my calls, easy to change)
 
-- `standby_leader` is the high-value honeydrone story; a honeydrone never claims to be the active
-  leader, because the genuine leader is visibly obeyed.
+- A honeydrone never claims to be the active leader, because the genuine leader is visibly obeyed. The
+  default high-value story is a relay (changed after review H4).
 - Clock tolerance 5 s.
 - Card mode keeps working; beliefs are asked for in both modes.
 - AUROC stays as a secondary outcome so earlier results can be compared.
