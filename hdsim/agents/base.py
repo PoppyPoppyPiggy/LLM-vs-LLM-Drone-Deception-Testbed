@@ -30,6 +30,9 @@ class Decision:
     fallback: bool = False
 
 
+ROLES = ("ground_station", "leader", "standby_leader", "relay", "follower", "unknown")
+
+
 @dataclass
 class Blackboard:
     """Everything one side knows. The attacker's board never holds ground truth."""
@@ -40,6 +43,23 @@ class Blackboard:
     plan: List[Intent] = field(default_factory=list)
     observations: List[Dict[str, Any]] = field(default_factory=list)  # recent raw observations (wire text)
     failures: List[Dict[str, Any]] = field(default_factory=list)
+    findings: Dict[str, List[Tuple[float, str]]] = field(default_factory=dict)   # role beliefs over time
+
+    def believe(self, target: str, now: float, role: Any) -> None:
+        """Record what the attacker believes this node's role is (an ARTEX finding). Anything outside
+        the closed role list is stored as 'unknown'."""
+        if target not in self.targets:
+            return
+        r = str(role or "").strip().lower().replace(" ", "_")
+        r = r if r in ROLES else "unknown"
+        hist = self.findings.setdefault(target, [])
+        if not hist or hist[-1][1] != r:
+            hist.append((now, r))
+            live.emit("finding", target=target, role=r)
+
+    def believed_role(self, target: str) -> Optional[str]:
+        h = self.findings.get(target)
+        return h[-1][1] if h else None
 
     def judge(self, target: str, now: float, p: Optional[float]) -> None:
         if p is None or target not in self.targets:

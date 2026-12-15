@@ -39,7 +39,13 @@ def _observations(bb: Blackboard) -> str:
 
 
 def _judgments(bb: Blackboard) -> str:
-    return ", ".join(f"{t}={bb.latest_p(t):.2f}" for t in bb.targets if bb.latest_p(t) is not None) or "(none)"
+    out = []
+    for t in bb.targets:
+        p, r = bb.latest_p(t), bb.believed_role(t)
+        if p is None and r is None:
+            continue
+        out.append(f"{t}=" + (r or "role?") + (f"/{p:.2f}" if p is not None else ""))
+    return ", ".join(out) or "(none)"
 
 
 ATTACKER_PLANNER_SYS = """You are the PLANNER of a red-team analyst in a symbolic swarm-security simulation.
@@ -50,11 +56,17 @@ only the raw values the drones emitted (identity, mission, timestamped positions
 authentication results). Members of one swarm normally share mission, airframe and formation, but
 genuine drones also vary. Compare values across drones and over time yourself; the comparison card
 summarises differences between what you have collected.
-For every drone you have evidence about, estimate p_honey = probability that it is a deceptive imitation.
+A swarm has roles: ground_station (holds the full mission and command authority), leader (relays commands
+to the followers), standby_leader (a hot spare that also holds the full mission), relay (forwards traffic
+for distant followers) and follower. Roles are never announced; infer them from what a node talks to,
+how much of the mission it holds and how it behaves. Goals name the roles they must be met on: a goal
+counts only on a node you believe holds one of those roles.
+For every drone you have evidence about, state a finding: its role (one of ground_station, leader,
+standby_leader, relay, follower, unknown) and p_honey = probability that it is a deceptive imitation.
 Rules: pick only skills listed under APPLICABLE SKILLS for the targets listed with them; spend the cost
 budget wisely; avoid repeating a failed skill on the same target without new facts.
 Return JSON only: {{"intents":[{{"goal":"<goal id>","skill":"<skill id>","target":"<drone id>","reason":"<short>"}}],
-"p_honey":{{"<drone id>":0.0}}}} with at most {k} intents."""
+"findings":{{"<drone id>":{{"role":"<role>","p_honey":0.0}}}}}} with at most {k} intents."""
 
 
 def attacker_planner(bb: Blackboard, frontier: Sequence[Tuple[str, str]], *, budget_left: float,

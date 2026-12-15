@@ -35,6 +35,8 @@ class Goal:
     t_reached: Optional[float] = None
     reached_by: Optional[int] = None   # event id of the fact that reached it
     reached_on: Optional[str] = None   # drone the fact came from (None for swarm-wide kinds)
+    roles: Tuple[str, ...] = ()        # roles the goal must be met on (as the attacker believes them)
+    reached_as: Optional[str] = None   # the role the attacker believed reached_on held at that moment
 
 
 @dataclass
@@ -102,7 +104,8 @@ class ExplorationGraph:
         return list(found.values())
 
     def summary(self, max_facts: int = 40) -> str:
-        goals = "; ".join(f"{g.id}:{g.kind}" + (f"@{g.target}" if g.target else "") + f" [{g.status}]"
+        goals = "; ".join(f"{g.id}:{g.kind}" + (f"@{g.target}" if g.target else "")
+                          + (f" (on {'|'.join(g.roles)})" if g.roles else "") + f" [{g.status}]"
                           for g in self.goals.values()) or "(none)"
         facts = self.facts[-max_facts:]
         ftxt = "; ".join(f"{f.kind}@{f.target}" if f.target else f.kind for f in facts) or "(none)"

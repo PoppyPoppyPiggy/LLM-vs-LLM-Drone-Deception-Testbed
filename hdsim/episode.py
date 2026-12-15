@@ -483,6 +483,9 @@ class _Episode:
                             "breadcrumb_facts": list(self.breadcrumb_facts)},
                 "defense_log": list(getattr(self.dfn, "log", [])),
                 "roles": {n.opaque: n.role for n in self.world.nodes},
+                "claimed_roles": {n.opaque: (st.role if (st := (self.dfn.story_for(n) if hasattr(self.dfn, "story_for") else None)) else n.role)
+                                  for n in self.world.nodes if n.theta == "honey"},
+                "findings": {t: [[round(a, 3), r] for a, r in h] for t, h in self.bb.findings.items()},
                 "assets": {a.opaque: a.role for a in self.world.assets},
                 "exposed": dict(self.exposed),
                 "compromised": dict(self.compromised),

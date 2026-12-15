@@ -164,3 +164,16 @@ class WireModeTest(unittest.TestCase):
     def test_card_mode_still_default(self):
         r = ep(seed=3)
         self.assertFalse(any(x.get("command") for x in r["trace"]))
+
+
+class FindingsRecordedTest(unittest.TestCase):
+    def test_eval_holds_role_findings_and_true_roles(self):
+        from tests.hdsim.fakes import FakeLLM
+        r = ep(atk="atk.planner_worker", dfn="def.llm_single", llm=FakeLLM(seed=2), io="wire", window=800,
+               n_nodes=6, honey_ratio=0.34, seed=2)
+        f = r["eval"]["findings"]
+        self.assertTrue(f)
+        for t, hist in f.items():
+            self.assertIn(t, r["eval"]["roles"])
+            self.assertTrue(all(len(x) == 2 for x in hist))
+        self.assertIn("claimed_roles", r["eval"])

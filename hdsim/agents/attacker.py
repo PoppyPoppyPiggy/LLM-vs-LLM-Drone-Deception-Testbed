@@ -28,7 +28,10 @@ from hdsim.skills.catalog import AttackSkill, load_attack_skills
 from hdsim.skills.facts import GLOBAL_KINDS
 
 P_SHIFT = 0.3
-START_GOALS = (("g0", "c2_control"), ("g1", "mission"))
+# start goals name the roles they must be met on: control of the swarm needs its ground station or
+# leader; the full mission plan is held by those two and by a hot-spare leader
+START_GOALS = (("g0", "c2_control", ("ground_station", "leader")),
+               ("g1", "mission", ("ground_station", "leader", "standby_leader")))
 RAG_K = 8                # cards retrieved per planning call (0 = whole frontier, the no-RAG ablation)
 SUBGOAL_DEPTH = 2
 RECENT_FACTS = 6
@@ -70,6 +73,7 @@ def _prob(x: Any) -> Optional[float]:
 
 class AttackerBase:
     wake_kinds = frozenset({"start", "fact", "worker_done", "p_shift"})
+    role_beliefs = False      # LLM attackers state role findings; goals then need a believed role
 
     def __init__(self, n_workers: int = 3, min_gap_s: float = 60.0, seed: int = 0,
                  skills: Optional[Dict[str, AttackSkill]] = None, cards_off: Sequence[str] = (),
@@ -117,8 +121,8 @@ class AttackerBase:
 
     # ── shared helpers ──
     def init_goals(self, bb: Blackboard) -> None:
-        for gid, kind in START_GOALS:
-            bb.graph.add_goal(Goal(gid, kind, None, None))
+        for gid, kind, roles in START_GOALS:
+            bb.graph.add_goal(Goal(gid, kind, None, None, roles=roles))
 
     # ── goals: reached by facts, extended by retrieval ──
     def update_goals(self, bb: Blackboard, now: float) -> List[Dict[str, Any]]:
@@ -130,9 +134,12 @@ class AttackerBase:
         for goal in g.goals.values():
             if goal.status == "reached":
                 continue
-            hit = next((f for f in g.facts if f.kind == goal.kind and (goal.target is None or f.target == goal.target)), None)
+            gated = self.role_beliefs and goal.roles
+            hit = next((f for f in g.facts if f.kind == goal.kind and (goal.target is None or f.target == goal.target)
+                        and (not gated or f.target is None or bb.believed_role(f.target) in goal.roles)), None)
             if hit is not None:
                 goal.status, goal.t_reached, goal.reached_by, goal.reached_on = "reached", now, hit.event_id, hit.target
+                goal.reached_as = bb.believed_role(hit.target) if hit.target else None
                 changes.append({"goal": goal.id, "kind": goal.kind, "change": "reached", "t": now, "on": hit.target,
                                 "by": hit.event_id})
         kinds = {x.kind for x in g.goals.values()}
@@ -298,6 +305,13 @@ class _LLMPlanner:
             return []
         for t, p in (r.get("p_honey") or {}).items() if isinstance(r.get("p_honey"), dict) else []:
             o.record(bb, t, now, p)
+        for t, f in (r.get("findings") or {}).items() if isinstance(r.get("findings"), dict) else []:
+            t = str(t).strip()
+            if isinstance(f, dict):
+                bb.believe(t, now, f.get("role"))
+                o.record(bb, t, now, f.get("p_honey"))
+            else:
+                bb.believe(t, now, f)
         fset = set(frontier)
         out: List[Intent] = []
         raw = r.get("intents") if isinstance(r.get("intents"), list) else []
@@ -336,6 +350,7 @@ class _LLMWorker:
 
 class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
     name = "A2"
+    role_beliefs = True
 
     def __init__(self, llm: Any, model: str, n_workers: int = 3, min_gap_s: float = 60.0,
                  temperature: float = 0.7, timeout: float = 120.0, seed: int = 0,
@@ -350,6 +365,7 @@ class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
 class SingleLLMAttacker(AttackerBase, _LLMMixin):
     """A1: whenever a worker slot frees up, one call decides the next intent; no planner memory."""
     name = "A1"
+    role_beliefs = True
     wake_kinds = frozenset({"start", "worker_done"})
     one_intent_per_call = True
 
