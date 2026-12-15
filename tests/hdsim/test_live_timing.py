@@ -155,3 +155,19 @@ class RoleStreamTest(unittest.TestCase):
         self.assertTrue(any(e["kind"] == "finding" for e in sink.events))
         added = [e for e in sink.events if e["kind"] == "goal" and e["change"] == "added" and e["goal"] == "g0"]
         self.assertEqual(set(added[0]["roles"]), {"ground_station", "leader"})
+
+
+class TradeoffStreamTest(unittest.TestCase):
+    """Every honeydrone reply the model writes, and every attacker command, is on the live stream with
+    what it cost and how it went, so the dashboard can show the model's trade-off."""
+
+    def test_reply_and_command_events(self):
+        sink = live.Sink(keep=True)
+        _run("atk.planner_worker", "def.llm_single", sink=sink, n_nodes=8, honey_ratio=0.35, io="wire",
+             window_s=900.0)
+        rep = [e for e in sink.events if e["kind"] == "reply"]
+        self.assertTrue(rep)
+        self.assertTrue(all({"node", "malformed", "story_break", "copy", "latency_s"} <= set(e) for e in rep))
+        cmd = [e for e in sink.events if e["kind"] == "command"]
+        self.assertTrue(cmd)
+        self.assertTrue(all({"target", "command", "suggested"} <= set(e) for e in cmd))

@@ -145,6 +145,9 @@ class WireMetricsTest(unittest.TestCase):
         r["eval"].update(goals=[], assets={}, exposed={})
         m = attack_metrics(r)
         self.assertAlmostEqual(m["defender_copy_rate"], 0.4)
+        self.assertIsNone(m["attacker_took_suggestion_rate"])
+        r["eval"]["attacker_stats"] = {"console_calls": 4, "console_took_suggestion": 3}
+        self.assertAlmostEqual(attack_metrics(r)["attacker_took_suggestion_rate"], 0.75)
         self.assertAlmostEqual(m["defender_story_break_rate"], 0.3)
         self.assertEqual(m["commands"], 2)
         self.assertAlmostEqual(m["commands_dry_rate"], 0.5)

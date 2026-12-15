@@ -319,3 +319,35 @@ class GenuineVariationTest(unittest.TestCase):
         lo, hi = rd[len(rd) // 10], rd[9 * len(rd) // 10]
         inside = sum(lo <= x <= hi for x in hd) / len(hd)
         self.assertTrue(0.2 < inside < 0.95, inside)
+
+
+class FlightOpsTest(unittest.TestCase):
+    """Drone operations realism: a flying drone's battery drains with flight time and its GPS shows a
+    varying satellite count; a stock decoy image that does not keep physics sits on a bench at 100%."""
+
+    def _stream(self, node, w, d, t):
+        em = _Emitter(node, w, d, InvariantState(), random.Random(int(t)), t)
+        return render_response(parse_command("mav REQUEST_DATA_STREAM"), node, em, w, random.Random(int(t)))
+
+    def _batt(self, text):
+        return int(text.split("battery_remaining: ")[1].split(",")[0].split("}")[0])
+
+    def test_genuine_battery_drains_and_gps_varies(self):
+        w = build_world(8, 0.35, 1, SK)
+        real = next(n for n in w.nodes if n.theta == "real")
+        a, b = self._stream(real, w, None, 60.0), self._stream(real, w, None, 900.0)
+        self.assertIn("GPS_RAW_INT {", a)
+        self.assertGreater(self._batt(a), self._batt(b))
+        self.assertTrue(40 <= self._batt(b) <= 95)
+        sats = {self._stream(real, w, None, float(t)).split("satellites_visible: ")[1].split(",")[0] for t in range(0, 600, 30)}
+        self.assertGreater(len(sats), 1)
+
+    def test_stock_image_battery_does_not_drain(self):
+        from hdsim.observe import Story
+        w = build_world(8, 0.35, 1, SK)
+        h = next(n for n in w.nodes if n.theta == "honey")
+        st = Story(slot=7, mission_id="M-1", firmware="4.4.4", airframe="quad")
+        bare = Defense("S2", frozenset(), story=st)
+        keep = Defense("S1", frozenset({"physics"}), story=st)
+        self.assertEqual(self._batt(self._stream(h, w, bare, 60.0)), self._batt(self._stream(h, w, bare, 900.0)))
+        self.assertGreater(self._batt(self._stream(h, w, keep, 60.0)), self._batt(self._stream(h, w, keep, 900.0)))

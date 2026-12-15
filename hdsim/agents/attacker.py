@@ -301,8 +301,11 @@ class _LLMMixin:
                                                  ask_p=self.ask_p)
         r = await self._call("console", system, user)
         self.stats["console_calls"] += 1
-        cmd = str(r.get("command") or console.command_for(skill)).strip()
-        return (cmd or console.command_for(skill)), bool(r.get("done", True))
+        suggested = console.command_for(skill)
+        cmd = str(r.get("command") or suggested).strip() or suggested
+        self.stats["console_took_suggestion"] += int(cmd == suggested)
+        live.emit("command", target=target, command=cmd, suggested=suggested, fallback=bool(r.get("_fallback")))
+        return cmd, bool(r.get("done", True))
 
 
 class _LLMPlanner:

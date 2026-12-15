@@ -636,10 +636,17 @@ function drawFigs(S) {
     ['Nodes suspected of being decoys', Object.values(S.judge).filter(p => p >= 0.5).length, 'key'],
     ['Start goals met', start.length, 'key'],
   ];
-  F.push(['Attacker reasoning', fmt(sum(S.plans, e => e.think_s) + sum(S.es.filter(e => e.kind === 'start'), e => e.think_s)) + ' s', 'cost'],
-    ['Defender reasoning', fmt(sum(S.defs, e => e.think_s)) + ' s', 'cost'],
-    ['Model calls', llm.length, 'cost'],
-    ['Tokens', sum(llm, e => (e.prompt_tokens || 0) + (e.completion_tokens || 0)).toLocaleString(), 'cost']);
+  // the model's trade-off: what each side's model cost, and how well the honeydrone's model wrote
+  const tok = role => sum(llm.filter(e => e.role === role), e => (e.prompt_tokens || 0) + (e.completion_tokens || 0));
+  const rep = S.es.filter(e => e.kind === 'reply'), cmds = S.es.filter(e => e.kind === 'command');
+  const bad = rep.filter(e => e.malformed).length, brk = rep.filter(e => e.story_break).length;
+  F.push([`Attacker model: ${llm.filter(e => e.role === 'attacker').length} calls, ${tok('attacker').toLocaleString()} tokens`, fmt(sum(S.plans, e => e.think_s) + sum(S.es.filter(e => e.kind === 'start'), e => e.think_s)) + ' s reasoning', 'cost'],
+    [`Honeydrone model: ${llm.filter(e => e.role === 'defender').length} calls, ${tok('defender').toLocaleString()} tokens`, fmt(sum(S.defs, e => e.think_s)) + ' s reasoning', 'cost']);
+  if (rep.length) F.push(
+    ['Replies the honeydrone model wrote; malformed (stock image sent instead) and story breaks', `${rep.length}; ${bad} / ${brk}`, 'cost'],
+    ['Wait the model added to each honeydrone reply, mean', fmt(1000 * sum(rep, e => e.latency_s) / rep.length, 0) + ' ms', 'cost'],
+    ['Similarity of written replies to the emulator answer (1 = copied)', fmt(sum(rep, e => e.copy) / rep.length, 2), 'cost']);
+  if (cmds.length) F.push(['Attacker commands that only took the suggested command', Math.round(100 * cmds.filter(e => e.command === e.suggested).length / cmds.length) + '%', 'cost']);
   $('figs').innerHTML = F.map(([k, v, c]) => `<div class="fig ${c}"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
 }
 

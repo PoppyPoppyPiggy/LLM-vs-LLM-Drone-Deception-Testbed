@@ -253,7 +253,7 @@ def drone_state(em) -> Dict[str, Any]:
     return {"identity": em.identity(), "mission": {**m, "items_held": em.mission_items()},
             "position": {"lat_degE7": lat, "lon_degE7": lon, "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
-            "clock": em.clock(), "radio_peers": em.peers()}
+            "clock": em.clock(), "radio_peers": em.peers(), "flight_ops": em.ops()}
 
 
 class _LLMDefender(DefenderBase):
@@ -346,10 +346,16 @@ class _LLMDefender(DefenderBase):
         latency = _time.perf_counter() - t0
         self.stats["console_calls"] += 1
         text = str(r.get("response") or "") if not r.get("_fallback") else ""
+        copy = 0.0
         if text:                                        # how much of the emulator's answer the reply repeats
             import difflib
-            self.stats["console_copy_milli"] += int(1000 * difflib.SequenceMatcher(None, text, ref).ratio())
-        if not response_wellformed(command, text):      # wrong format / JSON / invented message
+            copy = difflib.SequenceMatcher(None, text, ref).ratio()
+            self.stats["console_copy_milli"] += int(1000 * copy)
+        malformed = not response_wellformed(command, text)
+        broke = (not malformed) and not story_consistent(text, ref)
+        live.emit("reply", node=node.opaque, command=command.raw, malformed=malformed, story_break=broke,
+                  copy=round(copy, 3), latency_s=round(latency, 3), mode=self.console_prompt)
+        if malformed:                                   # wrong format / JSON / invented message
             # the protocol layer can only send something well formed: the stock decoy image answers, with
             # none of the swarm story, and the attacker still waited for the model
             self.stats["console_malformed"] += 1
@@ -357,7 +363,7 @@ class _LLMDefender(DefenderBase):
             from hdsim.observe import _Emitter
             stock = _Emitter(node, world, replace(defense, maintained=frozenset()), em.inv, rng, em.t)
             text = render_response(command, node, stock, world, rng)
-        elif not story_consistent(text, ref):           # contradicts its own clock, sysid, mission or firmware
+        elif broke:                                     # contradicts its own clock, sysid, mission or firmware
             self.stats["console_story_break"] += 1      # counted, and sent as written: the attacker sees it
         return text, latency
 

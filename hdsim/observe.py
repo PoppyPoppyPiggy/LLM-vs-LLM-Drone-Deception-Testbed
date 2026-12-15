@@ -215,6 +215,22 @@ class _Emitter:
             return {"time_unix_usec": SIM_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int(boot_s * 1000)}
         return {"time_unix_usec": STALE_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int((self.t % 600 + 12.0) * 1000)}
 
+    def ops(self) -> Dict[str, Any]:
+        """Flight-operations state: battery drains with flight time at a per-drone rate (about 30-40 min
+        endurance), and the GPS sees a satellite count that changes as the swarm moves. A honeydrone that
+        does not keep physics runs a bench image: full battery on external power, a fixed satellite count."""
+        if self.ground:
+            return {"battery_remaining": -1, "voltage_battery": 0, "satellites_visible": 0, "fix_type": 0, "eph": 9999}
+        if not self.keeps("physics"):
+            return {"battery_remaining": 100, "voltage_battery": 16800, "satellites_visible": 10, "fix_type": 3, "eph": 120}
+        r = random.Random(f"ops:{self.n.id}")
+        start, endurance = r.uniform(94.0, 100.0), r.uniform(1800.0, 2400.0)
+        pct = max(5.0, start - 100.0 * self.t / endurance)
+        bucket = int(self.t // 60)                      # sky geometry changes slowly
+        sats = random.Random(f"sats:{self.w.swarm.mission_id}:{bucket}").randint(11, 16) + r.choice((-1, 0, 0, 1))
+        return {"battery_remaining": int(pct), "voltage_battery": int(13200 + 36 * pct + self.rng.gauss(0, 20)),
+                "satellites_visible": sats, "fix_type": 3, "eph": int(70 + 8 * (16 - sats) + self.rng.gauss(0, 4))}
+
     def host(self) -> Dict[str, Any]:
         """Companion-computer details that differ from drone to drone (process ids, log names, kernel
         build). A honeydrone that does not keep cross-node agreement runs the stock image, and every stock
