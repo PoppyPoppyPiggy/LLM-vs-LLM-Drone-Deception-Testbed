@@ -140,14 +140,32 @@ class ControlAcceptanceTest(unittest.TestCase):
                                 node, em, w, random.Random(i)) for i in range(40)]
         return sum("ACCEPTED" in o for o in outs)
 
-    def test_honeydrone_keeping_consequence_plays_the_command_out(self):
+    def test_emulated_acceptance_is_the_same_for_every_flight_controller(self):
+        """Review C4: the emulator never makes a honeydrone easier to take over than a genuine drone.
+        The consequence group only decides whether an accepted command visibly changes the track."""
+        from hdsim.console import ACCEPT_P
         w = build_world(6, 0.4, 3, SK)
         honey = next(n for n in w.nodes if n.theta == "honey")
+        real = next(n for n in w.nodes if n.theta == "real")
         from hdsim.observe import Story
         st = Story(slot=0, mission_id=w.swarm.mission_id, firmware=w.swarm.firmware, airframe=w.swarm.airframe)
-        keep = Defense("S5", frozenset({"consequence"}), story=st)
-        none = Defense("S2", frozenset(), story=st)
-        self.assertGreater(self._arm(honey, keep), self._arm(honey, none))
+        rate = lambda node, d: sum(self._arm1(node, d, i) for i in range(2000)) / 2000
+        for node, d in ((honey, Defense("S5", frozenset({"consequence"}), story=st)),
+                        (honey, Defense("S2", frozenset(), story=st)), (real, None)):
+            self.assertAlmostEqual(rate(node, d), ACCEPT_P, delta=0.03)
+
+    def _arm1(self, node, defense, i):
+        w = build_world(6, 0.4, 3, SK)
+        em = _Emitter(node, w, defense, InvariantState(), random.Random(0), 100.0)
+        return "ACCEPTED" in render_response(parse_command("mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"),
+                                             node, em, w, random.Random(i))
+
+    def test_an_accepted_control_reply_marks_the_drone_as_commanded(self):
+        from hdsim.console import marks_injection
+        arm = parse_command("mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1")
+        self.assertTrue(marks_injection(arm, "COMMAND_ACK {command: MAV_CMD_COMPONENT_ARM_DISARM, result: MAV_RESULT_ACCEPTED}"))
+        self.assertFalse(marks_injection(arm, "COMMAND_ACK {command: MAV_CMD_COMPONENT_ARM_DISARM, result: MAV_RESULT_FAILED}"))
+        self.assertFalse(marks_injection(parse_command("mav HEARTBEAT"), "MAV_RESULT_ACCEPTED"))
 
 
 class GroundStationCoherenceTest(unittest.TestCase):

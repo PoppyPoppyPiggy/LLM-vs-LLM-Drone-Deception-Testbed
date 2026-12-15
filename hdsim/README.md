@@ -156,8 +156,10 @@ exchange real commands and responses instead:
   (`write_response`), validated per command (the response must contain the message type that command expects, in protocol
   form, not JSON or an invented message); malformed, off-format or empty text is replaced by the stock
   decoy image's answer (none of the swarm story is kept) and the model's latency still delays the reply,
-  so a model failure is never repaired into a good answer. A honeydrone that keeps the `consequence` group plays a
-  control command out (ACCEPTED), like a countered card.
+  so a model failure is never repaired into a good answer. The emulator accepts a control command
+  at the same rate on every flight controller (`accept_p`, default 0.12; ground stations never arm). A
+  honeydrone's model may choose to accept when it writes the reply; an accepted reply marks the drone as
+  commanded, and only a honeydrone that keeps the `consequence` group then shows the changed track.
 - A fact enters the exploration graph only when the response text supports its kind (`extract_claims`,
   `wire_facts`), so a claim with no wire evidence does not advance the attacker.
 - A honeydrone's reply time is its model's real generation time (`perf_counter`), unless the timing

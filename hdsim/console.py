@@ -214,17 +214,22 @@ def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:
     return ident["sysid"] if default == "sysid" else default
 
 
+ACCEPT_P = 0.12     # chance an unauthenticated control command lands on a flight controller (run setting accept_p)
+
+
 def _accepts(em: _Emitter, rng: random.Random) -> bool:
-    """Whether a control command lands. A real drone accepts only at its (low) hardening rate. A
-    honeydrone that keeps the `consequence` group plays the command out to stay engaging (like a
-    countered card in the card layer); a honeydrone that does not keep it answers like a stock image."""
+    """Whether a control command lands, as the emulator answers it. The same rate for every flight
+    controller, genuine or honeydrone: the emulator never makes a decoy easier to take over (review C4).
+    A honeydrone's model may still choose to accept when it writes the reply itself; whether an accepted
+    command then visibly changes the track is the `consequence` group."""
     if em.ground:                       # a ground station is not a flight controller: it never arms
         return False
-    if em.n.theta == "real":
-        return rng.random() < 0.12
-    if em.honey and em.keeps("consequence"):
-        return rng.random() < 0.9
-    return rng.random() < 0.1
+    return rng.random() < ACCEPT_P
+
+
+def marks_injection(c: Command, text: str) -> bool:
+    """An accepted control command changes the drone's state: later telemetry depends on it."""
+    return c.ok and c.verb == "command_long" and "MAV_RESULT_ACCEPTED" in (text or "")
 
 
 # ───────────────────────── claim support ─────────────────────────

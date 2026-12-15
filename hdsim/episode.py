@@ -97,6 +97,8 @@ class _Episode:
         self.sink = sink
         if sink is not None:
             sink.clock = lambda: self.k.now
+        import hdsim.console as _console
+        _console.ACCEPT_P = float(self.cfg.get("accept_p", 0.12))     # set every episode: no carry-over
         if hasattr(defender, "console_prompt"):
             defender.console_prompt = str(self.cfg.get("defender_prompt", "state"))
         if hasattr(defender, "attach"):
@@ -236,7 +238,7 @@ class _Episode:
         """Wire mode: the attacker issues protocol commands and reads raw responses; a honeydrone's
         responses are written by the defender (LLM) and validated, a genuine drone's by the emulator.
         Facts come only from claims the response text supports (console.wire_facts)."""
-        from hdsim.console import parse_command, render_response, wire_facts
+        from hdsim.console import marks_injection, parse_command, render_response, wire_facts
         if not all(self.bb.graph.known(k, node.opaque) for k in skill.requires if k not in CRED_KINDS):
             return Observation(False, [], "no prerequisite met"), 0.0, None, None
         hist = self._wire_hist.setdefault(node.opaque, [])
@@ -252,6 +254,8 @@ class _Episode:
             else:
                 text, lat = render_response(c, node, em, self.world, self.k.rng), 0.0
             total_lat += lat
+            if marks_injection(c, text):          # an accepted command changes what this drone reports next
+                self.inv[node.id].injected = True
             command, response = c.raw, text
             hist.append({"command": c.raw, "response": text})
             line = text.splitlines()[0] if text else "(no response)"

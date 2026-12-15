@@ -155,10 +155,10 @@ Checks made inside the simulator (each is a unit test and a per-run count):
    flies at a spare slot behind the formation. Collisions remain only in the no-coordination cell, and
    the map labels them as "two drones claim slot 3".
 2. Clock: the defender prompt carries the current sim time and boot time; the validator rejects a
-   reply whose time fields differ from sim time by more than 5 s, and the stock emulator answers
-   instead. The count goes into `defender_story_breaks`.
+   reply whose time fields differ from sim time by more than 5 s counts as a story break
+   (`defender_story_break_rate`); the reply is sent as written, so the attacker sees the slip.
 3. Identity: sysid, firmware and mission id in a written reply must match the honeydrone's story;
-   mismatches count as story breaks and fall back.
+   mismatches count as story breaks.
 4. Role: a claimed role must be supported by its network peers and mission scope.
 
 Check made outside the simulator, after runs (no labels to the judge):
@@ -231,6 +231,13 @@ each honeydrone, story breaks, malformed rate.
 - In this world only honeydrones ever claim standby_leader. An attacker that learned "a standby leader is
   always a decoy" would exploit it; the LLM is not told this, but the paper must state it as a threat or
   a later version should give large genuine swarms a real hot spare.
+- After the independent review (tiis/design_validity_review.md): a malformed honeydrone reply is
+  replaced by the stock image answer with the model's latency kept (C2); story breaks are counted and
+  sent as written, not repaired; the model gets its own state by default, the emulator answer only in the
+  `defender_prompt=reference` ablation, and `defender_copy_rate` is recorded (C1); emulated acceptance is
+  the same for genuine drones and honeydrones (`accept_p`), and an accepted wire command now marks the
+  drone as commanded (C4). Not done: credential-bound acceptance, SITL calibration of the genuine side
+  (C3).
 - Offline: `python3 -m hdsim.eval.blind_pairs` writes label-free reply pairs and a separate key, and
   scores a judge's answers.
 
