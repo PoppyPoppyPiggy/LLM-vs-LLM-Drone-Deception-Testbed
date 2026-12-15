@@ -253,6 +253,7 @@ class SingleLLMAttacker(AttackerBase, _LLMMixin):
     """A1: whenever a worker slot frees up, one call decides the next intent; no planner memory."""
     name = "A1"
     wake_kinds = frozenset({"start", "worker_done"})
+    one_intent_per_call = True
 
     def __init__(self, llm: Any, model: str, n_workers: int = 3, temperature: float = 0.7,
                  timeout: float = 120.0, seed: int = 0, **_: Any) -> None:

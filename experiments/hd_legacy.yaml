@@ -1,0 +1,39 @@
+# Generated once on 2026-12-15 from the comparison design doc. Do not edit after the first run:
+# any change creates a new spec hash and must be reported as a deviation.
+spec: 'hdsim legacy bridge (manuscript loop shape: 7 actions, 12 decisions per drone visit)'
+defaults:
+  mode: legacy
+  legacy_steps: 12
+  window_s: 100000
+  budget: 100000
+  n_nodes: 5
+  honey_ratio: 0.4
+  n_workers: 1
+  min_gap_s: 0
+  temperature: 0.7
+  timeout: 120
+  defender_model: qwen2.5:7b
+  think: default
+  seeds: 0-15
+exclusion:
+  metric: fallback_rate
+  max: 0.2
+note: RAG and the manuscript deceiver are not ported; the RAG contrast is rerun in the original code (Track A).
+hypotheses: []
+cells:
+- name: leg_structure_single
+  attacker: atk.single
+  defender: def.llm_single
+  attacker_model: qwen2.5:7b
+- name: leg_structure_review
+  attacker: atk.single
+  defender: def.llm_self_review
+  attacker_model: qwen2.5:7b
+- name: leg_size_0.5b
+  attacker: atk.single
+  defender: def.llm_single
+  attacker_model: qwen2.5:0.5b
+- name: leg_size_14b
+  attacker: atk.single
+  defender: def.llm_single
+  attacker_model: qwen2.5:14b

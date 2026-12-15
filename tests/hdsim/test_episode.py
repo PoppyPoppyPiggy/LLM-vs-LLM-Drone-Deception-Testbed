@@ -90,3 +90,9 @@ class LineageTest(unittest.TestCase):
         kinds = {f[0] for x in r["trace"] for f in x["facts"] if f[3] in hf}
         self.assertTrue(kinds)
         self.assertFalse(kinds & {"rf_presence", "drone_located"})
+
+
+class SingleAttackerParallelTest(unittest.TestCase):
+    def test_single_llm_attacker_fills_every_free_worker(self):
+        r = ep(window=300, atk="atk.single", dfn="def.rule", llm=FakeLLM())
+        self.assertEqual({x["worker"] for x in r["trace"]}, {0, 1, 2})

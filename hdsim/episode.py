@@ -75,7 +75,11 @@ class _Episode:
             self.atk.mark_woken(now)
             if hasattr(self.atk, "budget_left"):
                 self.atk.budget_left = self.cfg["budget"] - self.spent
-            self.queue.extend(await self.atk.planner.plan(self.bb, now))
+            calls = 1
+            if getattr(self.atk, "one_intent_per_call", False):     # A1: one call per free worker
+                calls = max(1, len(self.idle) - len(self.queue))
+            for _ in range(calls):
+                self.queue.extend(await self.atk.planner.plan(self.bb, now))
             if self.atk.take_shift():
                 pass                                  # judgments from the planner itself never re-wake it
         nxt = self.atk.next_wake_time()

@@ -63,9 +63,10 @@ def attacker_planner(bb: Blackboard, frontier: Sequence[Tuple[str, str]], *, bud
         skills = load_attack_skills()
     system = ATTACKER_PLANNER_SYS.format(tells=", ".join(sorted(TELL_OF.values())) + ", credential_mismatch", k=k)
     fails = "; ".join(f"{f['skill']}@{f['target']}" for f in bb.failures[-8:]) or "(none)"
+    busy = "; ".join(f"{i.skill_id}@{i.target}" for i in bb.plan) or "(none)"
     user = (f"time: {now:.0f} s; cost budget left: {budget_left:g}\n"
             f"drones: {', '.join(bb.targets)}\n{bb.graph.summary()}\n"
-            f"recent failures: {fails}\ncurrent estimates: {_judgments(bb)}\n"
+            f"in progress: {busy}\nrecent failures: {fails}\ncurrent estimates: {_judgments(bb)}\n"
             f"RECENT OBSERVATIONS:\n{_observations(bb)}\n"
             f"APPLICABLE SKILLS:\n{_frontier_cards(frontier, skills)}")
     return system, user
