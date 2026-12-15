@@ -331,21 +331,33 @@ class _LLMDefender(DefenderBase):
     async def write_response(self, node, command, defense, em, world, rng):
         """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
         malformed or empty text falls back to the stock decoy emulator (which is detectable)."""
-        from hdsim.console import render_response, response_wellformed, story_consistent
+        from hdsim.console import expected_reply, render_response, response_wellformed, story_consistent
         import time as _time
+        from core import llm_client
+        from hdsim import timing
         ref = render_response(command, node, em, world, rng)
         story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
+        expect = expected_reply(command)
         if self.console_prompt == "reference":          # ablation: the model sees a ready answer
             sys, user = prompts.defender_console(command.raw, story, sorted(defense.maintained), ref,
                                                  clock=em.clock())
         else:                                           # default: only the drone's own state
             sys, user = prompts.defender_console_state(command.raw, story, sorted(defense.maintained),
                                                        drone_state(em))
+        user += f"\nreply message the protocol expects: {expect}"
+        n0 = len(llm_client._CALLS)
         t0 = _time.perf_counter()
         r = await self._call("console", sys, user)
-        latency = _time.perf_counter() - t0
+        self.stats["console_wall_ms"] += int(1000 * (_time.perf_counter() - t0))
+        # the wait the attacker sees is the model's time from its token counts at the run's rates, like every
+        # other model time on the simulated clock; wall time also holds queueing behind the attacker's own
+        # model on a shared GPU, so it is only recorded
+        latency = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
         self.stats["console_calls"] += 1
-        text = str(r.get("response") or "") if not r.get("_fallback") else ""
+        raw = r.get("response")
+        if isinstance(raw, list):                       # one message per element: the lines of the reply
+            raw = "\n".join(str(x) for x in raw)
+        text = str(raw or "") if not r.get("_fallback") else ""
         copy = 0.0
         if text:                                        # how much of the emulator's answer the reply repeats
             import difflib
@@ -355,6 +367,9 @@ class _LLMDefender(DefenderBase):
         broke = (not malformed) and not story_consistent(text, ref)
         live.emit("reply", node=node.opaque, command=command.raw, malformed=malformed, story_break=broke,
                   copy=round(copy, 3), latency_s=round(latency, 3), mode=self.console_prompt)
+        if malformed:
+            why = "unparsable" if r.get("_fallback") else "empty" if not text.strip() else "wrong_message"
+            self.stats[f"console_malformed_{why}"] += 1
         if malformed:                                   # wrong format / JSON / invented message
             # the protocol layer can only send something well formed: the stock decoy image answers, with
             # none of the swarm story, and the attacker still waited for the model

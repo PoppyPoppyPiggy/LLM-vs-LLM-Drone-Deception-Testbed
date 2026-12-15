@@ -152,6 +152,12 @@ class WireMetricsTest(unittest.TestCase):
         self.assertEqual(m["commands"], 2)
         self.assertAlmostEqual(m["commands_dry_rate"], 0.5)
         self.assertAlmostEqual(m["defender_malformed_rate"], 0.2)
+        r["eval"]["defender_stats"].update(console_malformed_wrong_message=1, console_malformed_empty=1,
+                                           console_wall_ms=25000)
+        m2 = attack_metrics(r)
+        self.assertAlmostEqual(m2["defender_malformed_wrong_message_rate"], 0.1)
+        self.assertAlmostEqual(m2["defender_malformed_unparsable_rate"], 0.0)
+        self.assertAlmostEqual(m2["defender_reply_wall_ms"], 2500.0)
 
     def test_wire_fields_none_in_card_mode(self):
         from hdsim.eval.metrics import attack_metrics

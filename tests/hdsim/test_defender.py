@@ -291,3 +291,47 @@ class DefenderPromptModeTest(unittest.TestCase):
         d, _ = self._setup()
         self.assertEqual(d.stats["console_calls"], 1)
         self.assertGreater(d.stats["console_copy_milli"], 0)
+
+
+class ReplyFormatTest(StoryBreakTest):
+    """Seed 0-2 live runs: 78% of written replies were malformed. The protocol layer of a real honeypot
+    frames the reply; the model fills it. So the prompt names the reply message the protocol expects for
+    the command (its name only, no values), lists are joined, and the reason for each malformed reply is
+    counted."""
+
+    def _run(self, response):
+        d, c, dfn, em, w, h = self._setup(response)
+        text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        return d, text, lat
+
+    def test_prompt_names_the_expected_reply_message(self):
+        d, _, _ = self._run("SYSTEM_TIME {time_unix_usec: 1, time_boot_ms: 1}")
+        self.assertIn("reply message the protocol expects: SYSTEM_TIME {", d.llm.log[-1]["user"])
+
+    def test_list_of_lines_is_joined(self):
+        from hdsim.observe import SIM_EPOCH_US
+        d, text, _ = self._run([f"SYSTEM_TIME {{time_unix_usec: {SIM_EPOCH_US + 200_000_000}, time_boot_ms: 9}}"])
+        self.assertEqual(d.stats["console_malformed"], 0)
+        self.assertIn("SYSTEM_TIME {", text)
+
+    def test_missing_space_before_brace_is_accepted(self):
+        from hdsim.console import parse_command, response_wellformed
+        self.assertTrue(response_wellformed(parse_command("mav SYSTEM_TIME"), "SYSTEM_TIME{time_unix_usec: 1}"))
+
+    def test_malformed_reasons_are_counted(self):
+        d, _, _ = self._run("")
+        self.assertEqual(d.stats["console_malformed_empty"], 1)
+        d, _, _ = self._run('{"time": "now"}')
+        self.assertEqual(d.stats["console_malformed_wrong_message"], 1)
+        d, _, _ = self._run("HEARTBEAT {type: QUADROTOR}")
+        self.assertEqual(d.stats["console_malformed_wrong_message"], 1)
+
+    def test_reply_wait_comes_from_tokens_not_wall_time(self):
+        from hdsim import timing
+        d, c, dfn, em, w, h = self._setup("SYSTEM_TIME {time_unix_usec: 1, time_boot_ms: 1}")
+        d.rates = timing.rates({"prompt_tps": 1000.0, "gen_tps": 10.0, "overhead_s": 0.5})
+        _, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        call = d.llm.log[-1]
+        want = 0.5 + (len(call["user"]) // 4) / 1000.0 + 10 / 10.0      # FakeLLM reports these token counts
+        self.assertAlmostEqual(lat, want, places=3)
+        self.assertGreater(d.stats["console_wall_ms"], -1)

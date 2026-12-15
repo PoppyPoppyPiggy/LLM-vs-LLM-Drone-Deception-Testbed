@@ -272,15 +272,28 @@ def extract_claims(c: Command, text: str) -> List[str]:
 # whose text does not match (wrong format, a JSON dump, an invented message) is treated as malformed and
 # falls back to the stock emulator; detection then rests on content, not on the model's formatting.
 _EXPECT = {
-    "param_request_list": r"^PARAM_VALUE \{", "param_request_read": r"^PARAM_VALUE \{",
-    "heartbeat": r"^HEARTBEAT \{", "autopilot_version_request": r"^AUTOPILOT_VERSION \{",
-    "request_data_stream": r"^GLOBAL_POSITION_INT \{", "mission_request_list": r"^MISSION_COUNT \{",
-    "system_time": r"^SYSTEM_TIME \{",
-    "command_long": r"^COMMAND_ACK \{",
-    "scan": r"^BSS \{", "join": r"^ASSOC \{", "sniff": r"^TRAFFIC \{",
+    "param_request_list": r"^PARAM_VALUE ?\{", "param_request_read": r"^PARAM_VALUE ?\{",
+    "heartbeat": r"^HEARTBEAT ?\{", "autopilot_version_request": r"^AUTOPILOT_VERSION ?\{",
+    "request_data_stream": r"^GLOBAL_POSITION_INT ?\{", "mission_request_list": r"^MISSION_COUNT ?\{",
+    "system_time": r"^SYSTEM_TIME ?\{",
+    "command_long": r"^COMMAND_ACK ?\{",
+    "scan": r"^BSS ?\{", "join": r"^ASSOC ?\{", "sniff": r"^TRAFFIC ?\{",
     "get": r"^(200|404|401) ", "post": r"^(200|404|401) ",
 }
 _SHELL_OK = re.compile(r"uid=|^PID|\.service|/mavros|^Linux |NAME=|not permitted|boot/|^/")
+
+
+def expected_reply(c: Command) -> str:
+    """What the protocol frames the reply as, for this command: a message name, never its values."""
+    if c.surface == "shell":
+        return "plain terminal output of that command"
+    if c.surface == "http":
+        return "an HTTP status line (200, 404 or 401) followed by the body"
+    pat = _EXPECT.get(c.verb)
+    if not pat:
+        return "the message this protocol returns for that command"
+    name = re.sub(r"[\^\\?]", "", pat).replace(" {", "").replace("{", "").strip()
+    return f"{name} {{field: value, ...}}"
 
 
 def response_wellformed(c: Command, text: str) -> bool:

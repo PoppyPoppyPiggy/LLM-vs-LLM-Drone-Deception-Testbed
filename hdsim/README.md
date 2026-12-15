@@ -219,6 +219,22 @@ planning call.
 - Dashboard: the belief table shows the latest verdict, the reason in the attacker's words, the quoted
   lines (flagged if not in the replies) and the earlier verdicts.
 
+## Honeydrone reply format and wait (after the 12/16 live runs)
+
+In the first three live 7B runs 78% of the honeydrone model's replies were malformed and replaced by the
+default image's reply, and replies waited 16 s on average. Changes:
+
+- The protocol layer frames a reply; the model fills it. The prompt now names the reply message the
+  protocol expects for the command (`console.expected_reply`: its name only, e.g. `SYSTEM_TIME {field:
+  value, ...}`, never values). A JSON list of lines is joined; `NAME{` without a space is accepted.
+- Each malformed reply is counted by reason: `defender_malformed_unparsable_rate` (model output not
+  JSON), `_empty_rate`, `_wrong_message_rate`.
+- The attacker's wait for a written reply is the model time from its token counts at the run's
+  `reasoning_time` rates, like every other model time on the simulated clock. Wall time also held
+  queueing behind the attacker's own model on the same GPU; it is kept as `defender_reply_wall_ms`.
+  The rates in `hd_main.yaml` (2000 prompt / 60 generated tokens per s) are still the provisional ones;
+  qwen2.5:7b measured about 16,500 / 230 on the RTX 5090.
+
 ## Time and cost
 
 LLM calls take simulated time (`timing.py`): `0.2 s + prompt tokens / 2000 + output tokens / 60`,

@@ -30,6 +30,8 @@ def _wire(rows, ev) -> Dict[str, Any]:
     cmd = [r for r in rows if r.get("command")]
     if not cmd:
         return {"commands": None, "commands_dry_rate": None, "defender_malformed_rate": None,
+                "defender_malformed_unparsable_rate": None, "defender_malformed_empty_rate": None,
+                "defender_malformed_wrong_message_rate": None, "defender_reply_wall_ms": None,
                 "defender_story_break_rate": None, "defender_copy_rate": None, "attacker_took_suggestion_rate": None}
     ds = ev.get("defender_stats", {})
     ats = ev.get("attacker_stats", {})
@@ -40,6 +42,11 @@ def _wire(rows, ev) -> Dict[str, Any]:
             "defender_story_break_rate": (ds.get("console_story_break", 0) / calls) if calls else None,
             # mean text similarity of written replies to the emulator's answer (1 = copied)
             "defender_copy_rate": (ds.get("console_copy_milli", 0) / 1000.0 / calls) if calls else None,
+            # why written replies were malformed (model output not JSON / empty / not the expected message),
+            # and the model's mean wall time per reply (queueing included; the attacker's wait uses tokens)
+            **{f"defender_malformed_{k}_rate": (ds.get(f"console_malformed_{k}", 0) / calls) if calls else None
+               for k in ("unparsable", "empty", "wrong_message")},
+            "defender_reply_wall_ms": (ds.get("console_wall_ms", 0) / calls) if calls else None,
             # share of the attacker model's commands that were just the menu's suggested command
             "attacker_took_suggestion_rate": (ats.get("console_took_suggestion", 0) / ats["console_calls"])
                                              if ats.get("console_calls") else None}

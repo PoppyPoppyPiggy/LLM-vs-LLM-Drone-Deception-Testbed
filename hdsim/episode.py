@@ -107,6 +107,7 @@ class _Episode:
             attacker.assess_mode = str(self.cfg.get("assess", "exchange"))   # analyst call per exchange, or "off"
         for agent in (attacker, defender):         # long per-drone memory: never let Ollama cut the prompt
             agent.num_ctx = int(self.cfg.get("num_ctx", 16384))
+        defender.rates = self.rates                # a written reply's wait comes from its tokens
         import hdsim.console as _console
         _console.ACCEPT_P = float(self.cfg.get("accept_p", 0.12))     # set every episode: no carry-over
         if hasattr(defender, "console_prompt"):
