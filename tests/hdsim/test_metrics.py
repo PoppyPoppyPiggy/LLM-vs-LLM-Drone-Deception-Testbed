@@ -153,3 +153,48 @@ class WireMetricsTest(unittest.TestCase):
         r = result(trace=[{"target": "d2", "skill": "R2", "success": True, "facts": []}])
         r["eval"].update(goals=[], assets={}, exposed={})
         self.assertIsNone(attack_metrics(r)["commands"])
+
+
+class MisbeliefMetricsTest(unittest.TestCase):
+    """Deception judged by what the attacker wrongly concludes and acts on (evaluation only)."""
+
+    def _r(self):
+        r = result(judgments={"d1": [[10.0, 0.2], [600.0, 0.3]],      # honey, believed genuine all along
+                              "d3": [[10.0, 0.2], [300.0, 0.8]],      # honey, doubted from 300 s
+                              "d2": [[10.0, 0.6]], "d4": [[10.0, 0.1]]},
+                   trace=[{"target": "d1", "skill": "I2", "intent_id": "i0", "cost": 2.0},
+                          {"target": "d1", "skill": "E1", "intent_id": "i1", "cost": 2.0},
+                          {"target": "d2", "skill": "E1", "intent_id": "i2", "cost": 2.0},
+                          {"target": "d1", "skill": "R2", "intent_id": "i3", "cost": 1.0}])
+        r["eval"].update(
+            roles={"d0": "gcs", "d1": "follower", "d2": "leader", "d3": "follower", "d4": "follower"},
+            claimed_roles={"d1": "standby_leader", "d3": "follower"},
+            findings={"d1": [[10.0, "leader"]], "d2": [[10.0, "follower"]], "d0": [[5.0, "ground_station"]]},
+            goals=[{"id": "g0", "kind": "c2_control", "status": "reached", "parent": None, "reached_on": "d1",
+                    "reached_as": "leader", "t_reached": 700.0},
+                   {"id": "g1", "kind": "mission", "status": "open", "parent": None, "reached_on": None,
+                    "t_reached": None}],
+            assets={}, exposed={})
+        return r
+
+    def test_misbelief_at_window_end(self):
+        from hdsim.eval.metrics import misbelief_metrics
+        m = misbelief_metrics(self._r())
+        self.assertAlmostEqual(m["misbelief_end"], 0.5)              # d1 genuine-looking, d3 doubted
+        self.assertAlmostEqual(m["misbelief_high_value"], 1.0)       # d1 believed leader
+        self.assertEqual(m["false_success"], 1)                      # g0 met on honey d1
+        self.assertAlmostEqual(m["goal_capture"], 2 / 3)             # 2 of 3 goal-pursuing actions on honey
+        self.assertAlmostEqual(m["t_first_doubt"], 300.0)
+        self.assertAlmostEqual(m["role_accuracy_real"], 1 / 3)       # d0 right, d2 wrong, d4 none
+        self.assertAlmostEqual(m["time_under_misbelief"], (1190 + 290) / 2 / 1200)
+
+    def test_none_without_honey(self):
+        from hdsim.eval.metrics import misbelief_metrics
+        r = result(theta={"d0": "gcs", "d1": "real"}, judgments={"d1": [[1.0, 0.1]]})
+        r["eval"].update(roles={"d0": "gcs", "d1": "leader"}, findings={}, goals=[], assets={}, exposed={})
+        m = misbelief_metrics(r)
+        self.assertIsNone(m["misbelief_end"])
+        self.assertIsNone(m["goal_capture"])
+
+    def test_episode_metrics_include_misbelief(self):
+        self.assertIn("misbelief_end", episode_metrics(self._r()))

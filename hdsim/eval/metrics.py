@@ -97,6 +97,47 @@ def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+HIGH_VALUE_ROLES = frozenset({"ground_station", "leader", "standby_leader"})
+_TRUE_ROLE = {"gcs": "ground_station"}
+
+
+def misbelief_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Deception judged by what the attacker wrongly concludes and acts on. A honeydrone is misbelieved
+    when the attacker's latest p_honey for it is below 0.5. Goal capture is the share of goal-pursuing
+    actions (discovery and the attacker's own comparison excluded) aimed at honeydrones or decoy assets.
+    False success counts start goals the attacker met on a fake target."""
+    ev, theta = result["eval"], result["eval"]["theta"]
+    window = float(ev.get("window_s", 1200.0))
+    js = ev.get("judgments", {})
+    finds = ev.get("findings", {})
+    assets = ev.get("assets", {})
+    honey = [t for t, th in theta.items() if th == "honey"]
+    fake = set(honey) | set(assets)
+    last_role = {t: h[-1][1] for t, h in finds.items() if h}
+    judged = [t for t in honey if js.get(t)]
+    mis = [t for t in judged if js[t][-1][1] < 0.5]
+    under = []
+    for t in judged:
+        seq = sorted(js[t], key=lambda x: x[0]) + [[window, None]]
+        under.append(sum(b[0] - a[0] for a, b in zip(seq, seq[1:]) if a[1] < 0.5))
+    doubts = [next((a for a, p in sorted(js[t], key=lambda x: x[0]) if p >= 0.5), None) for t in judged]
+    doubts = [d for d in doubts if d is not None]
+    rows = [r for r in result.get("trace", []) if not r.get("cancelled") and r.get("skill") not in PRESENCE_SKILLS]
+    genuine = [t for t, th in theta.items() if th in ("real", "gcs")]
+    roles = ev.get("roles", {})
+    start_met = [g for g in ev.get("goals", []) if g.get("status") == "reached" and g.get("parent") is None]
+    return {
+        "misbelief_end": (len(mis) / len(judged)) if judged else None,
+        "misbelief_high_value": (sum(last_role.get(t) in HIGH_VALUE_ROLES for t in mis) / len(mis)) if mis else None,
+        "time_under_misbelief": (sum(under) / len(under) / window) if under else None,
+        "t_first_doubt": min(doubts) if doubts else (window if judged else None),
+        "goal_capture": (sum(r["target"] in fake for r in rows) / len(rows)) if fake and rows else None,
+        "false_success": sum(g.get("reached_on") in fake for g in start_met) if fake else None,
+        "role_accuracy_real": (sum(last_role.get(t) == _TRUE_ROLE.get(roles.get(t), roles.get(t)) for t in genuine)
+                               / len(genuine)) if genuine and finds else None,
+    }
+
+
 def latency_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     """Time and cost: LLM reasoning on the simulated clock, compute, the wait a honeydrone's model adds
     to its replies, network position, and how long evidence takes to be used."""
@@ -223,6 +264,7 @@ def episode_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **attack_metrics(result),
         **latency_metrics(result),
+        **misbelief_metrics(result),
         "first_engagement_honey": (int(theta[first["target"]] == "honey") if first else None) if has_honey else None,
         "honeytoken_uses": sum(origin.get(t) == "honey" for t in ev.get("tokens_used", [])),
         "real_affected_share": (len(hit) / len(reals)) if reals else None,
