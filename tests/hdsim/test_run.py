@@ -74,3 +74,15 @@ class LabelTest(unittest.TestCase):
         for c in spec["cells"]:
             self.assertNotRegex(c["name"], r"_D\d|_A\d")
             self.assertIn("attacker:", describe(c))
+
+
+class TagTest(unittest.TestCase):
+    def test_tag_names_a_separate_result_folder(self):
+        spec = {"defaults": {"window_s": 1}, "cells": [{"name": "b3_x__y", "attacker": "a", "defender": "d"}]}
+        cfg = runner.cell_config(spec, spec["cells"][0], {}, "sha", tag="live-1216-0119")
+        self.assertEqual(cfg["cell"], "b3_x__y__live-1216-0119")
+        self.assertEqual(cfg["spec_cell"], "b3_x__y")
+
+    def test_no_tag_keeps_the_spec_name(self):
+        spec = {"defaults": {}, "cells": [{"name": "b3_x__y", "attacker": "a", "defender": "d"}]}
+        self.assertEqual(runner.cell_config(spec, spec["cells"][0], {}, "sha")["cell"], "b3_x__y")

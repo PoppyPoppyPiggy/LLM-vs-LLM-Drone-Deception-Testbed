@@ -1,7 +1,7 @@
 """Experiment runner for hdsim.
 
   python3 -m hdsim.run experiments/hd_main.yaml --cells '^b1_' --seeds 0-15 --out results_hd \
-      --ollama-url http://127.0.0.1:11435 --think off [--dry-run] [--after-gate]
+      --ollama-url http://127.0.0.1:11435 --think off [--dry-run] [--after-gate] [--tag live-1216-0119]
 
 Writes results_hd/<cell>/traces/s<seed>.json, events/s<seed>.jsonl (live stream for the dashboard),
 metrics.csv, config_used.yaml, llm_io.jsonl.
@@ -59,10 +59,12 @@ def select_cells(spec: Dict[str, Any], pattern: str | None, after_gate: bool) ->
             if (after_gate or not c.get("after_gate")) and (rx is None or rx.search(c["name"]))]
 
 
-def cell_config(spec: Dict[str, Any], cell: Dict[str, Any], overrides: Dict[str, Any], sha: str) -> Dict[str, Any]:
+def cell_config(spec: Dict[str, Any], cell: Dict[str, Any], overrides: Dict[str, Any], sha: str,
+                tag: str | None = None) -> Dict[str, Any]:
     cfg = {**spec["defaults"], **{k: v for k, v in cell.items() if k not in ("name", "block", "after_gate")},
            **overrides}
-    cfg["cell"] = cell["name"]
+    cfg["cell"] = cell["name"] + (f"__{tag}" if tag else "")   # a tag keeps exploratory runs apart
+    cfg["spec_cell"] = cell["name"]
     cfg["config_sha256"] = sha
     return cfg
 
@@ -138,8 +140,11 @@ def main(argv: List[str] | None = None) -> List[Dict[str, Any]]:
     ap.add_argument("--think", default=None, choices=sorted(THINK), help="override cells without their own think")
     ap.add_argument("--after-gate", action="store_true", help="include cells marked after_gate (N=10/20)")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a default")
+    ap.add_argument("--tag", default=None, help="suffix for the result folder (exploratory runs, e.g. live-1216-0119)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    if a.tag is not None and not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", a.tag):
+        ap.error("--tag: letters, digits, '.', '_' and '-' only (at most 40)")
 
     raw = Path(a.spec).read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
@@ -155,7 +160,7 @@ def main(argv: List[str] | None = None) -> List[Dict[str, Any]]:
         return cells
     out = Path(a.out)
     for c in cells:
-        cfg = cell_config(spec, c, overrides, sha)
+        cfg = cell_config(spec, c, overrides, sha, tag=a.tag)
         if a.think and "think" not in c:
             cfg["think"] = a.think
         cfg["exclusion_max"] = spec.get("exclusion", {}).get("max", 0.2)

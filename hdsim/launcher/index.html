@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Start a live run</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--plate:light-dark(#f7f7f8,#1c1e21);--ink:light-dark(#000,#eeeff0);--mute:light-dark(#5b5f66,#9ba1a9);--line:light-dark(#cdd0d4,#33363b);--acc:#ff4f00;--bad:light-dark(#b33600,#ff8a4c)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Geist,system-ui,sans-serif}
+main{max-width:880px;margin:0 auto;padding:28px max(16px,3vw) 60px}
+h1{font:700 30px/1.05 Geist,system-ui,sans-serif;margin:0 0 12px;letter-spacing:-.01em}
+.lede{max-width:68ch;color:var(--mute);margin:0 0 24px}
+.lede a{color:var(--ink)}
+form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 28px;padding:22px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.f{display:flex;flex-direction:column;gap:6px}
+.f.wide{grid-column:1/-1}
+label{font-weight:500}
+.help{color:var(--mute);font-size:13.5px;max-width:60ch}
+select,input{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:var(--plate);border-radius:8px;padding:0 12px;width:100%}
+fieldset{border:0;margin:0;padding:0;display:flex;gap:8px;flex-wrap:wrap}
+fieldset label{font-weight:400;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--plate);cursor:pointer}
+fieldset label:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+fieldset input{width:auto;min-height:0;accent-color:var(--acc)}
+#desc{font-size:13.5px;color:var(--mute)}
+.go{display:flex;align-items:center;gap:16px;margin-top:22px;flex-wrap:wrap}
+button{font:500 15px Geist,system-ui,sans-serif;min-height:46px;padding:0 22px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#status{flex:1 1 320px}
+#status .err{color:var(--bad)}
+pre{font:12px/1.45 'Geist Mono',ui-monospace,monospace;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--plate)}
+.note{margin-top:28px;color:var(--mute);font-size:13.5px;max-width:70ch}
+@media(max-width:700px){form{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Start a live run</h1>
+  <p class="lede">Starts one simulated engagement and streams it to the <a id="dash" href="http://127.0.0.1:8790">dashboard</a> as the models answer. An LLM attacker explores a drone swarm in which some drones are honeydrones; the honeydrones' defender model writes their replies. Everything runs inside the simulator: no real drone, radio or network is touched.</p>
+
+  <form id="f" novalidate>
+    <div class="f wide">
+      <label for="cell">Experiment condition</label>
+      <select id="cell" name="cell"></select>
+      <span id="desc"></span>
+      <span class="help">A condition fixes the attacker (scripted, single LLM, or planner–worker), the honeydrone defender (none, static decoy, expert rule, LLM per drone, or swarm planner with per-drone workers) and the model. Larger models answer better and slower; the dashboard shows calls, tokens and reasoning time.</span>
+    </div>
+
+    <div class="f wide">
+      <span id="io-l" style="font-weight:500">Interaction level</span>
+      <fieldset aria-labelledby="io-l">
+        <label><input type="radio" name="io" value="protocol" checked> Protocol level</label>
+        <label><input type="radio" name="io" value="action"> Action level</label>
+      </fieldset>
+      <span class="help">Protocol level: the attacker sends MAVLink, shell and HTTP commands and reads the raw replies, as against a medium-interaction honeypot. Action level: an action returns a fact without message text.</span>
+    </div>
+
+    <div class="f">
+      <label for="n_nodes">Swarm size</label>
+      <input id="n_nodes" name="n_nodes" type="number" min="2" max="30" step="1" value="8">
+      <span class="help">Drones in the swarm, ground control station not counted.</span>
+    </div>
+    <div class="f">
+      <label for="honey_ratio">Share of honeydrones</label>
+      <input id="honey_ratio" name="honey_ratio" type="number" min="0" max="0.9" step="0.05" value="0.35">
+      <span class="help">Fraction of drones that are honeydrones.</span>
+    </div>
+    <div class="f">
+      <label for="window_s">Engagement window (s)</label>
+      <input id="window_s" name="window_s" type="number" min="60" max="7200" step="60" value="900">
+      <span class="help">Simulated seconds the attacker has.</span>
+    </div>
+    <div class="f">
+      <label for="seed">Seed</label>
+      <input id="seed" name="seed" type="number" min="0" max="9999" step="1" value="0">
+      <span class="help">Same seed, same swarm and same random draws.</span>
+    </div>
+    <div class="f wide">
+      <span id="th-l" style="font-weight:500">Model reasoning</span>
+      <fieldset aria-labelledby="th-l">
+        <label><input type="radio" name="think" value="off" checked> Off</label>
+        <label><input type="radio" name="think" value="on"> On</label>
+      </fieldset>
+      <span class="help">Off: the model answers directly. On: it reasons first, with many more tokens and slower answers.</span>
+    </div>
+  </form>
+
+  <div class="go">
+    <button id="go" type="button">Start run</button>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+  <pre id="tail" hidden></pre>
+
+  <p class="note">Runs started here are exploratory. Each gets its own result folder named after the condition and the start time, and the changed settings are saved with it; report them as deviations if a result is ever used. Paper results come from the experiment runner over the registered conditions and seeds.</p>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+let cells = [], dashboard = 'http://127.0.0.1:8790', poll = null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+function describe() {
+  const c = cells.find(x => x.name === $('cell').value);
+  $('desc').textContent = c ? c.describe : '';
+}
+async function load() {
+  const r = await fetch('/api/cells').then(r => r.json());
+  cells = r.cells; dashboard = r.dashboard || dashboard; $('dash').href = dashboard;
+  $('cell').innerHTML = cells.map(c => `<option value="${esc(c.name)}">${esc(c.name.replace(/_/g, ' '))}</option>`).join('');
+  const pick = cells.find(c => c.name === 'b3_planner-worker-7b__llm-per-drone');
+  if (pick) $('cell').value = pick.name;
+  describe(); status();
+}
+function show(s) {
+  const st = $('status'), tail = $('tail');
+  if (s.state === 'running') {
+    st.innerHTML = `Running: ${esc(s.cell)}, seed ${esc(s.seed)}, since ${esc(s.started)}. Open the <a href="${esc(dashboard)}">dashboard</a> and pick this run at the bottom of the list.`;
+  } else if (s.state === 'finished') {
+    st.innerHTML = `Finished: ${esc(s.cell)}, seed ${esc(s.seed)}. Results are saved in its folder under the results directory.`;
+  } else if (s.state === 'stopped') {
+    st.innerHTML = `<span class="err">Stopped with code ${esc(s.returncode)}. The Ollama server must answer at the address the launcher was started with; the last lines of the log are below.</span>`;
+  } else st.textContent = 'No run started yet.';
+  tail.hidden = !(s.tail && s.state !== 'idle'); tail.textContent = s.tail || '';
+  $('go').disabled = s.state === 'running';
+  clearTimeout(poll); if (s.state === 'running') poll = setTimeout(status, 3000);
+}
+async function status() { show(await fetch('/api/status').then(r => r.json())); }
+$('cell').addEventListener('change', describe);
+$('go').addEventListener('click', async () => {
+  const f = new FormData($('f')), body = Object.fromEntries(f.entries());
+  $('go').disabled = true;
+  const r = await fetch('/api/start', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}).then(r => r.json());
+  if (!r.ok) { $('status').innerHTML = `<span class="err">Not started: ${esc(r.error)}.</span>`; $('go').disabled = false; return; }
+  show(r);
+});
+load();
+}
+</script>
+</body>
+</html>

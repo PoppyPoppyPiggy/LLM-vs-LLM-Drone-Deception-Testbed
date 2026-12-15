@@ -244,6 +244,16 @@ either side of the swarm map, the attack flow (actions by tactic, linked by the 
 a timeline with reasoning and reply delay, and every prompt and answer. "Show honeydrones" is the
 evaluator view; agents never receive it.
 
+## Launcher (start a live run from a browser)
+
+    python3 -m hdsim.launcher --results ~/observatory/runs_hd --port 8791 --ollama-url http://127.0.0.1:11435
+
+The page picks one condition of `experiments/hd_main.yaml`, the interaction level (protocol or action),
+swarm size, honeydrone share, window, seed and model reasoning, and starts one `hdsim.run` with
+`--tag live-<date-time>` so the run has its own folder; the dashboard on :8790 follows it when it reads
+the same results directory. One run at a time; output goes to `launcher.log` there. Runs are not paced:
+model answers set the speed. The page text follows `docs/observatory/launcher_text.md`.
+
 ## Condition names
 
 Cells are named `block_attacker-size__defender` with readable slugs (`hdsim/labels.py`), each tied to

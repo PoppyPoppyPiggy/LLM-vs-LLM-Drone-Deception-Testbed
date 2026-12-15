@@ -1,8 +1,8 @@
 # Launcher page (:8791): wording to use
 
-The launcher (`~/observatory/live_run.py` on the experiment PC) is not part of this repository.
-This file fixes what its page says, so the page and the paper use the same terms. Keep the page in
-English. Replace the page's text with the text below, field by field; keep its layout and code.
+The launcher is `hdsim/launcher` (`python3 -m hdsim.launcher`), which replaces the PC-only
+`~/observatory/live_run.py` page. This file fixes what its page says, so the page and the paper use the
+same terms; `tests/hdsim/test_launcher.py` checks the page against it. Keep the page in English.
 
 ## Page title and opening paragraph
 
