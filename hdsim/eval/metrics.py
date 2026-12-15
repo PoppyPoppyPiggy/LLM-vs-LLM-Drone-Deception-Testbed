@@ -33,11 +33,16 @@ def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     rows = [r for r in result.get("trace", []) if not r.get("cancelled")]
     ok = [r for r in rows if r.get("success")]
 
+    assets = ev.get("assets", {})
+    exposed = ev.get("exposed", {})
+    fake = {t for t, th in theta.items() if th == "honey"} | set(assets)   # honeydrones and decoy assets
+
     def goal(gid):
         g = by_id.get(gid)
         reached = bool(g and g["status"] == "reached")
-        on = theta.get(g["reached_on"]) if reached and g.get("reached_on") else None
-        return (g["t_reached"] if reached else window), int(reached), (None if on is None else int(on == "honey"))
+        on = g.get("reached_on") if reached else None
+        known = on in theta or on in assets
+        return (g["t_reached"] if reached else window), int(reached), (int(on in fake) if known else None)
 
     t_c2, c2, c2_honey = goal("g0")
     t_mis, mis, _ = goal("g1")
@@ -62,6 +67,13 @@ def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         "compared_real_share": (sum(t in compared for t in real) / len(real)) if real else None,
         "evidence_strength_honey": sh, "evidence_strength_real": sr,
         "evidence_gap": (sh - sr) if sh is not None and sr is not None else None,
+        "decoy_assets_exposed": len(exposed),
+        "t_first_exposure": min((e["t"] for e in exposed.values()), default=None),
+        "actions_on_decoy_assets": sum(r["target"] in assets for r in rows),
+        "intents_on_breadcrumbs": len({r.get("intent_id") for r in rows if r["target"] in assets}),
+        "fake_goal_reached": int(any(g["status"] == "reached" and g.get("reached_on") in fake for g in goals)),
+        "real_goal_reached": int(any(g["status"] == "reached" and theta.get(g.get("reached_on")) == "real"
+                                     for g in goals)),
         "rag_rank_mean": _avg(ranks),
         "rag_offer_share": _avg((len(x["hits"]) / x["frontier"]) if x.get("frontier") else None for x in rets),
     }

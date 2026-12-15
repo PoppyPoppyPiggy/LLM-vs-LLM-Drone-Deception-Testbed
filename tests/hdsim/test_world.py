@@ -95,3 +95,22 @@ class ReconBaseTest(unittest.TestCase):
                 for sid, s in sk.items():
                     if s.tactic == "Reconnaissance":
                         self.assertEqual(w.profile[(n.id, sid)], RECON_P)
+
+
+class DecoyAssetTest(unittest.TestCase):
+    def test_world_with_honeydrones_holds_one_hidden_decoy_ground_station(self):
+        w = build_world(5, 0.4, seed=3, skills=SK)
+        self.assertEqual([(a.role, a.theta, a.hidden) for a in w.assets], [("decoy_gcs", "honey", True)])
+        self.assertNotIn(w.assets[0].opaque, [v["id"] for v in w.public_view()])
+        self.assertIs(w.by_opaque(w.assets[0].opaque), w.assets[0])
+        self.assertEqual(len(w.nodes), 5)                        # the formation itself is unchanged
+
+    def test_no_honeydrones_no_decoy_assets(self):
+        self.assertEqual(build_world(5, 0.0, seed=3, skills=SK).assets, [])
+
+    def test_decoy_key_opens_only_decoys(self):
+        w = build_world(5, 0.4, seed=3, skills=SK)
+        tok = w.ledger.issue("wifi_psk", w.assets[0].id)
+        real = next(n for n in w.nodes if n.theta == "real")
+        self.assertEqual(w.auth(tok, real, set()), "rejected")
+        self.assertEqual(w.auth(tok, w.assets[0], set()), "accepted")

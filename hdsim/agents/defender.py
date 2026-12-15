@@ -35,9 +35,9 @@ from hdsim.skills.catalog import INVARIANTS, AttackSkill, load_deception_skills
 from hdsim.world import Node
 
 MAX_EXTRA = 1
-WORKER_SKILLS = tuple(f"S{i}" for i in range(1, 13))      # S13 is the swarm planner's role
+WORKER_SKILLS = tuple(f"S{i}" for i in range(1, 13)) + ("S14",)   # S13 is the swarm planner's role
 DEC_K = 4                # deception cards retrieved per probe (0 = all twelve, the no-RAG ablation)
-LURE_SKILLS = frozenset({"S4", "S11", "S12"})              # Engage lures / decoy network / decoy persona
+LURE_SKILLS = frozenset({"S4", "S11", "S12", "S14"})       # Engage lures / decoy network / decoy persona / breadcrumbs
 Response = Tuple[Optional[str], Set[str]]
 
 
@@ -230,7 +230,7 @@ class _LLMDefender(DefenderBase):
         super().__init__(seed)
         self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
         self.history: Dict[str, List[str]] = {}
-        self.cards = {k: self.ds[k] for k in WORKER_SKILLS}     # workers are offered S1–S12 only
+        self.cards = {k: self.ds[k] for k in WORKER_SKILLS}     # workers are offered S1–S12 and S14
         self.focus: Optional[str] = None
         self.dec_k = int(dec_k)
         self.dindex = CardIndex({k: deception_text(v) for k, v in self.cards.items()})

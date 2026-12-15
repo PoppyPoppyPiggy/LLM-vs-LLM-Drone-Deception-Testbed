@@ -31,7 +31,7 @@ REGISTRY: Dict[str, Callable[..., object]] = {
     "def.llm_self_review": _lazy("defender", "LLMSelfReview"),
     "def.swarm_pw": _lazy("defender", "SwarmPlannerWorker"),
 }
-REGISTRY.update({f"def.fixed:S{i}": _lazy("defender", "Fixed", skill_id=f"S{i}") for i in range(1, 14)})
+REGISTRY.update({f"def.fixed:S{i}": _lazy("defender", "Fixed", skill_id=f"S{i}") for i in range(1, 15)})
 
 
 def make(name: str, **kw) -> object:

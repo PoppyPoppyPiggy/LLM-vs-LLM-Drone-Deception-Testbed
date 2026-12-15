@@ -93,3 +93,16 @@ class SwarmMetricsTest(unittest.TestCase):
         self.assertEqual(m["real_affected_share"], 0.5)
         m = episode_metrics(self._r(theta=th, roles=roles, compromised={"d3": 500.0}))
         self.assertEqual(m["real_affected_share"], 0.0)
+
+
+class PathShapingMetricsTest(unittest.TestCase):
+    def test_decoy_metrics(self):
+        from tests.hdsim.test_episode import ep
+        from hdsim.eval.metrics import attack_metrics
+        m = attack_metrics(ep(dfn="def.fixed:S14"))
+        self.assertEqual(m["decoy_assets_exposed"], 1)
+        self.assertIsNotNone(m["t_first_exposure"])
+        self.assertGreater(m["actions_on_decoy_assets"], 0)
+        for k in ("intents_on_breadcrumbs", "fake_goal_reached", "real_goal_reached"):
+            self.assertIn(k, m)
+        self.assertEqual(attack_metrics(ep(dfn="def.fixed:S5"))["decoy_assets_exposed"], 0)

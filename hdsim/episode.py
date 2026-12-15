@@ -70,7 +70,8 @@ class _Episode:
         self.k = Kernel(seed)
         self.atk, self.dfn = attacker, defender
         self.bb = Blackboard(graph=ExplorationGraph(), targets=[v["id"] for v in self.world.public_view()])
-        self.inv = {n.id: InvariantState() for n in self.world.nodes}
+        self.inv = {n.id: InvariantState() for n in self.world.all_nodes()}
+        self.exposed: Dict[str, Dict[str, Any]] = {}     # decoy asset opaque -> how it was exposed
         self.eids = itertools.count(1)
         self.trace: List[Dict[str, Any]] = []
         self.queue: List[Intent] = []
@@ -231,6 +232,17 @@ class _Episode:
             if theta == "honey" and self.first_honey is None:
                 self.first_honey = now
 
+    def _expose(self, by: str, skill_id: str, facts: List[Fact]) -> None:
+        """A hidden decoy asset becomes a target once a fact names it (by target or in its value)."""
+        for a in self.world.assets:
+            if a.opaque in self.exposed:
+                continue
+            if any(f.target == a.opaque or f'"{a.opaque}"' in str(f.value) for f in facts):
+                self.exposed[a.opaque] = {"t": round(self.k.now, 3), "by": by, "skill": skill_id}
+                if a.opaque not in self.bb.targets:
+                    self.bb.targets.append(a.opaque)
+                live.emit("expose", node=a.opaque, by=by, skill=skill_id)
+
     def _goals(self) -> None:
         if hasattr(self.atk, "update_goals"):
             for c in self.atk.update_goals(self.bb, self.k.now):
@@ -261,6 +273,7 @@ class _Episode:
             for f in res["facts"]:
                 new |= self.bb.graph.add_fact(f, intent.id)
             self._book(d.target, obs, res["facts"])
+            self._expose(d.target, p["skill"], res["facts"])
             row["defense_latency_s"] = res["latency_s"]
             self.bb.observations.append({"t": self.k.now, "target": d.target, "skill": p["skill"],
                                          "wire": obs.wire})
@@ -316,6 +329,9 @@ class _Episode:
                     else [[round(c, 1) for c in _slot_pos(w, slot, t)] for t in times])
             nodes.append({"id": n.opaque, "role": n.role, "theta": n.theta, "slot": slot,
                           "relay_via": w.by_id(n.relay_via).opaque if n.relay_via else None, "path": path})
+        for a in w.assets:      # isolated decoy network: a fixed ground point, off the swarm's route
+            nodes.append({"id": a.opaque, "role": a.role, "theta": a.theta, "slot": None, "relay_via": None,
+                          "hidden": True, "path": [[0.0, 0.0]] * len(times)})
         legs = int(horizon // w.swarm.leg_period_s) + 2
         route = [[round(c, 1) for c in _center(w, k * w.swarm.leg_period_s)[:2]] for k in range(legs)]
         live.emit("world", nodes=nodes, times=times, route=route,
@@ -386,6 +402,7 @@ class _Episode:
                 for f in res["facts"]:
                     self.bb.graph.add_fact(f, intent.id)
                 self._book(target, obs, res["facts"])
+                self._expose(target, sid, res["facts"])
                 action = _LEGACY_OF[sid]
                 wire = action + " -> " + obs.wire.split(" -> ", 1)[-1] if " -> " in obs.wire else f"{action} -> failed"
                 self.bb.observations.append({"t": self.k.now, "target": target, "skill": sid,
@@ -419,6 +436,8 @@ class _Episode:
                             "honey_facts": list(self.honey_facts)},
                 "defense_log": list(getattr(self.dfn, "log", [])),
                 "roles": {n.opaque: n.role for n in self.world.nodes},
+                "assets": {a.opaque: a.role for a in self.world.assets},
+                "exposed": dict(self.exposed),
                 "compromised": dict(self.compromised),
                 "tokens_used": list(self.tokens_used),
                 "token_origin": {t: self.world.by_id(self.world.ledger.origin(t)).theta

@@ -31,6 +31,7 @@ UNCOUNTERED_P = 0.5     # honey node whose deception does not counter the card
 AUTH_P = 0.9            # an accepted credential almost always opens the service
 DEFAULT_IDENTITY = {"fw": "4.3.7", "airframe": "quad"}    # stock decoy image
 LURE_DB = 9.0
+BREADCRUMB = "S14"      # path-shaping card: the reply also points one stage ahead into the decoy network
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ class _Emitter:
                  rng: random.Random, now: float):
         self.n, self.w, self.d, self.inv, self.rng, self.t = node, world, defense, inv, rng, now
         self.honey = node.theta == "honey"
+        self.ground = node.role in ("gcs", "decoy_gcs")
 
     def keeps(self, group: str) -> bool:
         if not self.honey:
@@ -118,7 +120,7 @@ class _Emitter:
         return self.d.story.slot if self.honey and self.d and self.d.story else self.n.slot
 
     def identity(self) -> Dict[str, Any]:
-        if self.n.theta == "gcs":
+        if self.ground:
             return {"sysid": 255, "fw": "gcs", "airframe": "ground"}
         if self.keeps("cross_node"):
             fw = self.n.firmware if not self.honey else self.d.story.firmware
@@ -135,7 +137,7 @@ class _Emitter:
         return {"t": round(self.t, 1), "mission": mid, "leg": leg, "legs": self.w.swarm.n_legs}
 
     def track(self) -> Dict[str, Any]:
-        if self.n.theta == "gcs":
+        if self.ground:
             return {"t": round(self.t, 1), "pos": [0.0, 0.0], "hdg": 0.0, "mode": "ground"}
         if self.keeps("physics"):
             x, y, h = _slot_pos(self.w, self.slot(), self.t)
@@ -238,4 +240,17 @@ def execute(skill: AttackSkill, target: Node, world: World, graph: ExplorationGr
             facts.append((kind, tgt, value))
         if skill.id in FIRMWARE_FROM and rng.random() < FIRMWARE_P:
             facts.append(("firmware_image", target.opaque, _enc({"fw": em.identity()["fw"]})))
+        if deceiving and defense.skill_id == BREADCRUMB and world.assets and not target.hidden:
+            facts.extend(_breadcrumbs(skill, world, rng))
     return Observation(ok, facts, _wire(skill, ok, facts, extra))
+
+
+def _breadcrumbs(skill: AttackSkill, world: World, rng: random.Random) -> List[Tuple[str, Optional[str], str]]:
+    """Next-stage candidates that lead into the decoy network. After reconnaissance: a network key
+    issued by the decoy ground station (by the shared-secret rule it opens decoys only). Later: the
+    decoy ground station's location and telemetry endpoint. Values look like any ground station's."""
+    a = world.assets[0]
+    if skill.tactic == "Reconnaissance":
+        return [("wifi_psk", None, world.ledger.issue("wifi_psk", a.id))]
+    return [("gcs_located", None, _enc({"node": a.opaque, "rssi": round(-70.0 + rng.gauss(0, 3), 1)})),
+            ("mavlink_endpoint", a.opaque, _enc({"sysid": 255}))]

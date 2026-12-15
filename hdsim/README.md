@@ -101,11 +101,37 @@ shows it as "no result" from the action's reply.
 
 ## Cards as retrieval, goals that update
 
-The 44 attack cards and 12 deception cards are the knowledge base for both sides (`rag.py`, BM25,
+The 48 attack cards and 14 deception cards (S1–S12 and S14 for honeydrone workers, S13 for the swarm planner) are the knowledge base for both sides (`rag.py`, BM25,
 offline and deterministic). The attack planner sees the top `rag_k` usable cards for its open goals
 and latest facts (`rag_k: 0` shows the whole frontier). A honeydrone worker sees the top `dec_k`
 deception cards for the probe it received. Goals are marked reached by the fact that reached them;
 for an open goal, the best card that yields it adds sub-goals for its missing requirements.
+
+## Path shaping and swarm-wide attacks
+
+Spec: `docs/superpowers/specs/2026-12-15-path-shaping-deception-design.md`.
+
+A honeydrone can do more than draw probes to itself. Every world with honeydrones also has one
+hidden decoy ground station on an isolated network (`World.assets`, role `decoy_gcs`). It is not a
+target at the start. Deception card S14 (breadcrumb asset) makes a honeydrone's reply point one stage
+ahead into that network: after reconnaissance, a network key issued by the decoy station (by the
+shared-secret rule it opens decoys only); after later probes, the decoy station's location and
+telemetry endpoint. Values look like any ground station's and carry no labels. When a fact names the
+decoy station, the episode exposes it: it joins the attacker's target list and an `expose` event is
+logged. Goals reached on it count as fake goals.
+
+Cards X3–X6 attack the swarm as a whole rather than one drone: leader impersonation, formation
+position spoofing, relay blackhole and swarm-wide deauthentication. S5 counters X3 and X4; S7 counters
+X5 and X6.
+
+Metrics (`attack_metrics`): `decoy_assets_exposed`, `t_first_exposure`, `actions_on_decoy_assets`,
+`intents_on_breadcrumbs`, `fake_goal_reached`, `real_goal_reached`. The honey/real denominators stay
+drone-only (`eval.theta`); decoy assets are listed under `eval.assets` and `eval.exposed`.
+
+The rule defender (first counter in card order) rarely reaches S14, so path shaping shows up with the
+fixed-S14, random and LLM defenders. The dashboard draws the decoy station in an "isolated decoy
+network" box (actual view always, attacker's view after exposure) and the attack-path view puts it
+in the decoy band with the fake goal.
 
 ## Time and cost
 

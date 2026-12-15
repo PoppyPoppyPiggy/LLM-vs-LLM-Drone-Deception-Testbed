@@ -104,3 +104,26 @@ class PlannerFailureTest(unittest.TestCase):
         r = ep(window=400, atk="atk.planner_worker", dfn="def.rule", llm=llm)
         self.assertTrue(r["trace"])
         self.assertGreaterEqual(r["eval"]["attacker_stats"]["planner_fallback"], 1)
+
+
+class PathShapingEpisodeTest(unittest.TestCase):
+    """S14 breadcrumbs expose the hidden decoy ground station and pull actions onto it."""
+
+    def test_breadcrumbs_expose_decoy_and_attract_actions(self):
+        r = ep(dfn="def.fixed:S14", window=1200, budget=200)
+        ev = r["eval"]
+        decoy = [o for o, role in ev["assets"].items() if role == "decoy_gcs"]
+        self.assertEqual(len(decoy), 1)
+        self.assertNotIn(decoy[0], ev["theta"])            # honey denominators stay drone-only
+        self.assertIn(decoy[0], ev["exposed"])
+        self.assertTrue(any(x["target"] == decoy[0] for x in r["trace"] if not x["cancelled"]))
+
+    def test_no_breadcrumbs_no_exposure(self):
+        r = ep(dfn="def.fixed:S5")
+        self.assertEqual(r["eval"]["exposed"], {})
+        self.assertFalse(any(x["target"] in r["eval"]["assets"] for x in r["trace"]))
+
+    def test_rule_defender_can_pick_breadcrumbs(self):
+        from hdsim.agents.defender import WORKER_SKILLS
+        self.assertIn("S14", WORKER_SKILLS)
+        make("def.fixed:S14", seed=1)

@@ -28,6 +28,7 @@ class Node:
     slot: int = -1   # formation slot (real drones); honey slots come from the defender
     relay_via: str = ""   # internal id of the relay this follower is reached through ("" = direct)
     firmware: str = ""
+    hidden: bool = False  # a decoy asset: not a target until a fact names it (it is exposed)
 
 
 @dataclass(frozen=True)
@@ -73,9 +74,13 @@ class World:
     ledger: CredentialLedger = field(default_factory=CredentialLedger)
     adjacency: Dict[str, Set[str]] = field(default_factory=dict)
     swarm: SwarmProfile = None  # type: ignore[assignment]
+    assets: List[Node] = field(default_factory=list)   # isolated decoy network (hidden honey nodes)
+
+    def all_nodes(self) -> List[Node]:
+        return self.nodes + self.assets
 
     def by_id(self, node_id: str) -> Node:
-        for n in self.nodes:
+        for n in self.all_nodes():
             if n.id == node_id:
                 return n
         raise KeyError(node_id)
@@ -93,7 +98,7 @@ class World:
         return "accepted" if tok in pool else "rejected"
 
     def by_opaque(self, opaque: str) -> Node:
-        for n in self.nodes:
+        for n in self.all_nodes():
             if n.opaque == opaque:
                 return n
         raise KeyError(opaque)
@@ -148,4 +153,10 @@ def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
                 p = 0.0       # honey outcomes are decided by the defender
             profile[(n.id, sid)] = p
     adjacency = {n.id: {m.id for m in nodes if m.id != n.id} for n in nodes}   # shared Wi-Fi cell
-    return World(nodes=nodes, profile=profile, adjacency=adjacency, swarm=swarm)
+    # an operator that fields honeydrones also runs one decoy ground station on an isolated network;
+    # it is hidden until a honeydrone's reply points at it (path-shaping deception, card S14)
+    assets = [Node("decoy_gcs0", f"d{len(nodes)}", "honey", "decoy_gcs", hidden=True)] if n_honey > 0 else []
+    for a in assets:
+        for sid in skills:
+            profile[(a.id, sid)] = 0.0
+    return World(nodes=nodes, profile=profile, adjacency=adjacency, swarm=swarm, assets=assets)

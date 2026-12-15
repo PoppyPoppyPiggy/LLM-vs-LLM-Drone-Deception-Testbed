@@ -50,7 +50,7 @@ class LeakCheckTest(unittest.TestCase):
         rows = leak_check.hdsim_section()
         text = "\n".join(rows)
         self.assertIn("hdsim", text)
-        self.assertIn("attack cards: 44", text)
+        self.assertIn("attack cards: 48", text)
         self.assertIn("violations: 0", text)
 
 

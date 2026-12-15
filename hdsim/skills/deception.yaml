@@ -5,12 +5,13 @@
 - {id: S2,  name: protocol_persona,       engage: Decoy System,                     counters: [R6],                  invariants: [cross_node],              legacy: null}
 - {id: S3,  name: decoy_params_mission,   engage: Decoy Content / Pocket Litter,    counters: [E1, E2, E4, E6],      invariants: [cross_channel],           legacy: null}
 - {id: S4,  name: decoy_credentials,      engage: Decoy Credentials / Lures,        counters: [R1, I5, E3],          invariants: [cross_node],              legacy: credential_leak}
-- {id: S5,  name: command_acceptance,     engage: Software Manipulation,            counters: [I2, I4, I6, I8, I9, D2], invariants: [cross_channel, consequence], legacy: flight_sim}
+- {id: S5,  name: command_acceptance,     engage: Software Manipulation,            counters: [I2, I4, I6, I8, I9, D2, X3, X4], invariants: [cross_channel, consequence], legacy: flight_sim}
 - {id: S6,  name: delayed_partial,        engage: Information Manipulation,         counters: [I2, I4, I6, I8, I9, I7], invariants: [timing],             legacy: null}
-- {id: S7,  name: failsafe_theater,       engage: Software Manipulation,            counters: [D3, D4, D6, I3, D7],  invariants: [consequence],             legacy: reboot_sim}
+- {id: S7,  name: failsafe_theater,       engage: Software Manipulation,            counters: [D3, D4, D6, I3, D7, X5, X6], invariants: [consequence],             legacy: reboot_sim}
 - {id: S8,  name: decoy_companion,        engage: Decoy System / Decoy Process,     counters: [R3, I7, R8],          invariants: [timing, cross_node],      legacy: null}
 - {id: S9,  name: decoy_video,            engage: Decoy Content,                    counters: [E5, I10, D5, E7],     invariants: [cross_channel],           legacy: null}
 - {id: S10, name: decoy_firmware,         engage: Decoy Artifacts,                  counters: [W1, W2],              invariants: [cross_node],              legacy: null}
 - {id: S11, name: ghost_services,         engage: Decoy Network,                    counters: [R2, R3, R4, D1],      invariants: [timing],                  legacy: ghost_port}
 - {id: S12, name: status_narration,       engage: Decoy Persona,                    counters: [P1, P2, P3, P4, P5, P6, P7, P8, I1], invariants: [cross_channel], legacy: statustext}
 - {id: S13, name: swarm_narrative_sync,   engage: Decoy Persona (swarm),            counters: [],                    invariants: [cross_node],              legacy: null}
+- {id: S14, name: breadcrumb_asset,       engage: Lures / Pocket Litter (path shaping), counters: [R1, R2, R3, R4, R6, R8, I1, I2, X2], invariants: [cross_node],        legacy: null}

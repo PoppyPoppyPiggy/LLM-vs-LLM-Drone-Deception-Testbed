@@ -168,3 +168,50 @@ class ObserveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BreadcrumbTest(unittest.TestCase):
+    def _run(self, card, defense_id, seed=3):
+        w, honey, real = setup(seed)
+        g = full_graph(w)
+        d = Defense(defense_id, frozenset({"cross_node"}))
+        return w, execute(SK[card], honey, w, g, d, random.Random(1), now=10.0)
+
+    def test_breadcrumb_after_recon_hands_a_key_issued_by_the_decoy(self):
+        w, obs = self._run("R2", "S14")
+        self.assertTrue(obs.success)
+        keys = [v for k, _, v in obs.facts if k == "wifi_psk"]
+        self.assertEqual([w.ledger.origin(v) for v in keys], [w.assets[0].id])
+
+    def test_breadcrumb_after_later_probe_points_at_the_decoy_ground_station(self):
+        w, obs = self._run("I8", "S14")
+        decoy = w.assets[0].opaque
+        self.assertIn(("mavlink_endpoint", decoy), [(k, t) for k, t, _ in obs.facts])
+        self.assertIn("gcs_located", [k for k, _, _ in obs.facts])
+
+    def test_breadcrumb_values_carry_no_labels(self):
+        w, obs = self._run("I8", "S14")
+        for _, _, v in obs.facts:
+            self.assertNotRegex(v.lower(), r"honey|decoy|fake|bait")
+
+    def test_other_cards_expose_nothing(self):
+        w, obs = self._run("I8", "S5")
+        self.assertNotIn(w.assets[0].opaque, [t for _, t, _ in obs.facts])
+
+    def test_decoy_ground_station_does_not_point_at_itself(self):
+        w, honey, real = setup(3)
+        d = Defense("S14", frozenset({"cross_node"}))
+        obs = execute(SK["E3"], w.assets[0], w, full_graph(w), d, random.Random(1), now=10.0)
+        self.assertTrue(obs.success)
+        self.assertNotIn("gcs_located", [k for k, _, _ in obs.facts])
+
+    def test_decoy_ground_station_answers_from_the_ground(self):
+        w, honey, real = setup()
+        g = full_graph(w)
+        a = w.assets[0]
+        for k in FACT_KINDS:
+            g.add_fact(Fact(k, a.opaque, f"x-{k}", len(g.facts) + 1))
+        obs = execute(SK["I5"], a, w, g, Defense("S12", frozenset()), random.Random(2), now=5.0)
+        tr = [parse_value(v) for k, _, v in obs.facts if k == "telemetry_series"]
+        for t in tr:
+            self.assertEqual(t["mode"], "ground")

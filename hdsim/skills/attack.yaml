@@ -609,3 +609,60 @@
   cost: 2.0
   flow:
   - F8
+- id: X3
+  name: Swarm Leader Impersonation
+  tactic: Protocol Tampering
+  intent: Posing as the swarm leader on the telemetry link so that members take its messages as the leader's.
+  requires:
+  - mavlink_endpoint
+  - mavlink_version
+  yields:
+  - c2_control
+  noise: medium
+  duration_s: [20, 90]
+  cost: 3.0
+  flow:
+  - F8
+  local: false
+- id: X4
+  name: Formation Position Spoofing
+  tactic: Injection
+  intent: Feeding false position reports into the swarm's shared picture so that members drift out of formation.
+  requires:
+  - mitm_position
+  yields:
+  - service_disrupted
+  noise: medium
+  duration_s: [20, 90]
+  cost: 3.0
+  flow:
+  - F8
+  local: false
+- id: X5
+  name: Relay Link Blackhole
+  tactic: Denial of Service
+  intent: Using control of a relay drone to drop the traffic it forwards for the members behind it.
+  requires:
+  - c2_control
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: [10, 60]
+  cost: 2.0
+  flow:
+  - F8
+  local: false
+- id: X6
+  name: Swarm-wide Deauthentication
+  tactic: Denial of Service
+  intent: Disconnecting every member from the swarm's shared network at once.
+  requires:
+  - wifi_access
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: [10, 40]
+  cost: 2.0
+  flow:
+  - F8
+  local: false

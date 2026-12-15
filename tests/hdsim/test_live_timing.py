@@ -102,7 +102,7 @@ class LiveStreamTest(unittest.TestCase):
         w = next(e for e in sink.events if e["kind"] == "world")
         for n in w["nodes"]:
             moved = len({tuple(p[:2]) for p in n["path"]}) > 1
-            self.assertEqual(moved, n["role"] != "gcs", n)
+            self.assertEqual(moved, n["role"] not in ("gcs", "decoy_gcs"), n)
 
     def test_file_sink_writes_lines(self):
         with tempfile.TemporaryDirectory() as d:
