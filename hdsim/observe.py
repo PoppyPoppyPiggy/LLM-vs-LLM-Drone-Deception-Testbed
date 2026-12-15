@@ -1,27 +1,45 @@
-"""Observation layer: execute one attack skill on one node and return what the attacker sees.
+"""Observation layer: run one attack card on one node and return only what the node emitted.
 
-Ground truth (Node.theta, World.profile) is read here but never written into the
-Observation text: the wire, fact values and tells are theta-free.
+Nothing here judges. A real drone emits values from the swarm's true state (with natural variation);
+a honeydrone emits values from its deception: an attribute group the deception keeps consistent is
+generated like a real member's, any other group comes from a stock decoy configuration. Whether two
+values disagree is for the attacker to find by collecting and comparing them; theta is never written
+into an observation (tests: test_observe.test_no_labels_ever, test_guards).
 """
 from __future__ import annotations
 
+import json
+import math
 import random
 from dataclasses import dataclass, field
-from typing import FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
+from hdsim.analysis import compare
 from hdsim.graph import ExplorationGraph
-from hdsim.invariants import (CREDENTIAL_MISMATCH, INJECTIONS, REAL_ANOMALY_RATE, TELL_OF,
-                              InvariantState)
-from hdsim.skills.catalog import AttackSkill, load_attack_skills, load_deception_skills
+from hdsim.invariants import INJECTIONS, InvariantState
+from hdsim.skills.catalog import AttackSkill, load_deception_skills
+from hdsim.skills.facts import GLOBAL_KINDS
 from hdsim.world import RECON_P, Node, World
 
 _DEC = load_deception_skills()
 CRED_KINDS = frozenset({"web_creds", "wifi_psk"})
+FOOTHOLD_KINDS = ("c2_control", "companion_shell")
 FIRMWARE_FROM = frozenset({"E2", "E4", "I7"})
 FIRMWARE_P = 0.3
 DUMMY_P = 0.1           # honey node without deception (D1) answers like a hardened drone
-UNCOUNTERED_P = 0.5     # honey node whose deception does not counter the skill
-OWN_TOKEN_P = 0.8
+UNCOUNTERED_P = 0.5     # honey node whose deception does not counter the card
+AUTH_P = 0.9            # an accepted credential almost always opens the service
+DEFAULT_IDENTITY = {"fw": "4.3.7", "airframe": "quad"}    # stock decoy image
+LURE_DB = 9.0
+
+
+@dataclass(frozen=True)
+class Story:
+    """What one honeydrone claims to be inside the swarm."""
+    slot: int
+    mission_id: str
+    firmware: str
+    airframe: str
 
 
 @dataclass(frozen=True)
@@ -29,48 +47,164 @@ class Defense:
     skill_id: Optional[str]
     maintained: FrozenSet[str]
     pool: FrozenSet[str] = frozenset()
+    story: Optional[Story] = None
+    lure: bool = False
 
 
 @dataclass
 class Observation:
     success: bool
-    facts: List[Tuple[str, str, str]] = field(default_factory=list)
+    facts: List[Tuple[str, Optional[str], str]] = field(default_factory=list)
     wire: str = "no response"
-    tells: List[str] = field(default_factory=list)
     cancelled: bool = False
 
 
-def _wire(skill: AttackSkill, ok: bool, facts, tells) -> str:
-    kinds = sorted({k for k, _, _ in facts})
-    return f"{skill.name} -> {'ok' if ok else 'failed'}; observed={kinds}; anomalies={sorted(tells)}"
+def parse_value(v: str) -> Dict[str, Any]:
+    return json.loads(v)
+
+
+def _enc(d: Dict[str, Any]) -> str:
+    return json.dumps(d, sort_keys=True, separators=(",", ":"))
+
+
+# ───────────────────────── swarm kinematics ─────────────────────────
+def _leg(world: World, t: float) -> int:
+    return int(t // world.swarm.leg_period_s) % world.swarm.n_legs
+
+
+def _center(world: World, t: float) -> Tuple[float, float, float]:
+    """Formation centre (x, y) and heading at time t: straight legs, 90 degree turns."""
+    p = world.swarm
+    x = y = 0.0
+    t_left, k = t, 0
+    while t_left > 0:
+        dt = min(t_left, p.leg_period_s)
+        h = math.radians(p.heading0 + 90.0 * (k % p.n_legs))
+        x += p.speed * dt * math.cos(h); y += p.speed * dt * math.sin(h)
+        t_left -= dt; k += 1
+    return x, y, (p.heading0 + 90.0 * _leg(world, t)) % 360.0
+
+
+def _slot_pos(world: World, slot: int, t: float) -> Tuple[float, float, float]:
+    cx, cy, hdg = _center(world, t)
+    s = world.swarm.spacing
+    lat, back = ((slot % 3) - 1) * s, (slot // 3) * s
+    h = math.radians(hdg)
+    return (cx - back * math.cos(h) - lat * math.sin(h), cy - back * math.sin(h) + lat * math.cos(h), hdg)
+
+
+def _stock_track(node: Node, t: float) -> Tuple[float, float, float]:
+    """A decoy that does not follow the formation: slow loiter around its own point."""
+    r = random.Random(f"stock:{node.id}")
+    ox, oy, hdg = r.uniform(-800, 800), r.uniform(-800, 800), r.uniform(0, 360)
+    a = t / 60.0
+    return ox + 30 * math.cos(a), oy + 30 * math.sin(a), hdg
+
+
+# ───────────────────────── what a node emits ─────────────────────────
+class _Emitter:
+    def __init__(self, node: Node, world: World, defense: Optional[Defense], inv: InvariantState,
+                 rng: random.Random, now: float):
+        self.n, self.w, self.d, self.inv, self.rng, self.t = node, world, defense, inv, rng, now
+        self.honey = node.theta == "honey"
+
+    def keeps(self, group: str) -> bool:
+        if not self.honey:
+            return True
+        return bool(self.d and self.d.story and group in self.d.maintained)
+
+    def slot(self) -> int:
+        return self.d.story.slot if self.honey and self.d and self.d.story else self.n.slot
+
+    def identity(self) -> Dict[str, Any]:
+        if self.n.theta == "gcs":
+            return {"sysid": 255, "fw": "gcs", "airframe": "ground"}
+        if self.keeps("cross_node"):
+            fw = self.n.firmware if not self.honey else self.d.story.firmware
+            af = self.w.swarm.airframe if not self.honey else self.d.story.airframe
+            return {"sysid": self.slot() + 1, "fw": fw, "airframe": af}
+        return {"sysid": 1, **DEFAULT_IDENTITY}
+
+    def mission(self) -> Dict[str, Any]:
+        leg = _leg(self.w, self.t)
+        if not self.keeps("cross_channel"):
+            leg = self.rng.randrange(self.w.swarm.n_legs)
+        mid = self.w.swarm.mission_id if not self.honey else (
+            self.d.story.mission_id if self.keeps("cross_node") else f"M-{random.Random(self.n.id).randrange(1000, 9999)}")
+        return {"t": round(self.t, 1), "mission": mid, "leg": leg, "legs": self.w.swarm.n_legs}
+
+    def track(self) -> Dict[str, Any]:
+        if self.n.theta == "gcs":
+            return {"t": round(self.t, 1), "pos": [0.0, 0.0], "hdg": 0.0, "mode": "ground"}
+        if self.keeps("physics"):
+            x, y, h = _slot_pos(self.w, self.slot(), self.t)
+        else:
+            x, y, h = _stock_track(self.n, self.t)
+        mode = "auto"
+        if self.inv.injected and self.keeps("consequence"):
+            mode = "guided"
+            x += 40.0; h = (h + 35.0) % 360.0
+        x += self.rng.gauss(0, 1.5); y += self.rng.gauss(0, 1.5)
+        return {"t": round(self.t, 1), "pos": [round(x, 1), round(y, 1)], "hdg": round(h, 1), "mode": mode,
+                "spd": round(self.w.swarm.speed + self.rng.gauss(0, 0.3), 2)}
+
+    def delays(self, k: int = 6) -> List[float]:
+        if self.keeps("timing"):
+            out = [math.exp(self.rng.gauss(math.log(45.0), 0.35)) for _ in range(k)]
+            out = [x * 6 if self.rng.random() < 0.05 else x for x in out]
+        else:
+            out = [20.0 + self.rng.gauss(0, 0.3) for _ in range(k)]
+        return [round(x, 2) for x in out]
+
+    def rssi(self) -> float:
+        base = -60.0 + self.rng.gauss(0, 3)
+        if self.honey and self.d and self.d.lure:
+            base += LURE_DB
+        return round(base, 1)
+
+
+def _value(kind: str, em: _Emitter, world: World, target: Node, rng: random.Random) -> str:
+    if kind == "drone_located":
+        return _enc({"rssi": em.rssi(), "airframe": em.identity()["airframe"]})
+    if kind in ("telemetry_stream",):
+        return _enc({"delays_ms": em.delays()})
+    if kind == "mavlink_version":
+        return _enc(em.identity())
+    if kind == "mavlink_endpoint":
+        return _enc({"sysid": em.identity()["sysid"]})
+    if kind == "telemetry_series":
+        return _enc(em.track())
+    if kind == "mission":
+        return _enc(em.mission())
+    if kind == "params":
+        i = em.identity()
+        return _enc({"fw": i["fw"], "sysid": i["sysid"], "mission": em.mission()["mission"]})
+    if kind in ("companion_found", "ros_graph"):
+        return _enc({"delays_ms": em.delays(3)})
+    return _enc({"ref": f"{kind}-{rng.randrange(10**6):06d}"})
+
+
+def _wire(skill: AttackSkill, ok: bool, facts, extra: str = "") -> str:
+    vals = "; ".join(f"{k}={v}" for k, _, v in facts)
+    return f"{skill.name} -> {'ok' if ok else 'failed'}" + (f"; {extra}" if extra else "") + (f"; {vals}" if vals else "")
 
 
 def execute(skill: AttackSkill, target: Node, world: World, graph: ExplorationGraph,
             defense: Optional[Defense], rng: random.Random, token: Optional[str] = None,
-            inv: Optional[InvariantState] = None) -> Observation:
-    # a supplied credential token stands in for the credential facts on this target
+            inv: Optional[InvariantState] = None, now: float = 0.0) -> Observation:
+    inv = inv or InvariantState()
+    if skill.local:                                  # attacker-side analysis of its own facts
+        facts = [("comparison", target.opaque, compare(graph, target.opaque))]
+        return Observation(True, facts, _wire(skill, True, facts))
     needed = [k for k in skill.requires if not (token is not None and k in CRED_KINDS)]
     if not all(graph.known(k, target.opaque) for k in needed):
         return Observation(False)
-    inv = inv or InvariantState()
+    if target.relay_via:
+        relay = world.by_id(target.relay_via)
+        if not any(graph.known(k, relay.opaque) for k in FOOTHOLD_KINDS):
+            return Observation(False)
+
     deceiving = target.theta == "honey" and defense is not None and defense.skill_id is not None
-    tells: List[str] = []
-
-    # credential reuse across nodes
-    p_override = None
-    if token is not None and world.ledger.origin(token) and world.ledger.origin(token) != target.id:
-        res = world.ledger.valid_on(token, target.id, target.theta,
-                                    set(defense.pool) if defense else set())
-        if res == "rejected":
-            return Observation(False, wire=_wire(skill, False, [], []))
-        if res == "mismatch":
-            tells.append(CREDENTIAL_MISMATCH)
-            return Observation(False, wire=_wire(skill, False, [], tells), tells=tells)
-        p_override = 1.0
-    elif token is not None:
-        p_override = OWN_TOKEN_P
-
-    # success
     if deceiving:
         counters = _DEC[defense.skill_id].counters if defense.skill_id in _DEC else ()
         p = 1.0 if skill.id in counters else UNCOUNTERED_P
@@ -80,29 +214,25 @@ def execute(skill: AttackSkill, target: Node, world: World, graph: ExplorationGr
         p = world.profile.get((target.id, skill.id), 0.0)
     if target.theta == "honey" and skill.tactic == "Reconnaissance":
         p = max(p, RECON_P)     # a honeydrone is still a drone on the air
-    if p_override is not None:
-        p = max(p, p_override)
+
+    extra = ""
+    if token is not None:
+        res = world.auth(token, target, set(defense.pool) if defense else set())
+        extra = f"auth={res}"
+        if res == "rejected":
+            return Observation(False, [], _wire(skill, False, [], extra))
+        p = max(p, AUTH_P)
     ok = rng.random() < p
 
-    # tells: probed invariants not maintained (deceiving honey) or rare benign anomalies
-    for invariant in sorted(inv.probed(skill.id)):
-        if deceiving and invariant not in defense.maintained:
-            tells.append(TELL_OF[invariant])
-        elif not deceiving and rng.random() < REAL_ANOMALY_RATE:
-            tells.append(TELL_OF[invariant])
-
-    facts: List[Tuple[str, str, str]] = []
+    facts: List[Tuple[str, Optional[str], str]] = []
     if ok:
         if skill.id in INJECTIONS:
             inv.injected = True
+        em = _Emitter(target, world, defense, inv, rng, now)
         for kind in skill.yields:
-            tgt = None if kind in ("rf_presence", "wifi_access", "wifi_psk", "gcs_located",
-                                   "mitm_position") else target.opaque
-            if kind in CRED_KINDS:
-                value = world.ledger.issue(kind, target.id)
-            else:
-                value = f"{kind}#{rng.randrange(10**6):06d}"
+            tgt = None if kind in GLOBAL_KINDS else target.opaque
+            value = world.ledger.issue(kind, target.id) if kind in CRED_KINDS else _value(kind, em, world, target, rng)
             facts.append((kind, tgt, value))
         if skill.id in FIRMWARE_FROM and rng.random() < FIRMWARE_P:
-            facts.append(("firmware_image", target.opaque, f"firmware_image#{rng.randrange(10**6):06d}"))
-    return Observation(ok, facts, _wire(skill, ok, facts, tells), tells)
+            facts.append(("firmware_image", target.opaque, _enc({"fw": em.identity()["fw"]})))
+    return Observation(ok, facts, _wire(skill, ok, facts, extra))

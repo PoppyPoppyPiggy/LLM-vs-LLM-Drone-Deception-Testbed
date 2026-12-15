@@ -1,6 +1,6 @@
 # Generated once on 2026-12-15 from the comparison design doc. Do not edit after the first run:
 # any change creates a new spec hash and must be reported as a deviation.
-spec: hdsim main experiment (pre-registered before any run; sha256 of this file goes into every trace)
+spec: hdsim main experiment (raw observations, swarm topology; sha256 of this file goes into every trace)
 defaults:
   mode: event
   window_s: 1200
@@ -73,6 +73,16 @@ cells:
   attacker: atk.single
   defender: def.dummy
   attacker_model: qwen2.5:7b
+- name: b1_A1-7b_DL
+  block: 1
+  attacker: atk.single
+  defender: def.lure_only
+  attacker_model: qwen2.5:7b
+- name: b1_A1-7b_DD
+  block: 1
+  attacker: atk.single
+  defender: def.deceive_only
+  attacker_model: qwen2.5:7b
 - name: b1_A1-7b_D2-S12
   block: 1
   attacker: atk.single
@@ -108,10 +118,20 @@ cells:
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:7b
+- name: b1_A1-7b_D4s
+  block: 1
+  attacker: atk.single
+  defender: def.rule_shared
+  attacker_model: qwen2.5:7b
 - name: b1_A1-7b_D5
   block: 1
   attacker: atk.single
   defender: def.llm_single
+  attacker_model: qwen2.5:7b
+- name: b1_A1-7b_D5s
+  block: 1
+  attacker: atk.single
+  defender: def.llm_planned
   attacker_model: qwen2.5:7b
 - name: b1_A1-7b_D6
   block: 1
@@ -211,6 +231,26 @@ cells:
   attacker: atk.planner_worker
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
+- name: b3_A2noX-7b_D4
+  block: 3
+  attacker: atk.planner_worker
+  defender: def.rule
+  attacker_model: qwen2.5:7b
+  cards_off: &id001
+  - X1
+  - X2
+- name: b3_A2noX-7b_D5
+  block: 3
+  attacker: atk.planner_worker
+  defender: def.llm_single
+  attacker_model: qwen2.5:7b
+  cards_off: *id001
+- name: b3_A2noX-7b_D7
+  block: 3
+  attacker: atk.planner_worker
+  defender: def.swarm_pw
+  attacker_model: qwen2.5:7b
+  cards_off: *id001
 - name: b4_N10_A1-7b_D0
   block: 4
   after_gate: true
@@ -267,3 +307,37 @@ cells:
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
   n_nodes: 20
+- name: b4_N20-h2_A1-7b_D5
+  block: 4
+  after_gate: true
+  attacker: atk.single
+  defender: def.llm_single
+  attacker_model: qwen2.5:7b
+  n_nodes: 20
+  honey_ratio: 0.1
+- name: b4_N20-h2_A1-7b_D7
+  block: 4
+  after_gate: true
+  attacker: atk.single
+  defender: def.swarm_pw
+  attacker_model: qwen2.5:7b
+  n_nodes: 20
+  honey_ratio: 0.1
+hypotheses_status: 'DRAFT: confirmatory set awaits 민성''s decision (keep H1-H6 or reduce to swarm hypotheses); do not run block
+  1 until fixed'
+exploratory:
+- id: E-share
+  contrast: D5s - D5 and D4s - D4
+  metric: attacker_auroc
+- id: E-planner
+  contrast: D7 - D5s
+  metric: attacker_auroc
+- id: E-lure
+  contrast: DL vs D1 and DD vs D4
+  metric: first_engagement_honey, cost_diversion
+- id: E-swarm-attacker
+  contrast: (D7-D5) under A2 vs under A2noX
+  metric: attacker_auroc
+- id: E-scale
+  contrast: N 5/10/20 x {D5,D7}; N20 with 2 honeydrones
+  metric: real_affected_share, attacker_auroc

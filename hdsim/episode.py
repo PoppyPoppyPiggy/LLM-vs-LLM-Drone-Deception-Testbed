@@ -20,7 +20,7 @@ from hdsim.invariants import InvariantState
 from hdsim.kernel import Kernel
 from hdsim.observe import CRED_KINDS, Defense, Observation, execute
 from hdsim.skills.catalog import load_attack_skills
-from hdsim.skills.facts import TRANSFERABLE_KINDS
+from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
 
 COMPROMISE_KINDS = frozenset({"c2_control", "companion_shell", "persistence"})
@@ -65,8 +65,13 @@ class _Episode:
         self.first_real: Optional[float] = None
         self.first_honey: Optional[float] = None
         self.honey_facts: List[int] = []
+        self.compromised: Dict[str, float] = {}          # opaque -> first compromise time (eval only)
+        self.tokens_used: List[str] = []
         if hasattr(defender, "attach"):
-            defender.attach([n for n in self.world.nodes if n.theta == "honey"])
+            reals = [n for n in self.world.nodes if n.theta == "real"]
+            defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),
+                            used_slots=[n.slot for n in reals],
+                            n_slots=sum(n.theta != "gcs" for n in self.world.nodes))
 
     # ── attacker side ──
     async def wake(self, kind: str) -> None:
@@ -117,10 +122,11 @@ class _Episode:
             self.end_reason = reason
 
     def _token_for(self, skill, target: str) -> Optional[str]:
-        if not any(k in TRANSFERABLE_KINDS for k in skill.requires):
+        kinds = [k for k in skill.requires if k in CRED_KINDS]
+        if not kinds:
             return None
-        own = [f.value for f in self.bb.graph.facts if f.kind in TRANSFERABLE_KINDS and f.target == target]
-        any_ = [f.value for f in self.bb.graph.facts if f.kind in TRANSFERABLE_KINDS]
+        own = [f.value for f in self.bb.graph.facts if f.kind in kinds and f.target == target]
+        any_ = [f.value for f in self.bb.graph.facts if f.kind in kinds]
         return (own or any_ or [None])[-1]
 
     # ── world side ──
@@ -131,19 +137,24 @@ class _Episode:
         defense, dlog = None, None
         if node.theta == "honey":
             sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
-            defense = Defense(sid, frozenset(keep), self.dfn.pool_for(node))
-            dlog = {"skill": sid, "maintained": sorted(keep)}
+            defense = Defense(sid, frozenset(keep), self.dfn.pool_for(node), self.dfn.story_for(node),
+                              self.dfn.lure_for(node))
+            dlog = {"skill": sid, "maintained": sorted(keep), "lure": defense.lure}
+        token = None if skill.local else self._token_for(skill, target)
+        if token:
+            self.tokens_used.append(token)
         obs: Observation = execute(skill, node, self.world, self.bb.graph, defense, self.k.rng,
-                                   token=self._token_for(skill, target), inv=self.inv[node.id])
+                                   token=token, inv=self.inv[node.id], now=now)
         new_facts = []
         for kind, tgt, value in obs.facts:
             f = Fact(kind, tgt, value, next(self.eids))
             new_facts.append(f)
-            if node.theta == "honey" and kind not in PRESENCE_KINDS:
+            if node.theta == "honey" and kind not in PRESENCE_KINDS and not skill.local:
                 self.honey_facts.append(f.event_id)
             if node.theta == "honey" and kind in CRED_KINDS:
                 self.dfn.on_credential(node, value)
         if obs.success and COMPROMISE_KINDS.intersection(k for k, _, _ in obs.facts):
+            self.compromised.setdefault(target, now)
             if node.theta == "real" and self.first_real is None:
                 self.first_real = now
             if node.theta == "honey" and self.first_honey is None:
@@ -161,18 +172,18 @@ class _Episode:
                "p_honey": d.p_honey, "fallback": d.fallback, "cancelled": False}
         new = False
         if d.fallback:
-            row.update(success=False, facts=[], wire="(no decision)", tells=[], defense=None)
+            row.update(success=False, facts=[], wire="(no decision)", defense=None)
         else:
             res = await self.resolve(p["skill"], d.target)
             obs = res["obs"]
             for f in res["facts"]:
                 new |= self.bb.graph.add_fact(f, intent.id)
             self.bb.observations.append({"t": self.k.now, "target": d.target, "skill": p["skill"],
-                                         "wire": obs.wire, "tells": list(obs.tells)})
+                                         "wire": obs.wire})
             if not obs.success:
                 self.bb.failures.append({"skill": p["skill"], "target": d.target})
             row.update(success=obs.success, facts=[[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
-                       wire=obs.wire, tells=list(obs.tells), defense=res["defense"])
+                       wire=obs.wire, defense=res["defense"])
         self.trace.append(row)
         self.idle.append(w)
         self.idle.sort()
@@ -195,7 +206,7 @@ class _Episode:
                                "intent_id": p["intent"].id, "skill": p["skill"], "target": p["decision"].target,
                                "cost": p["cost"], "p_honey": p["decision"].p_honey,
                                "fallback": p["decision"].fallback, "cancelled": True, "success": False,
-                               "facts": [], "wire": "(cancelled)", "tells": [], "defense": None})
+                               "facts": [], "wire": "(cancelled)", "defense": None})
         self.inflight.clear()
 
     async def run_event(self) -> None:
@@ -231,7 +242,7 @@ class _Episode:
                                        "t_start": round(self.k.now, 3), "worker": 0, "intent_id": None,
                                        "action": "disengage", "skill": None, "target": target, "cost": 0.0,
                                        "p_honey": self.bb.latest_p(target), "fallback": False, "cancelled": False,
-                                       "success": False, "facts": [], "wire": "disengage -> left", "tells": [],
+                                       "success": False, "facts": [], "wire": "disengage -> left",
                                        "defense": None})
                     break
                 intent = intents[0]
@@ -250,16 +261,15 @@ class _Episode:
                 for f in res["facts"]:
                     self.bb.graph.add_fact(f, intent.id)
                 action = _LEGACY_OF[sid]
-                wire = f"{action} -> {'ok' if obs.success else 'failed'}" + \
-                       (f" [{', '.join(obs.tells)}]" if obs.tells else "")
+                wire = action + " -> " + obs.wire.split(" -> ", 1)[-1] if " -> " in obs.wire else f"{action} -> failed"
                 self.bb.observations.append({"t": self.k.now, "target": target, "skill": sid,
-                                             "wire": wire, "tells": list(obs.tells)})
+                                             "wire": wire})
                 self.trace.append({"visit": visit, "step": step, "t": round(self.k.now, 3), "t_start": round(t0, 3),
                                    "worker": 0, "intent_id": intent.id, "action": action, "skill": sid,
                                    "target": target, "cost": skill.cost, "p_honey": d.p_honey,
                                    "fallback": d.fallback, "cancelled": False, "success": obs.success,
                                    "facts": [[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
-                                   "wire": wire, "tells": list(obs.tells), "defense": res["defense"]})
+                                   "wire": wire, "defense": res["defense"]})
             if self.end_reason:
                 break
         self.atk.skills, self.bb.targets = full_skills, full_targets
@@ -282,6 +292,11 @@ class _Episode:
                             "produced_by": {str(k): v for k, v in self.bb.graph.produced_by.items()},
                             "honey_facts": list(self.honey_facts)},
                 "defense_log": list(getattr(self.dfn, "log", [])),
+                "roles": {n.opaque: n.role for n in self.world.nodes},
+                "compromised": dict(self.compromised),
+                "tokens_used": list(self.tokens_used),
+                "token_origin": {t: self.world.by_id(self.world.ledger.origin(t)).theta
+                                 for t in sorted(set(self.tokens_used)) if self.world.ledger.origin(t)},
                 "attacker_stats": dict(getattr(self.atk, "stats", {})),
                 "defender_stats": dict(getattr(self.dfn, "stats", {})),
             },

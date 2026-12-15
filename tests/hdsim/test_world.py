@@ -35,15 +35,54 @@ class WorldTest(unittest.TestCase):
         self.assertTrue(all(0.0 <= v <= 0.8 for v in vals))
         self.assertTrue(any(v >= 0.2 for v in vals))
 
-    def test_ledger_cross_node(self):
-        led = CredentialLedger()
-        tok = led.issue("web_creds", "hA")
-        self.assertEqual(led.valid_on(tok, "hB", node_theta="honey", pool={tok}), "accepted")
-        self.assertEqual(led.valid_on(tok, "hB", node_theta="honey", pool=set()), "mismatch")
-        self.assertEqual(led.valid_on(tok, "r1", node_theta="real", pool={tok}), "rejected")
-        own = led.issue("web_creds", "r1")
-        self.assertEqual(led.valid_on(own, "r1", node_theta="real", pool=set()), "accepted")
-        self.assertNotIn("hA", tok)
+    def test_ledger_shared_secret(self):
+        w = build_world(5, 0.4, seed=3, skills=SK)
+        reals = [n for n in w.nodes if n.theta == "real"]
+        h = [n for n in w.nodes if n.theta == "honey"]
+        tok = w.ledger.issue("web_creds", reals[0].id)
+        self.assertEqual(w.auth(tok, reals[1], pool=set()), "accepted")       # swarm shares its secret
+        htok = w.ledger.issue("web_creds", h[0].id)
+        self.assertEqual(w.auth(htok, reals[1], pool=set()), "rejected")      # honey-issued token
+        self.assertEqual(w.auth(htok, h[1], pool={htok}), "accepted")
+        self.assertEqual(w.auth(tok, h[1], pool=set()), "rejected")           # same word for every failure
+        self.assertEqual(w.auth(htok, h[0], pool=set()), "accepted")          # own token always works
+        self.assertNotIn(h[0].id, htok)
+
+
+class SwarmTest(unittest.TestCase):
+    def test_topology_gcs_leader_followers(self):
+        w = build_world(5, 0.4, seed=3, skills=SK)
+        roles = sorted((n.theta, n.role) for n in w.nodes)
+        self.assertIn(("gcs", "gcs"), roles)
+        self.assertIn(("real", "leader"), roles)
+        self.assertTrue(all(r in ("follower", "relay", "decoy_leader") for t, r in roles if t == "honey"))
+        slots = [n.slot for n in w.nodes if n.theta == "real"]
+        self.assertEqual(len(slots), len(set(slots)))
+
+    def test_relay_only_followers_at_n10(self):
+        w = build_world(10, 0.4, seed=3, skills=SK)
+        relays = {n.id for n in w.nodes if n.role == "relay"}
+        behind = [n for n in w.nodes if n.relay_via]
+        self.assertTrue(relays and behind)
+        self.assertTrue(all(n.relay_via in relays for n in behind))
+
+    def test_honey_roles_placement(self):
+        w = build_world(5, 0.4, seed=3, skills=SK, honey_roles=("decoy_leader", "relay"))
+        self.assertEqual(sorted(n.role for n in w.nodes if n.theta == "honey"), ["decoy_leader", "relay"])
+
+    def test_swarm_profile_public_and_theta_free(self):
+        w = build_world(5, 0.4, seed=3, skills=SK)
+        pub = w.swarm.public()
+        self.assertEqual(set(pub), {"mission_id", "airframe", "firmware", "n_legs", "leg_period_s"})
+        self.assertNotRegex(repr(pub), r"honey|real|theta")
+        self.assertEqual(pub, build_world(5, 0.4, seed=3, skills=SK).swarm.public())
+
+    def test_real_drones_have_natural_variation(self):
+        fws = []
+        for seed in range(60):
+            w = build_world(10, 0.4, seed=seed, skills=SK)
+            fws += [n.firmware != w.swarm.firmware for n in w.nodes if n.theta == "real"]
+        self.assertTrue(0.03 < sum(fws) / len(fws) < 0.2)
 
 
 class ReconBaseTest(unittest.TestCase):

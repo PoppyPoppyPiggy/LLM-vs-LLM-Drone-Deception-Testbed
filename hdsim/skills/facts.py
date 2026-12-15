@@ -5,7 +5,7 @@ FACT_KINDS = frozenset({
     "mavlink_endpoint", "mavlink_version", "telemetry_stream", "mitm_position",
     "companion_found", "web_creds", "companion_shell", "ros_graph", "video_stream",
     "params", "mission", "logs", "firmware_image", "telemetry_series", "client_traffic",
-    "c2_control", "operator_misled", "service_disrupted", "persistence",
+    "c2_control", "operator_misled", "service_disrupted", "persistence", "comparison",
 })
 
 # kinds that describe the swarm / radio environment rather than one drone

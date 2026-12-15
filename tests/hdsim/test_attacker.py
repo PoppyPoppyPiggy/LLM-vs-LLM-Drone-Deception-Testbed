@@ -113,3 +113,21 @@ class WorkerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwarmAwareTest(unittest.TestCase):
+    def test_scripted_goes_to_strongest_signal_first(self):
+        a = ScriptedAttacker(seed=0)
+        bb = board(); a.init_goals(bb)
+        bb.graph.add_fact(Fact("rf_presence", None, "y", 1))
+        for k, (t, rssi) in enumerate((("d0", -63.0), ("d1", -50.0), ("d2", -60.0))):
+            bb.graph.add_fact(Fact("drone_located", t, '{"airframe":"hexa","rssi":%s}' % rssi, 2 + k))
+        nxt = run(a.planner.plan(bb, 10.0))
+        self.assertEqual(nxt[0].target, "d1")
+
+    def test_cards_off_removes_swarm_cards(self):
+        a = PlannerWorkerAttacker(llm=FakeLLM(), model="m", seed=0, cards_off=("X1", "X2"))
+        self.assertNotIn("X1", a.skills); self.assertNotIn("X2", a.skills)
+        self.assertIn("R1", a.skills)
+        s = ScriptedAttacker(seed=0, cards_off=["X1"])
+        self.assertNotIn("X1", s.skills)

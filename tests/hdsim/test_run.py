@@ -22,13 +22,13 @@ class RunnerTest(unittest.TestCase):
         with redirect_stdout(buf):
             cells = runner.main([str(SPEC), "--dry-run"])
         names = [c["name"] for c in cells]
-        self.assertEqual(len(names), 29)                      # block 4 waits for the gate
+        self.assertEqual(len(names), 36)                      # block 4 waits for the gate
         self.assertIn("b1_A1-7b_D7", names)
         self.assertIn("b1_A1-7b_D7", buf.getvalue())
         allc = runner.main([str(SPEC), "--dry-run", "--after-gate"])
-        self.assertEqual(len(allc), 37)
+        self.assertEqual(len(allc), 46)
         sub = runner.main([str(SPEC), "--dry-run", "--cells", "^b3_"])
-        self.assertEqual(len(sub), 6)
+        self.assertEqual(len(sub), 9)
 
     def test_spec_hash_in_trace(self):
         with tempfile.TemporaryDirectory() as d:

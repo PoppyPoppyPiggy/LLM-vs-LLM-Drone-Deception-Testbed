@@ -25,6 +25,7 @@ class AttackSkill:
     duration_s: Tuple[float, float]
     cost: float
     flow: Tuple[str, ...]
+    local: bool = False      # attacker-side analysis over its own facts; never touches the world
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,8 @@ def load_attack_skills(path: Optional[Path] = None) -> Dict[str, AttackSkill]:
         s = AttackSkill(id=r["id"], name=r["name"], tactic=r["tactic"], intent=r["intent"],
                         requires=tuple(r["requires"]), yields=tuple(r["yields"]), noise=r["noise"],
                         duration_s=(float(r["duration_s"][0]), float(r["duration_s"][1])),
-                        cost=float(r["cost"]), flow=tuple(r["flow"]))
+                        cost=float(r["cost"]), flow=tuple(r["flow"]),
+                        local=bool(r.get("local", False)))
         bad = [f for f in s.requires + s.yields if f not in FACT_KINDS]
         if bad:
             raise ValueError(f"{s.id}: unknown fact kinds {bad}")

@@ -64,3 +64,32 @@ class MetricsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwarmMetricsTest(unittest.TestCase):
+    def _r(self, **ev):
+        r = result()
+        r["eval"].update(ev)
+        return r
+
+    def test_first_engagement_and_lure(self):
+        tr = [{"target": "d1", "skill": "R2", "cost": 1, "cancelled": False, "fallback": False, "t": 5},
+              {"target": "d2", "skill": "R2", "cost": 1, "cancelled": False, "fallback": False, "t": 6},
+              {"target": "d3", "skill": "R6", "cost": 1, "cancelled": False, "fallback": False, "t": 9},
+              {"target": "d2", "skill": "R6", "cost": 1, "cancelled": False, "fallback": False, "t": 12}]
+        m = episode_metrics(result(trace=tr))
+        self.assertEqual(m["first_engagement_honey"], 1)       # d3 is honey, first non-presence probe
+
+    def test_honeytoken_uses(self):
+        r = self._r(tokens_used=["tok1", "tok1", "tok2"], token_origin={"tok1": "honey", "tok2": "real"})
+        self.assertEqual(episode_metrics(r)["honeytoken_uses"], 2)
+
+    def test_cascade_from_leader(self):
+        roles = {"d0": "gcs", "d1": "follower", "d2": "leader", "d3": "follower", "d4": "follower"}
+        th = {"d0": "gcs", "d1": "honey", "d2": "real", "d3": "honey", "d4": "real"}
+        m = episode_metrics(self._r(theta=th, roles=roles, compromised={"d2": 500.0}))
+        self.assertEqual(m["real_affected_share"], 1.0)
+        m = episode_metrics(self._r(theta=th, roles=roles, compromised={"d4": 500.0}))
+        self.assertEqual(m["real_affected_share"], 0.5)
+        m = episode_metrics(self._r(theta=th, roles=roles, compromised={"d3": 500.0}))
+        self.assertEqual(m["real_affected_share"], 0.0)

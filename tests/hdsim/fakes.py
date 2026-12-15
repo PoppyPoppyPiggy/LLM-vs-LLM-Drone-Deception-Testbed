@@ -29,18 +29,18 @@ class FakeLLM:
             pairs = re.findall(r"^- ([A-Z]\d+) .*-> targets: (.+)$", user, re.M)
             intents = []
             for sid, ts in pairs[:3]:
-                intents.append({"goal": "g0", "skill": sid, "target": ts.split(", ")[0], "reason": "r"})
+                intents.append({"goal": "g0", "skill": sid, "target": r.choice(ts.split(", ")), "reason": "r"})
             drones = re.search(r"^drones: (.+)$", user, re.M).group(1).split(", ")
             return {"intents": intents, "p_honey": {d: round(r.random(), 2) for d in drones[:2]}}
         if "WORKER of a red-team" in system:
             m = re.search(r"intent: use (\S+) on (\S+)", user)
             return {"skill": m.group(1), "target": m.group(2), "p_honey": round(r.random(), 2), "note": "n"}
         if "deception PLANNER" in system:
-            drones = re.findall(r"\b(d\d+):", user)
-            return {"mission": "m1", "roles": {d: "survey" for d in drones}, "share_credentials": True}
+            return {"focus": r.choice(["physics", "timing", "cross_node"]), "note": "n"}
         if "deception persona" in system or "Review" in system:
             ids = re.findall(r"^- (S\d+) ", user, re.M)
-            return {"skill": r.choice(ids) if ids else "S1", "maintain": ["timing"], "reason": "r"}
+            return {"skill": r.choice(ids) if ids else "S1", "maintain": ["timing"], "lure": r.random() < 0.3,
+                    "reason": "r"}
         return {}
 
     async def close(self):

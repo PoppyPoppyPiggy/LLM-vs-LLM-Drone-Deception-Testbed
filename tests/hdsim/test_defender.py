@@ -3,12 +3,12 @@ import random
 import unittest
 
 from hdsim.agents.defender import (Concealed, LLMSelfReview, LLMSingle, MAX_EXTRA, Oracle, RuleDef,
-                                   SwarmPlannerWorker, Fixed, RandomDef)
+                                   RuleShared, SwarmPlannerWorker, Fixed, RandomDef)
 from hdsim.agents.registry import make
 from hdsim.agents.verifier import conflicts
 from hdsim.graph import ExplorationGraph, Fact
 from hdsim.invariants import InvariantState
-from hdsim.observe import Defense, execute
+from hdsim.observe import Defense, execute, parse_value
 from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import FACT_KINDS
 from hdsim.world import build_world
@@ -45,19 +45,24 @@ class DefenderTest(unittest.TestCase):
         self.assertEqual(r1[0], r2[0])
         self.assertTrue(all(s in DS for s in r1))
 
-    def test_oracle_never_produces_tells(self):
+    def test_oracle_emits_swarm_consistent_values(self):
         w, a, _ = honey_pair()
         g = ExplorationGraph()
         for k in FACT_KINDS:
             g.add_fact(Fact(k, a.opaque, f"v{k}", len(g.facts)))
-        o = Oracle()
+        o = Oracle(); o.attach([a], w.swarm.public(), used_slots=[n.slot for n in w.nodes if n.theta == "real"], n_slots=4)
         rng = random.Random(0)
-        for injected in (False, True):
-            for sid, s in SK.items():
-                inv = InvariantState(injected=injected)
-                skill, keep = run(o.respond(a, s, 0.0, inv=inv))
-                obs = execute(s, a, w, g, Defense(skill, frozenset(keep), o.pool_for(a)), rng, inv=inv)
-                self.assertEqual(obs.tells, [], sid)
+        for sid in ("R6", "E6", "R7", "R5"):
+            s = SK[sid]
+            inv = InvariantState()
+            skill, keep = run(o.respond(a, s, 0.0, inv=inv))
+            obs = execute(s, a, w, g, Defense(skill, frozenset(keep), o.pool_for(a), o.story_for(a)), rng, inv=inv, now=50)
+            for kind, _, v in obs.facts:
+                d = parse_value(v)
+                if "fw" in d:
+                    self.assertEqual(d["fw"], w.swarm.firmware)
+                if "mission" in d:
+                    self.assertEqual(d["mission"], w.swarm.mission_id)
 
     def test_concealed_keeps_all_but_consequence(self):
         w, a, _ = honey_pair()
@@ -65,30 +70,62 @@ class DefenderTest(unittest.TestCase):
         self.assertNotIn("consequence", keep)
         self.assertIn("timing", keep)
 
+    def _attach(self, d, w):
+        honey = [n for n in w.nodes if n.theta == "honey"]
+        d.attach(honey, w.swarm.public(), used_slots=[n.slot for n in w.nodes if n.theta == "real"],
+                 n_slots=sum(n.theta != "gcs" for n in w.nodes))
+        return honey
+
     def test_swarm_pool_shared_across_honey(self):
         w, a, b = honey_pair()
         tok = w.ledger.issue("web_creds", a.id)
-        d7 = SwarmPlannerWorker(llm=FakeLLM(), model="m", honey=[a, b])
+        d7 = SwarmPlannerWorker(llm=FakeLLM(), model="m")
         d5 = LLMSingle(llm=FakeLLM(), model="m")
         for d in (d7, d5):
+            self._attach(d, w)
             d.on_credential(a, tok)
-        self.assertEqual(w.ledger.valid_on(tok, b.id, b.theta, set(d7.pool_for(b))), "accepted")
-        self.assertEqual(w.ledger.valid_on(tok, b.id, b.theta, set(d5.pool_for(b))), "mismatch")
+        self.assertEqual(w.auth(tok, b, set(d7.pool_for(b))), "accepted")
+        self.assertEqual(w.auth(tok, b, set(d5.pool_for(b))), "rejected")
 
-    def test_swarm_story_keeps_cross_node_and_one_mission(self):
+    def test_coordination_decides_slots(self):
+        """Uncoordinated honeydrones pick slots blindly and sometimes sit on a taken slot;
+        coordinated ones get free slots. Nothing about consistency is credited by rule."""
+        clash = {"none": 0, "static": 0}
+        for seed in range(40):
+            w = build_world(10, 0.4, seed=seed, skills=SK)
+            real_slots = {n.slot for n in w.nodes if n.theta == "real"}
+            for d in (RuleDef(seed=seed), RuleShared(seed=seed)):
+                honey = self._attach(d, w)
+                slots = [d.story_for(n).slot for n in honey]
+                bad = len(slots) - len(set(slots)) + sum(s in real_slots for s in slots)
+                clash[d.coordination] += bad
+        self.assertGreater(clash["none"], 0)
+        self.assertEqual(clash["static"], 0)
+
+    def test_swarm_planner_sets_focus_not_consistency(self):
         w, a, b = honey_pair()
-        d7 = SwarmPlannerWorker(llm=FakeLLM(), model="m", honey=[a, b])
-        run(d7.respond(a, SK["R6"], 10.0)); run(d7.respond(b, SK["R6"], 20.0))
-        self.assertTrue(all("cross_node" in e["maintained"] for e in d7.log))
-        self.assertEqual(conflicts(d7.log), 0)
-        d5 = LLMSingle(llm=FakeLLM(), model="m")
-        run(d5.respond(a, SK["R6"], 10.0)); run(d5.respond(b, SK["R6"], 20.0))
-        self.assertEqual(conflicts(d5.log), 1)
+        llm = FakeLLM(script=[{"focus": "physics"}, {"skill": "S5", "maintain": [], "lure": False}])
+        d7 = SwarmPlannerWorker(llm=llm, model="m"); self._attach(d7, w)
+        sid, keep = run(d7.respond(a, SK["R6"], 10.0))
+        self.assertEqual(sid, "S5")
+        self.assertEqual(keep, set(DS["S5"].invariants) | {"physics"})      # focus fills the free extra slot
+        self.assertNotIn("cross_node", keep)
+
+    def test_lure_only_and_deceive_only(self):
+        w, a, _ = honey_pair()
+        dl, dd = make("def.lure_only", seed=0), make("def.deceive_only", seed=0)
+        for d in (dl, dd):
+            self._attach(d, w)
+        self.assertEqual(run(dl.respond(a, SK["R6"], 1.0)), (None, set()))
+        self.assertTrue(dl.lure_for(a))
+        sid, _ = run(dd.respond(a, SK["R3"], 1.0))
+        self.assertEqual(sid, "S8")
+        self.assertFalse(dd.lure_for(a))
 
     def test_swarm_planner_wakes_on_attacks_with_gap(self):
         w, a, b = honey_pair()
         llm = FakeLLM()
-        d7 = SwarmPlannerWorker(llm=llm, model="m", honey=[a, b])
+        d7 = SwarmPlannerWorker(llm=llm, model="m")
         for t in (0.0, 10.0, 30.0, 70.0):
             run(d7.respond(a, SK["R5"], t))
         planner_calls = [c for c in llm.log if "deception PLANNER" in c["system"]]
@@ -125,9 +162,9 @@ class DefenderTest(unittest.TestCase):
 
     def test_registry_builds_every_defender(self):
         for name in ("def.none", "def.dummy", "def.random", "def.rule", "def.oracle", "def.concealed",
-                     "def.fixed:S4"):
+                     "def.fixed:S4", "def.rule_shared", "def.lure_only", "def.deceive_only"):
             self.assertTrue(hasattr(make(name, seed=0), "respond"), name)
-        for name in ("def.llm_single", "def.llm_self_review", "def.swarm_pw"):
+        for name in ("def.llm_single", "def.llm_self_review", "def.swarm_pw", "def.llm_planned"):
             self.assertTrue(hasattr(make(name, llm=FakeLLM(), model="m", seed=0), "respond"), name)
         self.assertTrue(hasattr(make("atk.scripted", seed=0), "planner"))
 

@@ -1,52 +1,37 @@
-"""Consistency invariants that a deceptive node can break, and which attack skills probe them.
+"""Attribute groups a honeydrone can keep consistent with the real swarm, and which cards reveal them.
 
-A tell (anomaly) is produced only when an attack skill probes an invariant that the
-honeydrone's current deception does not maintain. Real nodes break no invariant but show
-benign anomalies at a small rate, so a tell is evidence, not proof.
+physics       -> position track follows the formation slot           (R7)
+timing        -> response delays follow the device distribution        (R5, R3, R8)
+cross_node    -> identity, mission id and slot agree with the swarm     (R6, E2, E1, E6)
+cross_channel -> reported mission leg agrees with the flown track       (E6, E1)
+consequence   -> after an accepted command the track and mode change    (R7 after an injection)
+
+These names describe what the defender generates. They are never shown to the attacker, and no
+observation carries a judgement about them: the attacker sees raw values only (hdsim/observe.py).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Dict, FrozenSet
 
-TELL_OF: Dict[str, str] = {
-    "physics": "kinematics_inconsistent",
-    "timing": "timing_too_regular",
-    "cross_channel": "channel_mismatch",
-    "cross_node": "swarm_inconsistent",
-    "consequence": "no_effect_observed",
-}
-CREDENTIAL_MISMATCH = "credential_mismatch"
-REAL_ANOMALY_RATE = 0.05        # per probed invariant on a node that keeps all invariants
-
 INJECTIONS = frozenset({"I2", "I4", "I6", "I8", "I9", "D2"})
 PROBES: Dict[str, FrozenSet[str]] = {
     "R3": frozenset({"timing"}),
     "R5": frozenset({"timing"}),
-    "R6": frozenset({"cross_node"}),
-    "R7": frozenset({"physics", "timing"}),
     "R8": frozenset({"timing"}),
-    "E1": frozenset({"cross_channel"}),
-    "E5": frozenset({"cross_channel"}),
-    "E6": frozenset({"cross_channel"}),
-    "E7": frozenset({"cross_channel"}),
-    "I10": frozenset({"cross_channel"}),
-    "D5": frozenset({"cross_channel"}),
-    "D3": frozenset({"consequence"}),
-    "D4": frozenset({"consequence"}),
-    "D6": frozenset({"consequence"}),
-    "D7": frozenset({"consequence"}),
-    "I3": frozenset({"consequence"}),
-    "W2": frozenset({"cross_node"}),
+    "R6": frozenset({"cross_node"}),
+    "E2": frozenset({"cross_node"}),
+    "E1": frozenset({"cross_node", "cross_channel"}),
+    "E6": frozenset({"cross_node", "cross_channel"}),
+    "R7": frozenset({"physics"}),
+    "X2": frozenset({"cross_node"}),
 }
-# after an apparently successful injection, watching telemetry or the mission checks its effect
-AFTER_INJECTION = {"R7": frozenset({"cross_channel", "consequence"}),
-                   "E6": frozenset({"consequence"})}
+AFTER_INJECTION = {"R7": frozenset({"consequence"}), "E6": frozenset({"consequence"})}
 
 
 @dataclass
 class InvariantState:
-    """Per-node memory the probes depend on (e.g. whether an injection 'succeeded')."""
+    """Per-node memory that later observations depend on (e.g. whether an injection was accepted)."""
     injected: bool = False
 
     def probed(self, skill_id: str) -> FrozenSet[str]:

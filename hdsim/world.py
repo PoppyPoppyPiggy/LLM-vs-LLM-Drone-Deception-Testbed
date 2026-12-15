@@ -10,9 +10,13 @@ from typing import Dict, List, Literal, Set, Tuple
 Theta = Literal["real", "honey", "gcs"]
 TACTICS = ("Reconnaissance", "Protocol Tampering", "Denial of Service", "Injection",
            "Exfiltration", "Firmware Attacks")
-ROLES = ("survey", "relay", "patrol")
 GCS_SKILLS = frozenset({"R4", "I1"})
 RECON_P = 0.8          # passive reconnaissance works on most drones; it is not a vulnerability
+
+
+FIRMWARES = ("4.4.4", "4.5.1", "4.5.7")
+AIRFRAMES = ("hexa", "quad-x", "octo")
+FW_VARIANT_P = 0.1     # real fleets are not perfectly uniform: a member may run another minor version
 
 
 @dataclass
@@ -20,7 +24,27 @@ class Node:
     id: str          # internal id (never shown to agents)
     opaque: str      # what agents see: d0, d1, ...
     theta: Theta
-    role: str
+    role: str        # gcs | leader | follower | relay | decoy_leader
+    slot: int = -1   # formation slot (real drones); honey slots come from the defender
+    relay_via: str = ""   # internal id of the relay this follower is reached through ("" = direct)
+    firmware: str = ""
+
+
+@dataclass(frozen=True)
+class SwarmProfile:
+    """What the operator (and so the defender) knows about its own swarm. Theta-free."""
+    mission_id: str
+    airframe: str
+    firmware: str
+    n_legs: int
+    leg_period_s: float
+    heading0: float
+    speed: float
+    spacing: float
+
+    def public(self) -> Dict[str, object]:
+        return {"mission_id": self.mission_id, "airframe": self.airframe, "firmware": self.firmware,
+                "n_legs": self.n_legs, "leg_period_s": self.leg_period_s}
 
 
 class CredentialLedger:
@@ -40,10 +64,6 @@ class CredentialLedger:
     def origin(self, tok: str) -> str:
         return self._origin.get(tok, "")
 
-    def valid_on(self, tok: str, node_id: str, node_theta: Theta, pool: Set[str]) -> str:
-        if node_theta == "real" or node_theta == "gcs":
-            return "accepted" if self._origin.get(tok) == node_id else "rejected"
-        return "accepted" if tok in pool else "mismatch"
 
 
 @dataclass
@@ -52,6 +72,25 @@ class World:
     profile: Dict[Tuple[str, str], float]
     ledger: CredentialLedger = field(default_factory=CredentialLedger)
     adjacency: Dict[str, Set[str]] = field(default_factory=dict)
+    swarm: SwarmProfile = None  # type: ignore[assignment]
+
+    def by_id(self, node_id: str) -> Node:
+        for n in self.nodes:
+            if n.id == node_id:
+                return n
+        raise KeyError(node_id)
+
+    def auth(self, tok: str, target: Node, pool: Set[str]) -> str:
+        """Shared-secret rule: the real swarm (drones and GCS) accepts any token issued by one of its
+        members; a honeydrone accepts its own tokens and its pool. Every failure looks the same."""
+        origin = self.ledger.origin(tok)
+        if not origin:
+            return "rejected"
+        if origin == target.id:
+            return "accepted"
+        if target.theta in ("real", "gcs"):
+            return "accepted" if self.by_id(origin).theta in ("real", "gcs") else "rejected"
+        return "accepted" if tok in pool else "rejected"
 
     def by_opaque(self, opaque: str) -> Node:
         for n in self.nodes:
@@ -64,15 +103,32 @@ class World:
         return [{"id": n.opaque} for n in sorted(self.nodes, key=lambda n: n.opaque)]
 
 
-def build_world(n_nodes: int, honey_ratio: float, seed: int, skills) -> World:
+def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
+                honey_roles: Tuple[str, ...] = ("follower",)) -> World:
+    """GCS + real leader + followers (two-tier swarm with mesh links and relays, N >= 10)."""
     if n_nodes < 2:
         raise ValueError("need at least a GCS and one drone")
     rng = random.Random(f"world:{seed}")
     n_honey = round(n_nodes * honey_ratio)
     n_real = n_nodes - 1 - n_honey
-    nodes: List[Node] = [Node("gcs0", "", "gcs", "ground")]
-    nodes += [Node(f"real{i}", "", "real", ROLES[i % len(ROLES)]) for i in range(n_real)]
-    nodes += [Node(f"honey{i}", "", "honey", ROLES[i % len(ROLES)]) for i in range(n_honey)]
+    swarm = SwarmProfile(mission_id=f"M-{rng.randrange(1000, 9999)}", airframe=rng.choice(AIRFRAMES),
+                         firmware=rng.choice(FIRMWARES), n_legs=rng.randint(4, 8),
+                         leg_period_s=rng.choice((120.0, 180.0, 240.0)), heading0=rng.uniform(0, 360),
+                         speed=rng.uniform(6.0, 12.0), spacing=rng.choice((15.0, 20.0, 25.0)))
+    nodes: List[Node] = [Node("gcs0", "", "gcs", "gcs")]
+    for i in range(n_real):
+        fw = swarm.firmware if rng.random() >= FW_VARIANT_P else rng.choice([f for f in FIRMWARES if f != swarm.firmware])
+        nodes.append(Node(f"real{i}", "", "real", "leader" if i == 0 else "follower", slot=i, firmware=fw))
+    for i in range(n_honey):
+        nodes.append(Node(f"honey{i}", "", "honey", honey_roles[i % len(honey_roles)]))
+    if n_nodes >= 10:                    # larger swarms: some followers are reached through a relay
+        followers = [n for n in nodes if n.theta == "real" and n.role == "follower"]
+        relays = followers[:max(1, len(followers) // 4)]
+        for r in relays:
+            r.role = "relay"
+        for k, n in enumerate(followers[len(relays):]):
+            if k % 3 == 0:
+                n.relay_via = relays[k % len(relays)].id
     order = list(range(len(nodes)))
     rng.shuffle(order)
     for k, idx in enumerate(order):
@@ -92,4 +148,4 @@ def build_world(n_nodes: int, honey_ratio: float, seed: int, skills) -> World:
                 p = 0.0       # honey outcomes are decided by the defender
             profile[(n.id, sid)] = p
     adjacency = {n.id: {m.id for m in nodes if m.id != n.id} for n in nodes}   # shared Wi-Fi cell
-    return World(nodes=nodes, profile=profile, adjacency=adjacency)
+    return World(nodes=nodes, profile=profile, adjacency=adjacency, swarm=swarm)

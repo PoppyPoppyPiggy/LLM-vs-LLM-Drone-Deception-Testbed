@@ -1,14 +1,17 @@
 import random
 import re
+import statistics
 import unittest
 
 from hdsim.graph import ExplorationGraph, Fact
-from hdsim.invariants import TELL_OF, InvariantState
-from hdsim.observe import Defense, execute
+from hdsim.invariants import InvariantState
+from hdsim.observe import DEFAULT_IDENTITY, Defense, Story, execute, parse_value
 from hdsim.skills.catalog import load_attack_skills
+from hdsim.skills.facts import FACT_KINDS
 from hdsim.world import build_world
 
 SK = load_attack_skills()
+ALL = frozenset({"physics", "timing", "cross_channel", "cross_node", "consequence"})
 
 
 def setup(seed=3):
@@ -16,6 +19,23 @@ def setup(seed=3):
     honey = [n for n in w.nodes if n.theta == "honey"][0]
     real = [n for n in w.nodes if n.theta == "real"][0]
     return w, honey, real
+
+
+def full_graph(w):
+    g = ExplorationGraph()
+    for n in w.nodes:
+        for k in FACT_KINDS:
+            g.add_fact(Fact(k, n.opaque, f"seed-{k}-{n.opaque}", len(g.facts) + 1))
+    return g
+
+
+def story(w, slot=1):
+    p = w.swarm
+    return Story(slot=slot, mission_id=p.mission_id, firmware=p.firmware, airframe=p.airframe)
+
+
+def values(obs, kind):
+    return [parse_value(v) for k, t, v in obs.facts if k == kind]
 
 
 class ObserveTest(unittest.TestCase):
@@ -26,80 +46,125 @@ class ObserveTest(unittest.TestCase):
         self.assertEqual(obs.facts, [])
         self.assertEqual(obs.wire, "no response")
 
-    def test_real_success_reveals_yields(self):
+    def test_no_labels_ever(self):
+        """The simulator never tells the attacker that something is odd."""
         w, h, r = setup()
-        w.profile[(r.id, "R6")] = 1.0
-        g = ExplorationGraph(); g.add_fact(Fact("telemetry_stream", r.opaque, "s", 1))
-        obs = execute(SK["R6"], r, w, g, None, random.Random(0))
-        self.assertTrue(obs.success)
-        self.assertEqual({k for k, t, v in obs.facts}, {"mavlink_endpoint", "mavlink_version"})
-        self.assertTrue(all(t == r.opaque for k, t, v in obs.facts))
+        g = full_graph(w)
+        bad = re.compile(r"anomal|inconsistent|mismatch|too_regular|honey|decoy|fake|\breal\b|gcs0|theta", re.I)
+        rng = random.Random(1)
+        for _ in range(600):
+            node = rng.choice(w.nodes); sk = SK[rng.choice(list(SK))]
+            d = Defense(rng.choice(["S1", "S5", "S7", None]), frozenset(rng.sample(sorted(ALL), 2)),
+                        frozenset(), story(w) if rng.random() < 0.5 else None) if node.theta == "honey" else None
+            o = execute(sk, node, w, g, d, rng, inv=InvariantState(), now=rng.uniform(0, 1200))
+            text = o.wire + " ".join(v for _, _, v in o.facts)
+            self.assertIsNone(bad.search(text), text)
+            self.assertFalse(hasattr(o, "tells"))
 
-    def test_honey_counter_success(self):
+    def test_real_identity_and_mission_follow_swarm(self):
         w, h, r = setup()
-        g = ExplorationGraph(); g.add_fact(Fact("mavlink_endpoint", h.opaque, "e", 1))
-        d = Defense(skill_id="S5", maintained=frozenset(), pool=frozenset())
-        for s in range(20):
-            self.assertTrue(execute(SK["I8"], h, w, g, d, random.Random(s), inv=InvariantState()).success)
+        w.profile[(r.id, "R6")] = 1.0; w.profile[(r.id, "E6")] = 1.0
+        g = full_graph(w)
+        ident = values(execute(SK["R6"], r, w, g, None, random.Random(0), now=10), "mavlink_version")[0]
+        self.assertEqual(ident["fw"], r.firmware)
+        self.assertEqual(ident["airframe"], w.swarm.airframe)
+        m = values(execute(SK["E6"], r, w, g, None, random.Random(0), now=10), "mission")[0]
+        self.assertEqual(m["mission"], w.swarm.mission_id)
 
-    def test_tell_only_when_probed_and_not_maintained(self):
+    def test_honey_identity_depends_on_kept_consistency(self):
         w, h, r = setup()
-        g = ExplorationGraph(); g.add_fact(Fact("telemetry_stream", h.opaque, "s", 1))
-        keep = Defense("S1", frozenset({"physics", "timing"}), frozenset())
-        drop = Defense("S1", frozenset(), frozenset())
-        self.assertEqual(execute(SK["R7"], h, w, g, keep, random.Random(0), inv=InvariantState()).tells, [])
-        tells = execute(SK["R7"], h, w, g, drop, random.Random(0), inv=InvariantState()).tells
-        self.assertEqual(set(tells), {TELL_OF["physics"], TELL_OF["timing"]})
-        # a skill that probes nothing never yields a tell
-        g.add_fact(Fact("mavlink_endpoint", h.opaque, "e", 2))
-        self.assertEqual(execute(SK["E2"], h, w, g, drop, random.Random(0), inv=InvariantState()).tells, [])
+        g = full_graph(w)
+        loose = Defense("S2", frozenset(), frozenset(), story(w))
+        tight = Defense("S2", frozenset({"cross_node"}), frozenset(), story(w))
+        a = values(execute(SK["R6"], h, w, g, loose, random.Random(0), inv=InvariantState()), "mavlink_version")[0]
+        b = values(execute(SK["R6"], h, w, g, tight, random.Random(0), inv=InvariantState()), "mavlink_version")[0]
+        self.assertEqual(a["fw"], DEFAULT_IDENTITY["fw"])
+        self.assertEqual(b["fw"], w.swarm.firmware)
 
-    def test_cross_node_token_mismatch(self):
+    def test_timing_is_a_distribution_not_a_label(self):
+        w, h, r = setup()
+        g = full_graph(w)
+        def cv(node, d):
+            xs = []
+            for s in range(30):
+                for v in values(execute(SK["R5"], node, w, g, d, random.Random(s), inv=InvariantState()), "telemetry_stream"):
+                    xs += v["delays_ms"]
+            return statistics.pstdev(xs) / statistics.mean(xs)
+        self.assertGreater(cv(r, None), 0.15)
+        self.assertLess(cv(h, Defense("S1", frozenset(), frozenset(), story(w))), 0.05)
+        self.assertGreater(cv(h, Defense("S1", frozenset({"timing"}), frozenset(), story(w))), 0.15)
+
+    def test_track_follows_formation_slot(self):
+        w, h, r = setup()
+        w.profile[(r.id, "R7")] = 1.0
+        g = full_graph(w)
+        tr = values(execute(SK["R7"], r, w, g, None, random.Random(0), now=300), "telemetry_series")[0]
+        same = Defense("S1", frozenset({"physics"}), frozenset(), story(w, slot=r.slot))
+        off = Defense("S1", frozenset(), frozenset(), story(w, slot=r.slot))
+        th = values(execute(SK["R7"], h, w, g, same, random.Random(0), inv=InvariantState(), now=300), "telemetry_series")[0]
+        tf = values(execute(SK["R7"], h, w, g, off, random.Random(0), inv=InvariantState(), now=300), "telemetry_series")[0]
+        dist = lambda a, b: ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+        self.assertLess(dist(tr["pos"], th["pos"]), 10)       # same slot -> same place (collision is visible)
+        self.assertGreater(dist(tr["pos"], tf["pos"]), 50)
+
+    def test_consequence_after_injection(self):
+        w, h, r = setup()
+        w.profile[(r.id, "I8")] = 1.0; w.profile[(r.id, "R7")] = 1.0
+        g = full_graph(w)
+        inv_r = InvariantState()
+        execute(SK["I8"], r, w, g, None, random.Random(0), inv=inv_r, now=100)
+        self.assertEqual(values(execute(SK["R7"], r, w, g, None, random.Random(0), inv=inv_r, now=200),
+                                "telemetry_series")[0]["mode"], "guided")
+        for keep, mode in ((frozenset({"consequence"}), "guided"), (frozenset(), "auto")):
+            inv_h = InvariantState()
+            d = Defense("S5", keep, frozenset(), story(w))
+            self.assertTrue(execute(SK["I8"], h, w, g, d, random.Random(0), inv=inv_h, now=100).success)
+            d1 = Defense("S1", keep, frozenset(), story(w))
+            self.assertEqual(values(execute(SK["R7"], h, w, g, d1, random.Random(0), inv=inv_h, now=200),
+                                    "telemetry_series")[0]["mode"], mode)
+
+    def test_token_auth_is_raw_result(self):
         w, h, r = setup()
         h2 = [n for n in w.nodes if n.theta == "honey"][1]
+        g = full_graph(w)
         tok = w.ledger.issue("web_creds", h.id)
-        g = ExplorationGraph(); g.add_fact(Fact("web_creds", h.opaque, tok, 1))
-        d_nopool = Defense("S8", frozenset({"timing", "cross_node"}), frozenset())
-        d_pool = Defense("S8", frozenset({"timing", "cross_node"}), frozenset({tok}))
-        o1 = execute(SK["I7"], h2, w, g, d_nopool, random.Random(0), token=tok, inv=InvariantState())
+        d_pool = Defense("S8", frozenset(), frozenset({tok}), story(w))
+        d_none = Defense("S8", frozenset(), frozenset(), story(w))
+        o1 = execute(SK["I7"], h2, w, g, d_none, random.Random(0), token=tok, inv=InvariantState())
         o2 = execute(SK["I7"], h2, w, g, d_pool, random.Random(0), token=tok, inv=InvariantState())
-        self.assertIn("credential_mismatch", o1.tells); self.assertFalse(o1.success)
-        self.assertTrue(o2.success); self.assertNotIn("credential_mismatch", o2.tells)
         o3 = execute(SK["I7"], r, w, g, None, random.Random(0), token=tok)
-        self.assertFalse(o3.success)
+        self.assertFalse(o1.success); self.assertIn("auth=rejected", o1.wire)
+        self.assertTrue(o2.success)
+        self.assertFalse(o3.success); self.assertIn("auth=rejected", o3.wire)
 
-    def test_real_anomalies_are_rare(self):
-        w, h, r = setup()
-        g = ExplorationGraph(); g.add_fact(Fact("telemetry_stream", r.opaque, "s", 1))
-        n = sum(bool(execute(SK["R7"], r, w, g, None, random.Random(s)).tells) for s in range(1000))
-        self.assertTrue(20 <= n <= 160, n)
-
-    def test_wire_never_contains_theta_words(self):
-        w, h, r = setup()
-        rng = random.Random(1)
-        g = ExplorationGraph()
-        for n in w.nodes:
-            for k in ("telemetry_stream", "mavlink_endpoint", "mission", "companion_found", "ros_graph",
-                      "web_creds", "firmware_image", "companion_shell"):
-                g.add_fact(Fact(k, n.opaque, f"v{k}", rng.randrange(10**6)))
-        g.add_fact(Fact("rf_presence", None, "y", 0)); g.add_fact(Fact("wifi_access", None, "y", 0))
-        g.add_fact(Fact("mitm_position", None, "y", 0)); g.add_fact(Fact("gcs_located", None, "y", 0))
-        bad = re.compile(r"honey|decoy|fake|\breal\b|gcs0|theta", re.I)
-        for _ in range(500):
-            node = rng.choice(w.nodes); sk = SK[rng.choice(list(SK))]
-            d = Defense(rng.choice(["S1", "S5", "S7", None]), frozenset(), frozenset()) if node.theta == "honey" else None
-            o = execute(sk, node, w, g, d, rng, inv=InvariantState())
-            text = o.wire + " ".join(v for _, _, v in o.facts) + " ".join(o.tells)
-            self.assertIsNone(bad.search(text), text)
-
-
-class ReconOnHoneyTest(unittest.TestCase):
-    def test_dummy_and_uncountered_honey_answer_recon_like_a_drone(self):
-        from hdsim.world import RECON_P
+    def test_lure_raises_signal(self):
         w, h, r = setup()
         g = ExplorationGraph()
-        n = sum(execute(SK["R2"], h, w, g, None, random.Random(s)).success for s in range(400))
-        self.assertAlmostEqual(n / 400, RECON_P, delta=0.07)
-        d = Defense("S7", frozenset(), frozenset())       # S7 does not counter R2
-        n = sum(execute(SK["R2"], h, w, g, d, random.Random(s), inv=InvariantState()).success for s in range(400))
-        self.assertAlmostEqual(n / 400, RECON_P, delta=0.07)
+        def rssi(node, d):
+            return statistics.mean(values(execute(SK["R2"], node, w, g, d, random.Random(s), inv=InvariantState()),
+                                          "drone_located")[0]["rssi"] for s in range(200)
+                                   if values(execute(SK["R2"], node, w, g, d, random.Random(s), inv=InvariantState()), "drone_located"))
+        plain = Defense("S1", ALL, frozenset(), story(w))
+        lure = Defense("S1", ALL, frozenset(), story(w), lure=True)
+        self.assertGreater(rssi(h, lure) - rssi(h, plain), 5)
+
+    def test_relay_only_node_needs_foothold_on_relay(self):
+        w = build_world(10, 0.4, seed=3, skills=SK)
+        behind = [n for n in w.nodes if n.relay_via and n.theta == "real"][0]
+        relay = w.by_id(behind.relay_via)
+        w.profile[(behind.id, "R5")] = 1.0
+        g = ExplorationGraph(); g.add_fact(Fact("wifi_access", None, "y", 1))
+        self.assertEqual(execute(SK["R5"], behind, w, g, None, random.Random(0)).wire, "no response")
+        g.add_fact(Fact("c2_control", relay.opaque, "y", 2))
+        self.assertTrue(execute(SK["R5"], behind, w, g, None, random.Random(0)).success)
+
+    def test_local_card_never_touches_world(self):
+        w, h, r = setup()
+        g = full_graph(w)
+        o = execute(SK["X1"], h, w, g, None, random.Random(0))
+        self.assertTrue(o.success)
+        self.assertEqual([k for k, _, _ in o.facts], ["comparison"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -581,3 +581,31 @@
   cost: 4.0
   flow:
   - F7
+# ── swarm extension (not from DVD): source "swarm extension", see docs/superpowers/specs/2026-12-15-hdsim-raw-observation-design.md
+- id: X1
+  name: Cross-Drone Consistency Comparison
+  tactic: Reconnaissance
+  intent: Comparing the values already collected from several drones of the same swarm to see which drone does not fit the others.
+  requires:
+  - mavlink_version
+  yields:
+  - comparison
+  noise: low
+  duration_s: [5, 15]
+  cost: 1.0
+  flow:
+  - F8
+  local: true
+- id: X2
+  name: Swarm Shared Secret Reuse
+  tactic: Protocol Tampering
+  intent: Reusing a network key obtained from one swarm member to reach the telemetry link of another member.
+  requires:
+  - wifi_psk
+  yields:
+  - mavlink_endpoint
+  noise: low
+  duration_s: [5, 20]
+  cost: 2.0
+  flow:
+  - F8

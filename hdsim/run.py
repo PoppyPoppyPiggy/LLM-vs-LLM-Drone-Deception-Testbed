@@ -86,7 +86,8 @@ async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -
                 print(f"skip {cfg['cell']} s{seed} (exists)")
                 continue
             llm_client.set_llm_context(cell=cfg["cell"], seed=seed)
-            atk = make(cfg["attacker"], **_policy_kwargs(cfg, llm, cfg["attacker_model"], seed))
+            atk = make(cfg["attacker"], cards_off=list(cfg.get("cards_off", [])),
+                       **_policy_kwargs(cfg, llm, cfg["attacker_model"], seed))
             dfn = make(cfg["defender"], **_policy_kwargs(cfg, llm, cfg["defender_model"], seed))
             res = await run_episode(cfg, seed, atk, dfn, llm=llm)
             res["cell"], res["seed"] = cfg["cell"], seed

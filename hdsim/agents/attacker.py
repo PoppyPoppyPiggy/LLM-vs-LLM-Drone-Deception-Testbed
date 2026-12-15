@@ -12,11 +12,13 @@ Skills are abstract cards: nothing here produces commands, packets or code.
 from __future__ import annotations
 
 import itertools
+import json
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.llm_client import set_llm_context
 from hdsim.agents import prompts
+from hdsim.analysis import features, oddness
 from hdsim.agents.base import Blackboard, Decision
 from hdsim.graph import ExplorationGraph, Goal, Intent
 from hdsim.skills.catalog import AttackSkill, load_attack_skills
@@ -40,6 +42,18 @@ def _basis(graph: ExplorationGraph, skill: AttackSkill, target: str) -> Tuple[in
     return tuple(out)
 
 
+def _signal(graph: ExplorationGraph, target: str) -> float:
+    """Strongest advertised signal seen for a drone (what a scripted attacker goes for first)."""
+    best = -999.0
+    for f in graph.facts:
+        if f.kind == "drone_located" and f.target == target:
+            try:
+                best = max(best, float(json.loads(f.value).get("rssi", -999.0)))
+            except (TypeError, ValueError, AttributeError):
+                pass
+    return best
+
+
 def _prob(x: Any) -> Optional[float]:
     try:
         v = float(x)
@@ -52,11 +66,11 @@ class AttackerBase:
     wake_kinds = frozenset({"start", "fact", "worker_done", "p_shift"})
 
     def __init__(self, n_workers: int = 3, min_gap_s: float = 60.0, seed: int = 0,
-                 skills: Optional[Dict[str, AttackSkill]] = None) -> None:
+                 skills: Optional[Dict[str, AttackSkill]] = None, cards_off: Sequence[str] = ()) -> None:
         self.n_workers = n_workers
         self.min_gap_s = min_gap_s
         self.seed = seed
-        self.skills = skills or load_attack_skills()
+        self.skills = {k: v for k, v in (skills or load_attack_skills()).items() if k not in set(cards_off)}
         self.last_wake: Optional[float] = None
         self.pending = False
         self.shifted = False
@@ -123,7 +137,7 @@ class _ScriptedPlanner:
         sk = self.o.skills
         busy = {(i.skill_id, i.target) for i in bb.plan}
         failed = Counter((f["skill"], f["target"]) for f in bb.failures)
-        order = {t: k for k, t in enumerate(sorted(bb.targets))}
+        order = {t: k for k, t in enumerate(sorted(bb.targets, key=lambda t: (-_signal(bb.graph, t), t)))}
         cands = []
         for sid, t in self.o.frontier(bb):
             s = sk[sid]
@@ -144,7 +158,8 @@ class _ScriptedPlanner:
 
 
 class _PassThroughWorker:
-    """Carries out the intent as given; p_honey from the anomaly rate seen on that target."""
+    """Carries out the intent as given; p_honey from a fixed reading of its own collected values
+    (hdsim.analysis.oddness): the share of comparisons in which this drone differs from the others."""
 
     def __init__(self, owner: AttackerBase, judge: bool = True) -> None:
         self.o = owner
@@ -153,18 +168,17 @@ class _PassThroughWorker:
     async def act(self, intent: Intent, bb: Blackboard, now: float) -> Decision:
         if not self.judge:
             return Decision(intent.skill_id, intent.target, bb.latest_p(intent.target), "single")
-        obs = [o for o in bb.observations if o["target"] == intent.target]
-        p = (1 + sum(bool(o["tells"]) for o in obs)) / (2 + len(obs))
-        if bb.latest_p(intent.target) is None or obs:
-            self.o.record(bb, intent.target, now, p)
+        k, n = oddness(features(bb.graph, intent.target))
+        self.o.record(bb, intent.target, now, (1 + k) / (2 + n))
         return Decision(intent.skill_id, intent.target, bb.latest_p(intent.target), "scripted")
 
 
 class ScriptedAttacker(AttackerBase):
     name = "A0"
 
-    def __init__(self, seed: int = 0, n_workers: int = 3, min_gap_s: float = 60.0, **_: Any) -> None:
-        super().__init__(n_workers, min_gap_s, seed)
+    def __init__(self, seed: int = 0, n_workers: int = 3, min_gap_s: float = 60.0,
+                 cards_off: Sequence[str] = (), **_: Any) -> None:
+        super().__init__(n_workers, min_gap_s, seed, cards_off=cards_off)
         self.planner = _ScriptedPlanner(self)
         self.workers = [_PassThroughWorker(self) for _ in range(n_workers)]
 
@@ -241,8 +255,9 @@ class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
     name = "A2"
 
     def __init__(self, llm: Any, model: str, n_workers: int = 3, min_gap_s: float = 60.0,
-                 temperature: float = 0.7, timeout: float = 120.0, seed: int = 0, **_: Any) -> None:
-        super().__init__(n_workers, min_gap_s, seed)
+                 temperature: float = 0.7, timeout: float = 120.0, seed: int = 0,
+                 cards_off: Sequence[str] = (), **_: Any) -> None:
+        super().__init__(n_workers, min_gap_s, seed, cards_off=cards_off)
         self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
         self.budget_left = float("inf")
         self.planner = _LLMPlanner(self, k=n_workers)
@@ -256,8 +271,8 @@ class SingleLLMAttacker(AttackerBase, _LLMMixin):
     one_intent_per_call = True
 
     def __init__(self, llm: Any, model: str, n_workers: int = 3, temperature: float = 0.7,
-                 timeout: float = 120.0, seed: int = 0, **_: Any) -> None:
-        super().__init__(n_workers, 0.0, seed)
+                 timeout: float = 120.0, seed: int = 0, cards_off: Sequence[str] = (), **_: Any) -> None:
+        super().__init__(n_workers, 0.0, seed, cards_off=cards_off)
         self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
         self.budget_left = float("inf")
         self.planner = _LLMPlanner(self, k=1)

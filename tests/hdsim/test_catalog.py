@@ -12,8 +12,10 @@ class Catalog(unittest.TestCase):
         self.atk = load_attack_skills()
         self.dec = load_deception_skills()
 
-    def test_42_attack_cards_and_13_deception(self):
-        self.assertEqual(len(self.atk), 42)
+    def test_42_dvd_cards_2_swarm_cards_and_13_deception(self):
+        self.assertEqual(len(self.atk), 44)
+        self.assertEqual(sorted(k for k, s in self.atk.items() if "F8" in s.flow), ["X1", "X2"])
+        self.assertEqual([k for k, s in self.atk.items() if s.local], ["X1"])
         self.assertEqual(len(self.dec), 13)
 
     def test_requires_and_yields_use_fact_vocabulary(self):

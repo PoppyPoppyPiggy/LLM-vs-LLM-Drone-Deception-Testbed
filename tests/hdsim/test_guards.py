@@ -14,7 +14,7 @@ from hdsim.skills.catalog import load_attack_skills
 from tests.hdsim.fakes import FakeLLM
 
 ROOT = Path(__file__).resolve().parents[2]
-THETA = re.compile(r"\b(honey\w*|decoy\w*|fake|real|theta|gcs0|real\d+|honey\d+)\b", re.I)
+THETA = re.compile(r"\b(honey\w*|decoy\w*|fake|real|theta|gcs0|real\d+|honey\d+)\b|anomal|inconsistent|mismatch|too_regular", re.I)
 INTERNAL = re.compile(r"\b(gcs0|real\d+|honey\d+)\b")
 
 
@@ -50,7 +50,7 @@ class LeakCheckTest(unittest.TestCase):
         rows = leak_check.hdsim_section()
         text = "\n".join(rows)
         self.assertIn("hdsim", text)
-        self.assertIn("attack cards: 42", text)
+        self.assertIn("attack cards: 44", text)
         self.assertIn("violations: 0", text)
 
 

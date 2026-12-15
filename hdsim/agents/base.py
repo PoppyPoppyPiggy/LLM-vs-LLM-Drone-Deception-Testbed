@@ -25,7 +25,7 @@ class Blackboard:
     judgments: Dict[str, List[Tuple[float, float]]] = field(default_factory=dict)
     ledger_tokens: List[str] = field(default_factory=list)
     plan: List[Intent] = field(default_factory=list)
-    observations: List[Dict[str, Any]] = field(default_factory=list)  # recent wire text + tells
+    observations: List[Dict[str, Any]] = field(default_factory=list)  # recent raw observations (wire text)
     failures: List[Dict[str, Any]] = field(default_factory=list)
 
     def judge(self, target: str, now: float, p: Optional[float]) -> None:

@@ -15,8 +15,9 @@ and the comparison design doc (D0–D9, A0–A2, H1–H6).
 | Layer | Module | Sees ground truth? |
 |---|---|---|
 | Event kernel (simulated seconds, FIFO ties) | `kernel.py` | no |
-| World: swarm layout, θ, vulnerability profiles, credential ledger | `world.py` | **yes** |
-| Observation: run one card on one drone → facts, wire text, tells | `observe.py`, `invariants.py` | reads θ, never writes it |
+| World: swarm topology (GCS, leader, followers, relays), swarm profile, θ, vulnerability profiles, shared-secret auth | `world.py` | **yes** |
+| Observation: run one card on one drone → raw values (facts, wire text), no labels | `observe.py`, `invariants.py` | reads θ, never writes it |
+| Attacker-side comparison of its own facts (card X1, A0's built-in reading) | `analysis.py` | no |
 | Knowledge: attack and deception cards | `skills/*.yaml`, `skills/catalog.py` | no |
 | Agents: planner–worker interface, prompts, A0–A2, D0–D9, verifier | `agents/` | no (defender knows only its own drones) |
 | Episode loop | `episode.py` | writes θ into `eval` only |
@@ -37,9 +38,14 @@ or when the cost budget (200) cannot pay for the next card; skills still running
 - Whether a card works on a drone is decided by a hidden, seeded profile, so knowing the card
   does not give the answer.
 - Only cards whose requirements are met by known facts are offered (the frontier).
-- Tells come only from consistency invariants (physics, timing, cross-channel, cross-node,
-  consequence) that a probing card checks and the honeydrone's deception does not keep; real
-  drones show benign anomalies 5% of the time per probed invariant.
+- Observations carry raw values only (firmware, airframe, mission id and leg, track position,
+  heading and mode, link delays, RSSI, auth result). The simulator never says a value is odd.
+  The attacker must compare values itself: card X1 compares a drone against the others it has
+  seen, and the scripted A0 uses the same comparison as a fixed rule (`analysis.py`).
+- Real drones vary naturally (a firmware variant with p = 0.1, lognormal link delays with 5%
+  spikes, position noise), so a single odd value is not proof.
+- Attacker prompts and observations are checked for judgment words (anomal, inconsistent,
+  mismatch, too_regular) as well as θ words (`tests/hdsim/test_guards.py`).
 - Attacker prompts never contain θ words, internal node ids or profile numbers
   (`tests/hdsim/test_agents_base.py`, `tests/hdsim/test_guards.py`).
 
@@ -47,13 +53,23 @@ or when the cost budget (200) cannot pay for the next card; skills still running
 
 - Reconnaissance succeeds with p = 0.8 on any drone; other tactics succeed with p ~ U(0.2, 0.6)
   on two sampled weak tactics per real drone, else 0.05.
-- A deception card keeps its own invariants plus at most one more (`MAX_EXTRA`); the oracle (D8)
-  and the concealed ablation (D9) are exempt.
-- The swarm defender (D7) shares one story (mission id, roles) and one credential pool across its
-  honeydrones; while the story exists it keeps the cross-node invariant. D5/D6 improvise a mission
-  per drone; `narrative_conflicts` counts the disagreements.
-- Credentials are transferable: a token from one drone can be replayed on another; real drones
-  reject foreign tokens, honeydrones accept pooled tokens and otherwise show `credential_mismatch`.
+- Swarm: one GCS, one real leader, real followers; for N ≥ 10 a quarter of the followers are
+  relays and some followers are reachable only through a relay. Honeydrones take follower roles.
+  The swarm shares one secret: real drones and the GCS accept tokens that came from a real node;
+  a honeydrone accepts its own tokens and its pool. Every failure reads the same (`rejected`).
+- A deception card keeps the attribute groups (physics, timing, cross_node, cross_channel,
+  consequence) it is written for, plus at most one more (`MAX_EXTRA`). Groups it does not keep
+  come from a stock decoy image (stock firmware and airframe, its own mission, loiter track,
+  regular 20 ms delays). Kept groups emit values drawn like a real drone's, from the public swarm
+  profile (mission id, airframe, firmware, legs, formation slot).
+- Coordination is a factor. `none` (D4, D5, D6): each honeydrone picks a formation slot blind and
+  may collide with a real drone; own credential pool. `static` (D4s, D5s, D8, D9): free slots and
+  one shared pool. `dynamic` (D7): the planner sets a swarm-wide focus group that fills the free
+  extra slot. No group gets credit by rule: cross-node consistency is whatever the values show.
+- Lure and deceive are separated. Lure raises a honeydrone's signal by 9 dB (cards S4, S11, S12 or
+  the LLM's `lure` flag); DL lures without deceiving, DD deceives without luring.
+- Metrics added for the swarm: `real_affected_share` (a captured leader affects every real
+  follower), `first_engagement_honey`, `honeytoken_uses`.
 - Fake-fact uptake counts intents whose basis traces back to non-presence facts produced by a
   honeydrone (presence facts are true of any drone and are excluded).
 - Legacy mode reproduces only the manuscript's loop shape (7 actions, 12 decisions per drone
@@ -70,7 +86,7 @@ python3 -m hdsim.run experiments/hd_main.yaml --cells '^b1_' --seeds 0-15 --out 
 python3 revision/leak_check.py --io-log results_hd/b1_A1-7b_D7/llm_io.jsonl
 ```
 
-`experiments/hd_main.yaml` is the pre-registered spec (37 cells, 16 seeds; block 4 runs only with
+`experiments/hd_main.yaml` is the pre-registered spec (46 cells, 36 before the gate, 16 seeds; block 4 runs only with
 `--after-gate`). Its sha256 is written into every trace; `--set KEY=VALUE` overrides are written to
 `config_used.yaml` and must be reported as deviations. Finished seeds are skipped, never overwritten.
 Episodes whose LLM fallback rate exceeds 0.2 are flagged `excluded` in `metrics.csv`.
