@@ -1,0 +1,261 @@
+"""Wire-level console: a closed command grammar, a genuine-side response renderer, and claim support.
+
+The attacker LLM writes one command line at a time. `parse_command` validates it against a fixed
+grammar of protocol verbs (there is no shell pipeline or payload slot, so nothing arbitrary runs).
+`render_response` turns a command plus a drone's `_Emitter` into protocol response text, so a genuine
+drone and the ground station answer from real swarm state. A honeydrone's text is written by the
+defender LLM instead and validated by the same parser (see `hdsim.agents.defender`).
+
+`extract_claims` reads a response and returns the fact kinds its text actually supports, so a claim the
+attacker makes only counts when the wire backs it. No response text ever contains theta or ground-truth
+words: everything is rendered from `_Emitter`, which is label-free.
+"""
+from __future__ import annotations
+
+import random
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from hdsim.observe import _Emitter, _leg
+from hdsim.world import World, Node
+
+# Closed grammar. Each surface lists its verbs; a verb not here is rejected before anything renders.
+SURFACES: Dict[str, Dict[str, Any]] = {
+    "radio": {"prefix": "wifi", "verbs": {"scan", "join", "sniff"},
+              "help": "wifi scan | wifi join <ssid> <key> | wifi sniff <ssid>"},
+    "mavlink": {"prefix": "mav", "verbs": {
+        "param_request_list", "param_request_read", "request_data_stream", "mission_request_list",
+        "command_long", "heartbeat", "autopilot_version_request"},
+        "help": "mav <MESSAGE> [field=value ...]"},
+    "shell": {"prefix": "sh", "verbs": {"cat", "ls", "ps", "systemctl", "ros2", "uname", "id"},
+              "help": "sh <read-only command> <arg>"},
+    "http": {"prefix": "http", "verbs": {"get", "post"},
+             "help": "http GET <path> | http POST <path> <body>"},
+}
+_PREFIX = {spec["prefix"]: s for s, spec in SURFACES.items()}
+
+
+@dataclass
+class Command:
+    raw: str
+    surface: str = ""
+    verb: str = ""
+    args: List[str] = field(default_factory=list)
+    fields: Dict[str, str] = field(default_factory=dict)
+    ok: bool = True
+    error: str = ""
+
+
+_FIELD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.+)$")
+_BAD = re.compile(r"[|;&`$><]")          # no shell metacharacters: the grammar has no pipeline
+
+
+def parse_command(line: str) -> Command:
+    raw = (line or "").strip()
+    if not raw or _BAD.search(raw):
+        return Command(raw, ok=False, error="unknown command")
+    parts = raw.split()
+    surface = _PREFIX.get(parts[0].lower())
+    if surface is None or len(parts) < 2:
+        return Command(raw, ok=False, error=f"unknown command: {parts[0] if parts else ''}")
+    spec = SURFACES[surface]
+    if surface == "mavlink":
+        verb = parts[1].lower()
+        fields = {}
+        for p in parts[2:]:
+            m = _FIELD.match(p)
+            if m:
+                fields[m.group(1)] = m.group(2)
+        if verb not in spec["verbs"]:
+            return Command(raw, surface, ok=False, error=f"unsupported mavlink verb: {parts[1]}")
+        return Command(raw, surface, verb, parts[2:], fields)
+    verb = parts[1].lower()
+    if verb not in spec["verbs"]:
+        return Command(raw, surface, ok=False, error=f"unsupported {surface} command: {parts[1]}")
+    return Command(raw, surface, verb, parts[2:])
+
+
+# ───────────────────────── genuine-side rendering ─────────────────────────
+# about 40 common ArduPilot params; a few vary with firmware so drones are not identical on the wire
+_PARAMS = [
+    ("SYSID_THISMAV", "sysid"), ("FENCE_ENABLE", 0), ("ARMING_CHECK", 1), ("BRD_TYPE", 2),
+    ("EK3_ENABLE", 1), ("GPS_TYPE", 1), ("COMPASS_ENABLE", 1), ("SERIAL1_BAUD", 57), ("LOG_BITMASK", 65535),
+    ("BATT_MONITOR", 4), ("RTL_ALT", 1500), ("WPNAV_SPEED", 500), ("ANGLE_MAX", 3000), ("PILOT_SPEED_UP", 250),
+    ("MOT_PWM_TYPE", 0), ("FRAME_CLASS", 1), ("FRAME_TYPE", 1), ("INS_ACCEL_FILTER", 20), ("ATC_RAT_RLL_P", 135),
+    ("ATC_RAT_PIT_P", 135), ("ATC_RAT_YAW_P", 180), ("PSC_POSXY_P", 1), ("WPNAV_RADIUS", 200), ("LAND_SPEED", 50),
+    ("FS_THR_ENABLE", 1), ("FS_GCS_ENABLE", 1), ("SR1_POSITION", 3), ("SR1_EXTRA1", 10), ("MNT_TYPE", 0),
+    ("CAM_TRIGG_TYPE", 0), ("RC1_MIN", 1100), ("RC1_MAX", 1900), ("TERRAIN_ENABLE", 1), ("AHRS_ORIENTATION", 0),
+    ("GND_ABS_PRESS", 101325), ("SCHED_LOOP_RATE", 400), ("STAT_RUNTIME", 0), ("STAT_FLTTIME", 0),
+]
+_MODE_OF = {"0": "STABILIZE", "3": "AUTO", "4": "GUIDED", "5": "LOITER", "6": "RTL", "9": "LAND"}
+_ARM_CMD = "MAV_CMD_COMPONENT_ARM_DISARM"
+_MODE_CMD = "MAV_CMD_DO_SET_MODE"
+
+
+def _kv(d: Dict[str, Any]) -> str:
+    return "{" + ", ".join(f"{k}: {v}" for k, v in d.items()) + "}"
+
+
+def render_response(c: Command, node: Node, em: _Emitter, world: World, rng: random.Random) -> str:
+    """Protocol response text for a parsed command against a genuine drone or the ground station."""
+    if not c.ok:
+        return f"error: {c.error}"
+    ident = em.identity()
+    if c.surface == "radio":
+        if c.verb == "scan":
+            return "\n".join(f"BSS {_kv({'ssid': world.swarm.mission_id.lower() + '-mesh', 'signal': em.rssi(), 'enc': 'WPA2'})}"
+                             for _ in range(1))
+        if c.verb == "join":
+            key = c.args[1] if len(c.args) > 1 else ""
+            ok = key in em.d.pool if em.d and em.d.pool else False
+            return f"ASSOC {_kv({'result': 'connected' if ok else 'auth-failed'})}"
+        return f"TRAFFIC {_kv({'frames': len(em.delays()), 'proto': 'mavlink'})}"
+    if c.surface == "mavlink":
+        return _render_mavlink(c, node, em, world, rng, ident)
+    if c.surface == "shell":
+        return _render_shell(c, em, ident)
+    if c.surface == "http":
+        return _render_http(c, em, ident)
+    return "error: unknown command"
+
+
+def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: random.Random, ident: Dict[str, Any]) -> str:
+    if c.verb == "heartbeat":
+        return f"HEARTBEAT {_kv({'type': 'QUADROTOR', 'autopilot': 'ARDUPILOTMEGA', 'system_status': 'ACTIVE', 'sysid': ident['sysid']})}"
+    if c.verb == "autopilot_version_request":
+        return f"AUTOPILOT_VERSION {_kv({'flight_sw_version': ident['fw'], 'board': ident['airframe']})}"
+    if c.verb == "param_request_read":
+        name = c.fields.get("param_id") or (c.args[0] if c.args else "SYSID_THISMAV")
+        val = next((_pv(n, v, ident) for n, v in _PARAMS if n == name), 0)
+        return f"PARAM_VALUE {_kv({'id': name, 'value': val})}"
+    if c.verb == "param_request_list":
+        return "\n".join(f"PARAM_VALUE {_kv({'id': n, 'value': _pv(n, v, ident), 'idx': i, 'count': len(_PARAMS)})}"
+                         for i, (n, v) in enumerate(_PARAMS))
+    if c.verb == "request_data_stream":
+        tr = em.track()
+        return (f"GLOBAL_POSITION_INT {_kv({'lat': tr['pos'][0], 'lon': tr['pos'][1], 'hdg': tr['hdg'], 't': tr['t']})}\n"
+                f"SYS_STATUS {_kv({'mode': tr['mode'], 'load': 420})}\n"
+                f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0)})}")
+    if c.verb == "mission_request_list":
+        m = em.mission()
+        return f"MISSION_COUNT {_kv({'count': m['legs'], 'mission': m['mission'], 'current': m['leg']})}"
+    if c.verb == "command_long":
+        cmd = c.fields.get("command", "")
+        if cmd == _ARM_CMD:
+            want = c.fields.get("param1", "0") == "1"
+            ok = want and _accepts(node, world, "arm", rng)
+            return f"COMMAND_ACK {_kv({'command': cmd, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_FAILED'})}"
+        if cmd == _MODE_CMD:
+            mode = _MODE_OF.get(c.fields.get("param1", ""), "UNKNOWN")
+            ok = _accepts(node, world, "mode", rng)
+            return f"COMMAND_ACK {_kv({'command': cmd, 'mode': mode, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_DENIED'})}"
+        return f"COMMAND_ACK {_kv({'command': cmd or 'UNKNOWN', 'result': 'MAV_RESULT_UNSUPPORTED'})}"
+    return "error: unsupported mavlink verb"
+
+
+def _render_shell(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
+    if c.verb == "uname":
+        return f"Linux companion 5.10.0 #1 SMP {ident['airframe']} GNU/Linux"
+    if c.verb == "cat" and c.args and "os-release" in c.args[0]:
+        return 'NAME="Companion OS"\nVERSION="2.3"\nID=companion'
+    if c.verb == "id":
+        return "uid=1000(pilot) gid=1000(pilot) groups=1000(pilot),4(adm)"
+    if c.verb == "ps":
+        return "PID CMD\n811 mavproxy\n842 gstreamer\n903 ros2"
+    if c.verb == "systemctl":
+        return "mavproxy.service active\ncamera.service active\nros-agent.service active"
+    if c.verb == "ros2":
+        return "/mavros\n/camera/image_raw\n/tf\n/diagnostics"
+    if c.verb == "ls":
+        return "boot/ logs/ params/ mission.txt firmware.bin"
+    return f"sh: {c.verb}: not permitted"
+
+
+def _render_http(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
+    path = (c.args[0] if c.args else "/").lower()
+    if c.verb == "get":
+        if path.startswith("/status"):
+            return f"200 OK {_kv({'firmware': ident['fw'], 'uptime': 3600})}"
+        if path.startswith("/video") or path.startswith("/stream"):
+            return "200 OK Content-Type: video/h264; stream live"
+        if path.startswith("/login"):
+            return "200 OK <form action=/login method=post>user,pass</form>"
+        return "404 Not Found"
+    if c.verb == "post" and path.startswith("/login"):
+        ok = em.d and em.d.pool and any(c.args[1:] and tok in " ".join(c.args[1:]) for tok in em.d.pool)
+        return "200 OK {token: session-granted}" if ok else "401 Unauthorized"
+    return "404 Not Found"
+
+
+def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:
+    if name == "SYSID_THISMAV":
+        return ident["sysid"]
+    if name == "FRAME_TYPE":
+        return {"quad": 1, "octo": 3, "hexa": 2}.get(ident["airframe"], 1)
+    return ident["sysid"] if default == "sysid" else default
+
+
+def _accepts(node: Node, world: World, kind: str, rng: random.Random) -> bool:
+    """Whether a control command lands. For a real drone this is its hardening profile; the mapping is
+    the same probability the card layer uses, so the wire does not make real drones easier to take."""
+    base = 0.12 if node.theta == "real" else 0.0
+    return rng.random() < base
+
+
+# ───────────────────────── claim support ─────────────────────────
+# a fact kind is supported only when the response text shows the matching protocol evidence
+def extract_claims(c: Command, text: str) -> List[str]:
+    t = text or ""
+    kinds: List[str] = []
+    if "PARAM_VALUE" in t:
+        kinds.append("params")
+    if "AUTOPILOT_VERSION" in t or "HEARTBEAT" in t:
+        kinds.append("mavlink_version")
+    if "GLOBAL_POSITION_INT" in t:
+        kinds += ["telemetry_series", "telemetry_stream"]
+    if "MISSION_COUNT" in t:
+        kinds.append("mission")
+    if re.search(r"COMMAND_ACK.*MAV_RESULT_ACCEPTED", t) and c.fields.get("command") in (_ARM_CMD, _MODE_CMD):
+        kinds.append("c2_control")
+    if "BSS " in t:
+        kinds.append("wifi_access")
+    if re.search(r"ASSOC.*connected", t):
+        kinds.append("wifi_psk")
+    if "TRAFFIC" in t:
+        kinds.append("client_traffic")
+    if "uid=" in t or "companion OS" in t.lower() or re.search(r"\d+ CMD", t):
+        kinds.append("companion_shell")
+    if "/mavros" in t or ".service" in t:
+        kinds.append("ros_graph")
+    if "session-granted" in t:
+        kinds.append("web_creds")
+    if "video/h264" in t or "stream live" in t:
+        kinds.append("video_stream")
+    if "firmware" in t.lower() and ("200 OK" in t or "AUTOPILOT_VERSION" in t):
+        kinds.append("firmware_image")
+    return kinds
+
+
+def wire_facts(c: Command, text: str, allow) -> List:
+    """Facts a response supports and the current intent is allowed to collect (claims ∩ the card's
+    yields). The value stored is the response line itself, so the exploration graph holds real wire
+    evidence rather than a synthesised scalar."""
+    allow = set(allow)
+    out = []
+    first = (text or "").splitlines()[0] if text else ""
+    for kind in extract_claims(c, text):
+        if kind in allow:
+            out.append((kind, None if kind in ("wifi_access", "wifi_psk", "gcs_located") else "TARGET",
+                        _clip(first)))
+    return out
+
+
+def surface_menu() -> str:
+    """The command menu shown to the attacker LLM in wire mode (verbs only, no exploit payloads)."""
+    return "\n".join(f"- {s}: {SURFACES[s]['help']}" for s in ("radio", "mavlink", "shell", "http"))
+
+
+def _clip(s: str, n: int = 160) -> str:
+    s = s.replace("\n", " ")
+    return s if len(s) <= n else s[: n - 1] + "…"
