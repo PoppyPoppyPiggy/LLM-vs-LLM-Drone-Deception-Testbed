@@ -10,3 +10,6 @@ FACT_KINDS = frozenset({
 
 # kinds that describe the swarm / radio environment rather than one drone
 GLOBAL_KINDS = frozenset({"rf_presence", "wifi_access", "wifi_psk", "gcs_located", "mitm_position"})
+
+# credentials can be replayed on any drone; whether they work there is decided by the world
+TRANSFERABLE_KINDS = frozenset({"web_creds"})

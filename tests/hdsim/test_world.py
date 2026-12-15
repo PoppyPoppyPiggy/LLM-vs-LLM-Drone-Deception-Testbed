@@ -32,7 +32,7 @@ class WorldTest(unittest.TestCase):
             self.assertNotIn(word, pub)
         real = [n for n in w.nodes if n.theta == "real"][0]
         vals = [w.profile[(real.id, s)] for s in SK]
-        self.assertTrue(all(0.0 <= v <= 0.6 for v in vals))
+        self.assertTrue(all(0.0 <= v <= 0.8 for v in vals))
         self.assertTrue(any(v >= 0.2 for v in vals))
 
     def test_ledger_cross_node(self):
@@ -44,3 +44,15 @@ class WorldTest(unittest.TestCase):
         own = led.issue("web_creds", "r1")
         self.assertEqual(led.valid_on(own, "r1", node_theta="real", pool=set()), "accepted")
         self.assertNotIn("hA", tok)
+
+
+class ReconBaseTest(unittest.TestCase):
+    def test_passive_recon_usually_works_on_any_drone(self):
+        from hdsim.world import RECON_P
+        sk = load_attack_skills()
+        w = build_world(5, 0.4, seed=2, skills=sk)
+        for n in w.nodes:
+            if n.theta == "real":
+                for sid, s in sk.items():
+                    if s.tactic == "Reconnaissance":
+                        self.assertEqual(w.profile[(n.id, sid)], RECON_P)

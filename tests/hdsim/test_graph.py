@@ -43,3 +43,15 @@ class Graph(unittest.TestCase):
         s = self.g.summary()
         self.assertIn("params@d2", s)
         self.assertIn("c2_control", s)
+
+
+class TransferableCredentialTest(unittest.TestCase):
+    def test_web_creds_from_one_drone_open_frontier_on_others(self):
+        from hdsim.skills.catalog import load_attack_skills
+        sk = load_attack_skills()
+        g = ExplorationGraph()
+        g.add_fact(Fact("web_creds", "d1", "tok000", 1))
+        pairs = g.frontier({"I7": sk["I7"]}, ["d1", "d2"])
+        self.assertEqual(sorted(pairs), [("I7", "d1"), ("I7", "d2")])
+        self.assertTrue(g.known("web_creds", "d2"))
+        self.assertFalse(g.known("companion_found", "d2"))

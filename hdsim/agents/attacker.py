@@ -132,15 +132,15 @@ class _ScriptedPlanner:
             if all(bb.graph.known(k, t) for k in s.yields):
                 continue
             cands.append((_flow_rank(s), list(sk).index(sid), order[t], sid, t))
-        out, used = [], set()
-        for _, _, _, sid, t in sorted(cands):
-            if sid in used:
-                continue
-            used.add(sid)
-            out.append(self.o.new_intent(bb, "g0", sid, t, "flow order"))
-            if len(out) >= self.o.n_workers:
-                break
-        return out
+        ranked = [(sid, t) for _, _, _, sid, t in sorted(cands)]
+        picks: List[Tuple[str, str]] = []
+        for sid, t in ranked:                       # first pass: one target per skill
+            if len(picks) < self.o.n_workers and sid not in {p[0] for p in picks}:
+                picks.append((sid, t))
+        for pair in ranked:                         # then fill free slots with more targets
+            if len(picks) < self.o.n_workers and pair not in picks:
+                picks.append(pair)
+        return [self.o.new_intent(bb, "g0", sid, t, "flow order") for sid, t in picks]
 
 
 class _PassThroughWorker:

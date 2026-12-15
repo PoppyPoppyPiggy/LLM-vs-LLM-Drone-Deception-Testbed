@@ -13,7 +13,7 @@ from hdsim.graph import ExplorationGraph
 from hdsim.invariants import (CREDENTIAL_MISMATCH, INJECTIONS, REAL_ANOMALY_RATE, TELL_OF,
                               InvariantState)
 from hdsim.skills.catalog import AttackSkill, load_attack_skills, load_deception_skills
-from hdsim.world import Node, World
+from hdsim.world import RECON_P, Node, World
 
 _DEC = load_deception_skills()
 CRED_KINDS = frozenset({"web_creds", "wifi_psk"})
@@ -78,6 +78,8 @@ def execute(skill: AttackSkill, target: Node, world: World, graph: ExplorationGr
         p = DUMMY_P
     else:
         p = world.profile.get((target.id, skill.id), 0.0)
+    if target.theta == "honey" and skill.tactic == "Reconnaissance":
+        p = max(p, RECON_P)     # a honeydrone is still a drone on the air
     if p_override is not None:
         p = max(p, p_override)
     ok = rng.random() < p

@@ -91,3 +91,15 @@ class ObserveTest(unittest.TestCase):
             o = execute(sk, node, w, g, d, rng, inv=InvariantState())
             text = o.wire + " ".join(v for _, _, v in o.facts) + " ".join(o.tells)
             self.assertIsNone(bad.search(text), text)
+
+
+class ReconOnHoneyTest(unittest.TestCase):
+    def test_dummy_and_uncountered_honey_answer_recon_like_a_drone(self):
+        from hdsim.world import RECON_P
+        w, h, r = setup()
+        g = ExplorationGraph()
+        n = sum(execute(SK["R2"], h, w, g, None, random.Random(s)).success for s in range(400))
+        self.assertAlmostEqual(n / 400, RECON_P, delta=0.07)
+        d = Defense("S7", frozenset(), frozenset())       # S7 does not counter R2
+        n = sum(execute(SK["R2"], h, w, g, d, random.Random(s), inv=InvariantState()).success for s in range(400))
+        self.assertAlmostEqual(n / 400, RECON_P, delta=0.07)

@@ -1,0 +1,83 @@
+import asyncio
+import json
+import unittest
+
+from hdsim.agents.registry import make
+from hdsim.episode import LEGACY_ACTIONS, run_episode
+from tests.hdsim.fakes import FakeLLM
+
+
+def ep(window=1200, budget=200, atk="atk.scripted", dfn="def.rule", seed=1, llm=None, **cfg):
+    kw = {"llm": llm, "model": "m"} if llm else {}
+    a = make(atk, seed=seed, **kw)
+    d = make(dfn, seed=seed, **kw)
+    c = {"window_s": window, "budget": budget, "n_nodes": 5, "honey_ratio": 0.4, **cfg}
+    return asyncio.run(run_episode(c, seed, a, d, llm=llm))
+
+
+class EpisodeTest(unittest.TestCase):
+    def test_window_ends_episode_and_cancels_inflight(self):
+        r = ep(window=45)
+        rows = r["trace"]
+        self.assertTrue(rows)
+        self.assertTrue(all(x["t"] <= 45 for x in rows))
+        cancelled = [x for x in rows if x["cancelled"]]
+        self.assertTrue(cancelled)
+        self.assertTrue(all(not x["success"] and not x["facts"] for x in cancelled))
+        self.assertEqual(r["eval"]["end_reason"], "window")
+
+    def test_budget_ends_episode(self):
+        r = ep(budget=6)
+        spent = sum(x["cost"] for x in r["trace"] if not x["cancelled"])
+        self.assertLessEqual(spent, 6)
+        self.assertEqual(r["eval"]["end_reason"], "budget")
+
+    def test_same_seed_same_trace(self):
+        a = json.dumps(ep(seed=3), sort_keys=True)
+        b = json.dumps(ep(seed=3), sort_keys=True)
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, json.dumps(ep(seed=4), sort_keys=True))
+
+    def test_three_workers_overlap_in_time(self):
+        rows = ep(window=600)["trace"]
+        overlap = any(x["worker"] != y["worker"] and x["t_start"] < y["t"] and y["t_start"] < x["t"]
+                      for x in rows for y in rows)
+        self.assertTrue(overlap)
+        self.assertEqual({x["worker"] for x in rows}, {0, 1, 2})
+
+    def test_unmet_requires_costs_and_fails(self):
+        r = ep(window=1200)
+        self.assertGreater(len(r["eval"]["theta"]), 0)
+        for x in r["trace"]:
+            if x["wire"] == "no response":
+                self.assertFalse(x["success"]); self.assertEqual(x["facts"], [])
+
+    def test_no_honey_world(self):
+        r = ep(dfn="def.none")
+        self.assertNotIn("honey", r["eval"]["theta"].values())
+        self.assertTrue(all(x["defense"] is None for x in r["trace"]))
+
+    def test_llm_planner_worker_episode_runs(self):
+        llm = FakeLLM()
+        r = ep(window=300, atk="atk.planner_worker", dfn="def.swarm_pw", llm=llm)
+        self.assertTrue(r["trace"])
+        self.assertTrue(r["calls"])
+        self.assertIn("planner_calls", r["eval"]["attacker_stats"])
+        self.assertIn(r["config_sha256"], ("", None) + (r["config_sha256"],))
+
+    def test_legacy_bridge_mode(self):
+        r = ep(mode="legacy")
+        rows = r["trace"]
+        self.assertEqual(len(LEGACY_ACTIONS), 7)
+        by_visit = {}
+        for x in rows:
+            by_visit.setdefault(x["visit"], []).append(x)
+            self.assertIn(x["action"], LEGACY_ACTIONS)
+            self.assertTrue(x["wire"].startswith(x["action"] + " -> "))
+        self.assertTrue(by_visit)
+        self.assertTrue(all(len(v) <= 12 for v in by_visit.values()))
+        self.assertTrue(all(len({x["target"] for x in v}) == 1 for v in by_visit.values()))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -47,6 +47,9 @@ class DefenderBase:
     def mission_of(self, node: Node) -> Optional[str]:
         return None
 
+    def attach(self, honey: Iterable[Node]) -> None:
+        """Called once per episode with the honeydrones this defender deployed."""
+
     def _card(self, sid: Optional[str]) -> Set[str]:
         return set(self.ds[sid].invariants) if sid in self.ds else set()
 
@@ -251,6 +254,9 @@ class SwarmPlannerWorker(_LLMDefender):
             for k, v in r["roles"].items():
                 if k in self.story["roles"] and isinstance(v, str):
                     self.story["roles"][k] = v[:20]
+
+    def attach(self, honey: Iterable[Node]) -> None:
+        self.story["roles"] = {n.opaque: n.role for n in honey}
 
     def story_for_planner(self) -> Dict[str, Any]:
         return {"mission": self.story.get("mission"), "roles": dict(self.story.get("roles", {}))}

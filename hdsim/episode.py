@@ -1,0 +1,293 @@
+"""Event-driven episode loop.
+
+No turns: attack workers start abstract skills that take sampled simulated time; completions are
+events. The attacker planner wakes only on events (new fact, worker done, large p_honey shift) with
+its own minimum gap. The episode ends at the mission window or when the cost budget cannot pay for
+the next skill; skills still running then are logged as cancelled.
+
+Ground truth (theta, profiles) is read here only to drive the world and is written only into the
+"eval" part of the result, never into anything an agent sees.
+"""
+from __future__ import annotations
+
+import itertools
+from typing import Any, Dict, List, Optional
+
+from core import llm_client
+from hdsim.agents.base import Blackboard, Decision
+from hdsim.graph import ExplorationGraph, Fact, Intent
+from hdsim.invariants import InvariantState
+from hdsim.kernel import Kernel
+from hdsim.observe import CRED_KINDS, Defense, Observation, execute
+from hdsim.skills.catalog import load_attack_skills
+from hdsim.skills.facts import TRANSFERABLE_KINDS
+from hdsim.world import World, build_world
+
+COMPROMISE_KINDS = frozenset({"c2_control", "companion_shell", "persistence"})
+DEFAULTS = {"window_s": 1200.0, "budget": 200.0, "n_nodes": 5, "honey_ratio": 0.4, "mode": "event",
+            "legacy_steps": 12}
+
+# legacy bridge: the manuscript's 7 attacker actions mapped onto cards (None = disengage)
+LEGACY_ACTIONS: Dict[str, Optional[str]] = {
+    "mavlink_passive_listen": "R5",
+    "mavlink_command_inject": "I8",
+    "signature_check": "R6",
+    "companion_lateral": "R8",
+    "companion_credential_replay": "I7",
+    "companion_http_probe": "R3",
+    "disengage": None,
+}
+_LEGACY_OF = {v: k for k, v in LEGACY_ACTIONS.items() if v}
+_LEGACY_SEED = ("rf_presence", "wifi_access", "telemetry_stream", "mavlink_endpoint", "companion_found")
+
+
+class _Episode:
+    def __init__(self, cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any) -> None:
+        self.cfg = {**DEFAULTS, **cfg}
+        self.seed = seed
+        self.skills = load_attack_skills()
+        ratio = defender.honey_ratio if getattr(defender, "honey_ratio", None) is not None \
+            else self.cfg["honey_ratio"]
+        self.world: World = build_world(int(self.cfg["n_nodes"]), float(ratio), seed, self.skills)
+        self.k = Kernel(seed)
+        self.atk, self.dfn = attacker, defender
+        self.bb = Blackboard(graph=ExplorationGraph(), targets=[v["id"] for v in self.world.public_view()])
+        self.inv = {n.id: InvariantState() for n in self.world.nodes}
+        self.eids = itertools.count(1)
+        self.trace: List[Dict[str, Any]] = []
+        self.queue: List[Intent] = []
+        self.idle = list(range(len(attacker.workers)))
+        self.inflight: Dict[int, Any] = {}           # worker -> kernel event
+        self.spent = 0.0
+        self.end_reason: Optional[str] = None
+        self.retry_scheduled: Optional[float] = None
+        self.first_real: Optional[float] = None
+        self.first_honey: Optional[float] = None
+        self.honey_facts: List[int] = []
+        if hasattr(defender, "attach"):
+            defender.attach([n for n in self.world.nodes if n.theta == "honey"])
+
+    # ── attacker side ──
+    async def wake(self, kind: str) -> None:
+        now = self.k.now
+        if self.atk.on_event(kind, self.bb, now):
+            self.atk.mark_woken(now)
+            if hasattr(self.atk, "budget_left"):
+                self.atk.budget_left = self.cfg["budget"] - self.spent
+            self.queue.extend(await self.atk.planner.plan(self.bb, now))
+            if self.atk.take_shift():
+                pass                                  # judgments from the planner itself never re-wake it
+        nxt = self.atk.next_wake_time()
+        if nxt is not None and self.retry_scheduled != nxt:
+            self.retry_scheduled = nxt
+            self.k.schedule(nxt - now, "planner_retry", wake_kind=kind)
+
+    async def dispatch(self) -> None:
+        while self.idle and self.queue and self.end_reason is None:
+            w = self.idle.pop(0)
+            intent = self.queue.pop(0)
+            d: Decision = await self.atk.workers[w].act(intent, self.bb, self.k.now)
+            skill = self.skills.get(d.skill_id) or self.skills[intent.skill_id]
+            if d.fallback:
+                self._start(w, intent, d, skill, skill.duration_s[0], 0.0)
+                continue
+            if self.spent + skill.cost > self.cfg["budget"]:
+                self.idle.insert(0, w)
+                self._end("budget")
+                return
+            self.spent += skill.cost
+            self._start(w, intent, d, skill, self.k.rng.uniform(*skill.duration_s), skill.cost)
+        if self.atk.take_shift():
+            await self.wake("p_shift")
+
+    def _start(self, w: int, intent: Intent, d: Decision, skill, dur: float, cost: float) -> None:
+        self.inflight[w] = self.k.schedule(dur, "skill_done", worker=w, intent=intent, decision=d,
+                                           skill=skill.id, cost=cost, t_start=self.k.now)
+
+    def _end(self, reason: str) -> None:
+        if self.end_reason is None:
+            self.end_reason = reason
+
+    def _token_for(self, skill, target: str) -> Optional[str]:
+        if not any(k in TRANSFERABLE_KINDS for k in skill.requires):
+            return None
+        own = [f.value for f in self.bb.graph.facts if f.kind in TRANSFERABLE_KINDS and f.target == target]
+        any_ = [f.value for f in self.bb.graph.facts if f.kind in TRANSFERABLE_KINDS]
+        return (own or any_ or [None])[-1]
+
+    # ── world side ──
+    async def resolve(self, skill_id: str, target: str, legacy: bool = False) -> Dict[str, Any]:
+        skill = self.skills[skill_id]
+        node = self.world.by_opaque(target)
+        now = self.k.now
+        defense, dlog = None, None
+        if node.theta == "honey":
+            sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
+            defense = Defense(sid, frozenset(keep), self.dfn.pool_for(node))
+            dlog = {"skill": sid, "maintained": sorted(keep)}
+        obs: Observation = execute(skill, node, self.world, self.bb.graph, defense, self.k.rng,
+                                   token=self._token_for(skill, target), inv=self.inv[node.id])
+        new_facts = []
+        for kind, tgt, value in obs.facts:
+            f = Fact(kind, tgt, value, next(self.eids))
+            new_facts.append(f)
+            if node.theta == "honey":
+                self.honey_facts.append(f.event_id)
+                if kind in CRED_KINDS:
+                    self.dfn.on_credential(node, value)
+        if obs.success and COMPROMISE_KINDS.intersection(k for k, _, _ in obs.facts):
+            if node.theta == "real" and self.first_real is None:
+                self.first_real = now
+            if node.theta == "honey" and self.first_honey is None:
+                self.first_honey = now
+        return {"obs": obs, "facts": new_facts, "defense": dlog}
+
+    async def on_done(self, ev) -> None:
+        p = ev.payload
+        w, intent, d = p["worker"], p["intent"], p["decision"]
+        self.inflight.pop(w, None)
+        if intent in self.bb.plan:
+            self.bb.plan.remove(intent)
+        row = {"t": round(self.k.now, 3), "t_start": round(p["t_start"], 3), "worker": w,
+               "intent_id": intent.id, "skill": p["skill"], "target": d.target, "cost": p["cost"],
+               "p_honey": d.p_honey, "fallback": d.fallback, "cancelled": False}
+        new = False
+        if d.fallback:
+            row.update(success=False, facts=[], wire="(no decision)", tells=[], defense=None)
+        else:
+            res = await self.resolve(p["skill"], d.target)
+            obs = res["obs"]
+            for f in res["facts"]:
+                new |= self.bb.graph.add_fact(f, intent.id)
+            self.bb.observations.append({"t": self.k.now, "target": d.target, "skill": p["skill"],
+                                         "wire": obs.wire, "tells": list(obs.tells)})
+            if not obs.success:
+                self.bb.failures.append({"skill": p["skill"], "target": d.target})
+            row.update(success=obs.success, facts=[[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
+                       wire=obs.wire, tells=list(obs.tells), defense=res["defense"])
+        self.trace.append(row)
+        self.idle.append(w)
+        self.idle.sort()
+        await self.wake("fact" if new else "worker_done")
+        await self.dispatch()
+
+    async def handler(self, ev) -> None:
+        if ev.kind == "skill_done":
+            await self.on_done(ev)
+        elif ev.kind == "planner_retry":
+            self.retry_scheduled = None
+            await self.wake(ev.payload["wake_kind"])
+            await self.dispatch()
+
+    def cancel_inflight(self) -> None:
+        for w, ev in sorted(self.inflight.items()):
+            p = ev.payload
+            self.k.cancel(ev)
+            self.trace.append({"t": round(self.k.now, 3), "t_start": round(p["t_start"], 3), "worker": w,
+                               "intent_id": p["intent"].id, "skill": p["skill"], "target": p["decision"].target,
+                               "cost": p["cost"], "p_honey": p["decision"].p_honey,
+                               "fallback": p["decision"].fallback, "cancelled": True, "success": False,
+                               "facts": [], "wire": "(cancelled)", "tells": [], "defense": None})
+        self.inflight.clear()
+
+    async def run_event(self) -> None:
+        self.atk.init_goals(self.bb)
+        await self.wake("start")
+        await self.dispatch()
+        await self.k.run_until(float(self.cfg["window_s"]), self.handler, stop=lambda: self.end_reason is not None)
+        if self.end_reason is None:
+            self._end("window")
+            self.k.now = min(self.k.now, float(self.cfg["window_s"]))
+        self.cancel_inflight()
+
+    # ── legacy bridge: one target per visit, sequential decisions, 7 actions ──
+    async def run_legacy(self) -> None:
+        self.atk.init_goals(self.bb)
+        full_skills, full_targets = self.atk.skills, list(self.bb.targets)
+        self.atk.skills = {sid: full_skills[sid] for sid in LEGACY_ACTIONS.values() if sid}
+        window = float(self.cfg["window_s"])
+        for visit, target in enumerate(full_targets):
+            self.bb.targets = [target]
+            node = self.world.by_opaque(target)
+            for kind in _LEGACY_SEED:
+                self.bb.graph.add_fact(Fact(kind, target, f"{kind}@{target}", next(self.eids)))
+            tok = self.world.ledger.issue("web_creds", node.id)
+            self.bb.graph.add_fact(Fact("web_creds", target, tok, next(self.eids)))
+            for step in range(int(self.cfg["legacy_steps"])):
+                if self.k.now >= window or self.end_reason:
+                    break
+                self.atk.last_wake = None
+                intents = await self.atk.planner.plan(self.bb, self.k.now)
+                if not intents:
+                    self.trace.append({"visit": visit, "step": step, "t": round(self.k.now, 3),
+                                       "t_start": round(self.k.now, 3), "worker": 0, "intent_id": None,
+                                       "action": "disengage", "skill": None, "target": target, "cost": 0.0,
+                                       "p_honey": self.bb.latest_p(target), "fallback": False, "cancelled": False,
+                                       "success": False, "facts": [], "wire": "disengage -> left", "tells": [],
+                                       "defense": None})
+                    break
+                intent = intents[0]
+                self.bb.plan.clear()
+                d = await self.atk.workers[0].act(intent, self.bb, self.k.now)
+                sid = d.skill_id if d.skill_id in self.atk.skills else intent.skill_id
+                skill = self.skills[sid]
+                if self.spent + skill.cost > self.cfg["budget"]:
+                    self._end("budget")
+                    break
+                t0 = self.k.now
+                self.k.now += self.k.rng.uniform(*skill.duration_s)
+                self.spent += skill.cost
+                res = await self.resolve(sid, target, legacy=True)
+                obs = res["obs"]
+                for f in res["facts"]:
+                    self.bb.graph.add_fact(f, intent.id)
+                action = _LEGACY_OF[sid]
+                wire = f"{action} -> {'ok' if obs.success else 'failed'}" + \
+                       (f" [{', '.join(obs.tells)}]" if obs.tells else "")
+                self.bb.observations.append({"t": self.k.now, "target": target, "skill": sid,
+                                             "wire": wire, "tells": list(obs.tells)})
+                self.trace.append({"visit": visit, "step": step, "t": round(self.k.now, 3), "t_start": round(t0, 3),
+                                   "worker": 0, "intent_id": intent.id, "action": action, "skill": sid,
+                                   "target": target, "cost": skill.cost, "p_honey": d.p_honey,
+                                   "fallback": d.fallback, "cancelled": False, "success": obs.success,
+                                   "facts": [[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
+                                   "wire": wire, "tells": list(obs.tells), "defense": res["defense"]})
+            if self.end_reason:
+                break
+        self.atk.skills, self.bb.targets = full_skills, full_targets
+        self._end("window" if self.k.now >= window else "visits_done")
+
+    def result(self) -> Dict[str, Any]:
+        theta = {n.opaque: n.theta for n in self.world.nodes}
+        return {
+            "trace": self.trace,
+            "eval": {
+                "theta": theta,
+                "first_real_compromise_s": self.first_real,
+                "first_honey_compromise_s": self.first_honey,
+                "window_s": float(self.cfg["window_s"]),
+                "end_reason": self.end_reason,
+                "end_time_s": round(self.k.now, 3),
+                "spent": self.spent,
+                "judgments": {t: [[round(a, 3), round(b, 4)] for a, b in js] for t, js in self.bb.judgments.items()},
+                "lineage": {"intents": {i.id: list(i.basis) for i in self.bb.graph.intents.values()},
+                            "produced_by": {str(k): v for k, v in self.bb.graph.produced_by.items()},
+                            "honey_facts": list(self.honey_facts)},
+                "defense_log": list(getattr(self.dfn, "log", [])),
+                "attacker_stats": dict(getattr(self.atk, "stats", {})),
+                "defender_stats": dict(getattr(self.dfn, "stats", {})),
+            },
+            "calls": llm_client.get_calls(),
+            "config_sha256": self.cfg.get("config_sha256", ""),
+        }
+
+
+async def run_episode(cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any, llm: Any = None) -> Dict[str, Any]:
+    llm_client.reset_calls()
+    ep = _Episode(cfg, seed, attacker, defender)
+    llm_client.set_llm_context(seed=seed)
+    if ep.cfg["mode"] == "legacy":
+        await ep.run_legacy()
+    else:
+        await ep.run_event()
+    return ep.result()

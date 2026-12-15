@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from hdsim.skills.facts import GLOBAL_KINDS
+from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ class ExplorationGraph:
         self.intents[intent.id] = intent
 
     def known(self, kind: str, target: Optional[str] = None) -> bool:
-        if kind in GLOBAL_KINDS:
+        if kind in GLOBAL_KINDS or kind in TRANSFERABLE_KINDS:
             return any(f.kind == kind for f in self.facts)
         return any(f.kind == kind and f.target == target for f in self.facts)
 

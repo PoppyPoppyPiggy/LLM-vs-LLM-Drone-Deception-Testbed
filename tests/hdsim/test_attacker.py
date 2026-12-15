@@ -26,7 +26,9 @@ class ScriptedTest(unittest.TestCase):
         a = ScriptedAttacker(seed=0)
         bb = board(); a.init_goals(bb)
         first = run(a.planner.plan(bb, 0.0))
-        self.assertEqual([i.skill_id for i in first], ["R2"])      # only R2 needs nothing
+        self.assertEqual([(i.skill_id, i.target) for i in first],
+                         [("R2", "d0"), ("R2", "d1"), ("R2", "d2")])   # only R2 needs nothing; fill slots
+        bb.plan.clear()
         bb.graph.add_fact(Fact("rf_presence", None, "y", 1))
         for t in TARGETS:
             bb.graph.add_fact(Fact("drone_located", t, "x" + t, 2 + TARGETS.index(t)))
@@ -35,6 +37,7 @@ class ScriptedTest(unittest.TestCase):
         self.assertTrue(all((i.skill_id, i.target) in frontier for i in nxt))
         self.assertEqual(nxt[0].target, "d0")                       # nearest-first
         self.assertNotIn("R2", [i.skill_id for i in nxt])           # yields already known
+        self.assertNotEqual(nxt[0].skill_id, nxt[1].skill_id)       # distinct skills first
         d = run(a.workers[0].act(nxt[0], bb, 10.0))
         self.assertEqual((d.skill_id, d.target), (nxt[0].skill_id, nxt[0].target))
 

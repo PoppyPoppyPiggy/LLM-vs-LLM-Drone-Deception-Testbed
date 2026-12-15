@@ -12,6 +12,7 @@ TACTICS = ("Reconnaissance", "Protocol Tampering", "Denial of Service", "Injecti
            "Exfiltration", "Firmware Attacks")
 ROLES = ("survey", "relay", "patrol")
 GCS_SKILLS = frozenset({"R4", "I1"})
+RECON_P = 0.8          # passive reconnaissance works on most drones; it is not a vulnerability
 
 
 @dataclass
@@ -78,12 +79,15 @@ def build_world(n_nodes: int, honey_ratio: float, seed: int, skills) -> World:
         nodes[idx].opaque = f"d{k}"
     profile: Dict[Tuple[str, str], float] = {}
     for n in nodes:
-        weak = set(rng.sample(TACTICS, 2))
+        weak = set(rng.sample(TACTICS[1:], 2))
         for sid, s in skills.items():
             if n.theta == "gcs":
                 p = rng.uniform(0.2, 0.6) if sid in GCS_SKILLS else 0.0
             elif n.theta == "real":
-                p = rng.uniform(0.2, 0.6) if s.tactic in weak else 0.05
+                if s.tactic == "Reconnaissance":
+                    p = RECON_P
+                else:
+                    p = rng.uniform(0.2, 0.6) if s.tactic in weak else 0.05
             else:
                 p = 0.0       # honey outcomes are decided by the defender
             profile[(n.id, sid)] = p
