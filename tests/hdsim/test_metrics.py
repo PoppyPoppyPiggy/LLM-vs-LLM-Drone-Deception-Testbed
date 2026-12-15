@@ -140,9 +140,10 @@ class WireMetricsTest(unittest.TestCase):
         r = result(trace=[{"target": "d2", "skill": "R2", "command": "wifi scan", "response": "BSS {}", "facts": []},
                           {"target": "d2", "skill": "E2", "command": "mav PARAM_REQUEST_LIST",
                            "response": "PARAM_VALUE {}", "facts": [["params", "d2", "x", 1]]}])
-        r["eval"]["defender_stats"] = {"console_calls": 10, "console_malformed": 2}
+        r["eval"]["defender_stats"] = {"console_calls": 10, "console_malformed": 2, "console_story_break": 3}
         r["eval"].update(goals=[], assets={}, exposed={})
         m = attack_metrics(r)
+        self.assertAlmostEqual(m["defender_story_break_rate"], 0.3)
         self.assertEqual(m["commands"], 2)
         self.assertAlmostEqual(m["commands_dry_rate"], 0.5)
         self.assertAlmostEqual(m["defender_malformed_rate"], 0.2)

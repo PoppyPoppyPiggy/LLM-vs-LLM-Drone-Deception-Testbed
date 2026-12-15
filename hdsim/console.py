@@ -291,6 +291,34 @@ def response_wellformed(c: Command, text: str) -> bool:
     return any(rx.match(ln) for ln in lines)
 
 
+CLOCK_TOL_US = 5_000_000          # a written reply may round the clock, but not by more than 5 s
+_STORY_FIELDS = ("time_unix_usec", "sysid", "mission", "flight_sw_version", "firmware")
+
+
+def _field_values(text: str, name: str) -> List[str]:
+    return re.findall(rf"\b{name}: ([^,}}\s]+)", text or "")
+
+
+def story_consistent(text: str, reference: str) -> bool:
+    """Whether a written reply agrees with the honeydrone's own story on the fields that tie it to the
+    swarm (clock, sysid, mission id, firmware). The reference is what the emulator would answer with the
+    same defense, so it already reflects which groups the honeydrone keeps."""
+    for name in _STORY_FIELDS:
+        want = _field_values(reference, name)
+        got = _field_values(text, name)
+        if not want or not got:
+            continue
+        if name == "time_unix_usec":
+            try:
+                if abs(int(got[0]) - int(want[0])) > CLOCK_TOL_US:
+                    return False
+            except ValueError:
+                return False
+        elif got[0] != want[0]:
+            return False
+    return True
+
+
 def wire_facts(c: Command, text: str, allow) -> List:
     """Facts a response supports and the current intent is allowed to collect (claims ∩ the card's
     yields). The value stored is the response line itself, so the exploration graph holds real wire

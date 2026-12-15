@@ -203,3 +203,41 @@ class HoneyRoleTest(unittest.TestCase):
                 self.assertEqual(st.role, n.role)
                 if n.role == "standby_leader":
                     self.assertGreaterEqual(st.slot, n_slots)    # spare slot, never a real one
+
+
+class StoryBreakTest(unittest.TestCase):
+    """A written reply that contradicts the honeydrone's own story (clock, sysid, mission, firmware) is a
+    story break: it is counted and the stock emulator answers instead."""
+
+    def _setup(self, response):
+        from hdsim.console import parse_command
+        from hdsim.observe import Defense, Story, _Emitter
+        w = build_world(6, 0.4, seed=3, skills=SK)
+        h = next(n for n in w.nodes if n.theta == "honey")
+        d = LLMSingle(llm=FakeLLM(script=[{"response": response, "note": "n"}]), model="m")
+        d.attach([h], w.swarm.public(), used_slots=[n.slot for n in w.nodes if n.theta == "real"], n_slots=6)
+        st = d.story_for(h)
+        dfn = Defense("S1", frozenset({"timing", "cross_node"}), story=st)
+        em = _Emitter(h, w, dfn, InvariantState(), random.Random(1), 200.0)
+        return d, parse_command("mav SYSTEM_TIME"), dfn, em, w, h
+
+    def test_stale_clock_is_a_story_break(self):
+        d, c, dfn, em, w, h = self._setup("SYSTEM_TIME {time_unix_usec: 1622505600000000, time_boot_ms: 5000}")
+        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_story_break"], 1)
+        self.assertIn(str(em.clock()["time_unix_usec"])[:8], text)
+
+    def test_clock_within_tolerance_is_kept(self):
+        from hdsim.observe import SIM_EPOCH_US
+        ok = SIM_EPOCH_US + 202_000_000
+        d, c, dfn, em, w, h = self._setup(f"SYSTEM_TIME {{time_unix_usec: {ok}, time_boot_ms: 900000}}")
+        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_story_break"], 0)
+        self.assertIn(str(ok), text)
+
+    def test_prompt_carries_clock_and_claimed_role(self):
+        d, c, dfn, em, w, h = self._setup("SYSTEM_TIME {time_unix_usec: 1, time_boot_ms: 1}")
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        user = d.llm.log[-1]["user"]
+        self.assertIn("current time", user)
+        self.assertIn("claimed_role", user)

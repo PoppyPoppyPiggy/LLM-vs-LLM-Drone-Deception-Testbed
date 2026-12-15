@@ -177,8 +177,10 @@ Return JSON only: {"response":"<raw protocol text, one message per line>","note"
 
 
 def defender_console(command: str, story: Mapping[str, Any], maintained: Sequence[str],
-                     reference: str) -> Tuple[str, str]:
-    user = (f"command received: {command}\n"
+                     reference: str, clock: Mapping[str, int] = None) -> Tuple[str, str]:
+    now = (f"current time on your drone: time_unix_usec={clock['time_unix_usec']}, "
+           f"time_boot_ms={clock['time_boot_ms']} (any timestamp you write must agree)\n") if clock else ""
+    user = (f"command received: {command}\n{now}"
             f"your place in the swarm: {json.dumps(dict(story), sort_keys=True)}\n"
             f"attribute groups you maintain: {', '.join(maintained) or '(none)'}\n"
             f"genuine reference response (match it only for the groups you maintain):\n{reference}")

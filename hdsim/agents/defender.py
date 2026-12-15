@@ -311,10 +311,12 @@ class _LLMDefender(DefenderBase):
     async def write_response(self, node, command, defense, em, world, rng):
         """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
         malformed or empty text falls back to the stock decoy emulator (which is detectable)."""
-        from hdsim.console import render_response, response_wellformed
+        from hdsim.console import render_response, response_wellformed, story_consistent
         import time as _time
         ref = render_response(command, node, em, world, rng)
-        sys, user = prompts.defender_console(command.raw, self.story_view(node), sorted(defense.maintained), ref)
+        story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
+        sys, user = prompts.defender_console(command.raw, story, sorted(defense.maintained), ref,
+                                             clock=em.clock())
         t0 = _time.perf_counter()
         r = await self._call("console", sys, user)
         latency = _time.perf_counter() - t0
@@ -322,6 +324,10 @@ class _LLMDefender(DefenderBase):
         if not response_wellformed(command, text):      # wrong format / JSON / invented message
             self.stats["console_malformed"] += 1
             text = ref                                  # stock emulator answer (correct format, stock profile)
+            latency = 0.0
+        elif not story_consistent(text, ref):           # contradicts its own clock, sysid, mission or firmware
+            self.stats["console_story_break"] += 1
+            text = ref
             latency = 0.0
         return text, latency
 
