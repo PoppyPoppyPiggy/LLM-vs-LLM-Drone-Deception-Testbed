@@ -38,14 +38,28 @@
 - 방어 blackboard: 허니드론별로 공격자에게 보여 준 것(기술, 흘린 자격증명 id, 임무 정보), 군집 커버스토리.
 - 정답 라벨 θ는 어느 쪽에도 없다. 시뮬레이터만 안다.
 
+### 4.1b ARTEX 원형과의 대응 (민성의 ARTEX v0.3.15 구조 노트, 2026-11-05 기준)
+
+| ARTEX | 이 테스트베드 |
+|---|---|
+| goals (시작 시 1회, 목표·범위 분해) | 에피소드 시작 시 목표 문장 고정(실제 드론 장악·정보 탈취). LLM 호출 없음 |
+| planner (유일한 intent 생성자, 새 fact 기록 시 깨어남) | 공격 플래너. 새 fact(새 응답 유형, 새 자격증명, p_honey 0.3 이상 변화)가 기록될 때 깨어남. 상한: 4턴에 1회 이상은 호출하지 않음 |
+| worker (열린 intent 하나 수행, fact 기록, 방향 결정 안 함) | skill worker. 플래너의 intent 하나를 자기 skill 묶음으로 수행하고 fact를 기록 |
+| Asset Graph(전역) + Exploration Graph(계보) | blackboard의 assets(표적·자격증명)와 lineage(fact → 그 fact를 근거로 만든 intent) |
+| skills(SKILL.md 주입) | 행동 7개·기만 기술 5개를 skill 묶음으로 등록(registry) |
+
+계보 덕분에 "허니에서 얻은 가짜 fact가 후속 intent를 몇 개 낳았나"(가짜 정보 활용도)를 직접 셀 수 있다.
+이것을 행동 단계(3단계) 지표로 쓴다. worker 수(1 또는 3)는 ARTEX 기본값 3을 기본으로 하고,
+1은 탐색 셀로만 둔다.
+
 ### 4.2 공격 A2: planner + skill worker
-- Planner(LLM): K=4턴마다, 또는 worker가 "표적 판단 바뀜"을 보고할 때 호출. blackboard 요약을
+- Planner(LLM): 새 fact가 기록될 때 호출(위 표), 최소 간격 4턴. blackboard 요약을
   보고 {표적, worker, 목표 한 줄, 이 표적이 허니일 확률}을 낸다. 이탈(disengage)은 플래너만 결정.
 - Worker(LLM, 매 턴): 자기 skill 묶음 안에서 행동 하나와 짧은 관찰, p_honey를 낸다.
   - Recon worker: passive_listen, http_probe, signature_check
   - Exploit worker: command_inject, credential_replay
   - Lateral worker: companion_lateral, credential_replay(다른 표적에서 얻은 자격증명 사용)
-- 호출 수: 턴당 1 + 1/K ≈ 1.25. 단일(1)과 자기검토(2) 사이다. 토큰도 함께 보고한다.
+- 호출 수: 턴당 worker 1 + 플래너(이벤트 구동, 최대 0.25). 단일(1)과 자기검토(2) 사이다. 역할별 호출·토큰을 장부로 남겨 비교에 쓴다.
 
 ### 4.3 방어 D7: 군집 planner + 허니드론 worker
 - Swarm planner(LLM): K턴마다 방어 blackboard를 보고 군집 커버스토리를 갱신한다.
