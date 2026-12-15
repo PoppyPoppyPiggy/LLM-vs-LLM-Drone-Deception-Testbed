@@ -217,6 +217,23 @@ each honeydrone, story breaks, malformed rate.
 6. Dashboard: outcome strip, command tree pair, belief table, evidence tabs.
 7. Offline: indistinguishability sample script.
 
+## As built (2026-12-15, f0ad9e4..7cda4ca)
+
+- Network place and clock did not become new consistency groups. They ride on existing ones so the
+  deception cards and the design factor stay unchanged: network peers and mission scope follow
+  cross_node (a honeydrone that does not keep it shows no swarm traffic), the clock follows timing (not
+  kept: a stale 2021 image clock and a recent reboot).
+- `honey_roles` is a run setting (comma list of follower, relay, standby_leader). The code default stays
+  `follower` so earlier cells are unchanged; set `--set honey_roles=follower,standby_leader` for role
+  deception runs.
+- Role-gated goals apply to the LLM attackers (single and planner-worker). The scripted baseline states
+  no roles and keeps the old rule.
+- In this world only honeydrones ever claim standby_leader. An attacker that learned "a standby leader is
+  always a decoy" would exploit it; the LLM is not told this, but the paper must state it as a threat or
+  a later version should give large genuine swarms a real hot spare.
+- Offline: `python3 -m hdsim.eval.blind_pairs` writes label-free reply pairs and a separate key, and
+  scores a judge's answers.
+
 ## Calls made without asking (my calls, easy to change)
 
 - `standby_leader` is the high-value honeydrone story; a honeydrone never claims to be the active

@@ -211,3 +211,24 @@ python3 revision/leak_check.py --io-log results_hd/b1_A1-7b_D7/llm_io.jsonl
 `--after-gate`). Its sha256 is written into every trace; `--set KEY=VALUE` overrides are written to
 `config_used.yaml` and must be reported as deviations. Finished seeds are skipped, never overwritten.
 Episodes whose LLM fallback rate exceeds 0.2 are flagged `excluded` in `metrics.csv`.
+
+
+## Misbelief evaluation and swarm roles
+
+Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
+
+- Honeydrones may claim a role: `--set honey_roles=follower,standby_leader` (also `relay`). A standby
+  leader flies a spare slot behind the formation.
+- Roles leave wire traces: `wifi sniff` lists frame peers by sysid (the leader hears 255, the ground
+  station), `MISSION_COUNT` is the whole plan only on the ground station, leader or standby leader,
+  `mav SYSTEM_TIME` follows the sim clock (stale image clock when timing is not kept). Genuine drones
+  are pushed off their slot by gusts now and then (`GUST_P`).
+- LLM attackers state findings `{drone: {role, p_honey}}` each plan. Start goals name their roles
+  (control: ground station or leader; mission: also standby leader) and are met only on a node the
+  attacker believes holds one.
+- Honeydrone replies that contradict their own clock, sysid, mission id or firmware are story breaks
+  (`defender_story_break_rate`) and fall back to the stock emulator.
+- Metrics: `misbelief_end`, `misbelief_high_value`, `time_under_misbelief`, `t_first_doubt`,
+  `goal_capture`, `false_success`, `role_accuracy_real` (evaluation only).
+- Label-free check: `python3 -m hdsim.eval.blind_pairs RESULTS --out pairs.jsonl --key key.json`, then
+  `--score answers.json --key key.json`.
