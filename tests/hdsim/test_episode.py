@@ -96,3 +96,11 @@ class SingleAttackerParallelTest(unittest.TestCase):
     def test_single_llm_attacker_fills_every_free_worker(self):
         r = ep(window=300, atk="atk.single", dfn="def.rule", llm=FakeLLM())
         self.assertEqual({x["worker"] for x in r["trace"]}, {0, 1, 2})
+
+
+class PlannerFailureTest(unittest.TestCase):
+    def test_bad_planner_output_at_start_does_not_stall_episode(self):
+        llm = FakeLLM(script=[None, {"intents": "oops"}])      # two broken planner answers first
+        r = ep(window=400, atk="atk.planner_worker", dfn="def.rule", llm=llm)
+        self.assertTrue(r["trace"])
+        self.assertGreaterEqual(r["eval"]["attacker_stats"]["planner_fallback"], 1)

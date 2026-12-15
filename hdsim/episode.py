@@ -83,6 +83,9 @@ class _Episode:
             if self.atk.take_shift():
                 pass                                  # judgments from the planner itself never re-wake it
         nxt = self.atk.next_wake_time()
+        if nxt is None and not self.queue and not self.inflight and self.atk.last_wake is not None:
+            nxt = self.atk.last_wake + max(self.atk.min_gap_s, 1.0)    # nothing planned, nothing running: retry
+            kind = "worker_done" if "worker_done" in self.atk.wake_kinds else kind
         if nxt is not None and self.retry_scheduled != nxt:
             self.retry_scheduled = nxt
             self.k.schedule(nxt - now, "planner_retry", wake_kind=kind)
