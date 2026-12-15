@@ -21,7 +21,7 @@ from hdsim.analysis import features, oddness
 from hdsim.graph import ExplorationGraph, Fact, Intent
 from hdsim.invariants import InvariantState
 from hdsim.kernel import Kernel
-from hdsim.observe import CRED_KINDS, Defense, Observation, _slot_pos, execute
+from hdsim.observe import CRED_KINDS, Defense, Observation, _center, _slot_pos, execute
 from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
@@ -313,10 +313,13 @@ class _Episode:
             st = self.dfn.story_for(n) if n.theta == "honey" and hasattr(self.dfn, "story_for") else None
             slot = st.slot if st else n.slot
             path = ([[0.0, 0.0]] * len(times) if n.theta == "gcs" or slot is None or slot < 0
-                    else [[round(c, 1) for c in _slot_pos(w, slot, t)[:2]] for t in times])
+                    else [[round(c, 1) for c in _slot_pos(w, slot, t)] for t in times])
             nodes.append({"id": n.opaque, "role": n.role, "theta": n.theta, "slot": slot,
                           "relay_via": w.by_id(n.relay_via).opaque if n.relay_via else None, "path": path})
-        live.emit("world", nodes=nodes, times=times, swarm=w.swarm.public(), cell=self.cfg.get("cell"),
+        legs = int(horizon // w.swarm.leg_period_s) + 2
+        route = [[round(c, 1) for c in _center(w, k * w.swarm.leg_period_s)[:2]] for k in range(legs)]
+        live.emit("world", nodes=nodes, times=times, route=route,
+                  swarm={**w.swarm.public(), "speed": w.swarm.speed, "spacing": w.swarm.spacing}, cell=self.cfg.get("cell"),
                   seed=self.seed, attacker=type(self.atk).__name__, defender=type(self.dfn).__name__,
                   window_s=horizon, budget=self.cfg["budget"], rates=self.rates,
                   cards={k: [v.name, v.tactic] for k, v in self.skills.items()},
