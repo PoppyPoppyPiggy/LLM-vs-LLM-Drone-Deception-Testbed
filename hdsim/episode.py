@@ -95,7 +95,7 @@ class _Episode:
         self.tokens_used: List[str] = []
         self.rates = timing.rates(self.cfg.get("reasoning_time"))
         self.planning_until = 0.0
-        self.think = {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0}
+        self.think = {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0, "analyst": 0.0}
         self.plans: List[Dict[str, Any]] = []
         self.fact_t: Dict[int, float] = {}
         self.sink = sink
@@ -104,6 +104,9 @@ class _Episode:
         if hasattr(attacker, "deception_hint"):     # framing factors (review H2)
             attacker.deception_hint = bool(self.cfg.get("deception_hint", True))
             attacker.ask_p = str(self.cfg.get("ask_p_honey", "every_plan")) != "end_only"
+            attacker.assess_mode = str(self.cfg.get("assess", "exchange"))   # analyst call per exchange, or "off"
+        for agent in (attacker, defender):         # long per-drone memory: never let Ollama cut the prompt
+            agent.num_ctx = int(self.cfg.get("num_ctx", 16384))
         import hdsim.console as _console
         _console.ACCEPT_P = float(self.cfg.get("accept_p", 0.12))     # set every episode: no carry-over
         if hasattr(defender, "console_prompt"):
@@ -157,7 +160,9 @@ class _Episode:
             nxt = self.atk.last_wake + max(self.atk.min_gap_s, 1.0)    # nothing planned, nothing running: retry
             kind = "worker_done" if "worker_done" in self.atk.wake_kinds else kind
         if nxt is not None:
-            self._retry_at(nxt, kind)
+            if kind not in self.atk.wake_kinds:   # a retry must wake the planner, or it loops at a past time
+                kind = "worker_done" if "worker_done" in self.atk.wake_kinds else sorted(self.atk.wake_kinds)[0]
+            self._retry_at(max(nxt, now), kind)
 
     async def dispatch(self) -> None:
         while self.idle and self.queue and self.end_reason is None:
@@ -253,7 +258,7 @@ class _Episode:
         wire = command = response = None
         total_lat = 0.0
         for _ in range(int(self.cfg.get("max_commands", 3))):
-            cmd_text, done = await self.atk.console_command(skill, node.opaque, hist, now)
+            cmd_text, done = await self.atk.console_command(skill, node.opaque, self.bb.exchanges(node.opaque), now)
             c = parse_command(cmd_text)
             em = _Emitter(node, self.world, defense, self.inv[node.id], self.k.rng, now)
             if node.theta == "honey" and defense is not None and defense.skill_id is not None:
@@ -265,6 +270,7 @@ class _Episode:
                 self.inv[node.id].injected = True
             command, response = c.raw, text
             hist.append({"command": c.raw, "response": text})
+            self.bb.remember(node.opaque, c.raw, text, now)
             line = text.splitlines()[0] if text else "(no response)"
             wire = f"$ {c.raw} -> {line}"
             got = [(k, node.opaque if t == "TARGET" else t, line) for k, t, v in wire_facts(c, text, skill.yields)]
@@ -273,6 +279,20 @@ class _Episode:
             if done or got:
                 break
         return Observation(bool(facts), facts, wire or "(no command)"), total_lat, command, response
+
+    async def _assess(self, target: str) -> None:
+        """The attacker's analyst reads this drone's raw exchanges next to the other drones' latest ones and
+        states role, verdict and reason. Its model time runs beside the workers (an analyst seat), counted
+        under think['analyst']."""
+        if not getattr(self.atk, "assessing", False):
+            return
+        mine = self.bb.exchanges(target)
+        peers = {t: self.bb.exchanges(t) for t in self.bb.targets if t != target and self.bb.memory.get(t)}
+        if not mine:
+            return
+        n0 = len(llm_client._CALLS)
+        await self.atk.assess(self.bb, target, mine, peers, self.k.now)
+        self.think["analyst"] += timing.think_s(llm_client._CALLS[n0:], self.rates)
 
     def _book(self, target: str, obs: Observation, facts: List[Fact]) -> None:
         now = self.k.now
@@ -337,8 +357,11 @@ class _Episode:
             row["defense_latency_s"] = res["latency_s"]
             self.bb.observations.append({"t": self.k.now, "target": d.target, "skill": p["skill"],
                                          "wire": obs.wire})
+            if self.cfg.get("io") != "wire":         # action level: the action and its result are the exchange
+                self.bb.remember(d.target, p["skill"], obs.wire, self.k.now)
             if not obs.success:
                 self.bb.failures.append({"skill": p["skill"], "target": d.target})
+            await self._assess(d.target)
             row.update(success=obs.success, facts=[[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
                        wire=obs.wire, defense=res["defense"],
                        command=res.get("command"), response=res.get("response"))
@@ -505,6 +528,7 @@ class _Episode:
                 "claimed_roles": {n.opaque: (st.role if (st := (self.dfn.story_for(n) if hasattr(self.dfn, "story_for") else None)) else n.role)
                                   for n in self.world.nodes if n.theta == "honey"},
                 "findings": {t: [[round(a, 3), r] for a, r in h] for t, h in self.bb.findings.items()},
+                "assessments": {t: [{**x, "t": round(x["t"], 3)} for x in h] for t, h in self.bb.assessments.items()},
                 "assets": {a.opaque: a.role for a in self.world.assets},
                 "exposed": dict(self.exposed),
                 "compromised": dict(self.compromised),

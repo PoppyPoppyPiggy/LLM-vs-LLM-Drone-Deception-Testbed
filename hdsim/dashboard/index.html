@@ -146,6 +146,7 @@ table.belief{width:100%;border-collapse:collapse;font-size:14px;margin-top:14px}
 table.belief th{font-weight:500;color:var(--mute);text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
 table.belief td{padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;font-variant-numeric:tabular-nums}
 table.belief td.wrong{color:light-dark(#b33600,#ff8a4c);font-weight:500}
+table.belief .why{max-width:46ch;line-height:1.45}table.belief .why q{display:block;margin-top:4px;font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--mute);quotes:none;white-space:pre-wrap;overflow-wrap:anywhere}table.belief .why q.unsup{color:light-dark(#b33600,#ff8a4c)}table.belief .hist{color:var(--mute);font-size:12px;margin-top:4px}
 table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere}
 .evtabs{display:flex;flex-wrap:wrap;gap:6px;padding-block:16px 0}
 .evtabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -209,7 +210,7 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
 
 <section class="block pad">
   <h2>Command structure and what the attacker believes</h2>
-  <p class="quiet" style="margin-top:0">The swarm is a chain of command: the ground station holds the mission, the leader passes commands to the followers, relays carry traffic for distant followers. The attacker cannot see roles; it infers them from what each node talks to and how much of the mission it holds, and its goals count only on a node it believes is the ground station or a leader. The red path is the order in which the attacker got actions to work on each node.</p>
+  <p class="quiet" style="margin-top:0">The swarm is a chain of command: the ground station holds the mission, the leader passes commands to the followers, relays carry traffic for distant followers. The attacker cannot see roles; it infers them from what each node talks to and how much of the mission it holds, and its goals count only on a node it believes is the ground station or a leader. The red path is the order in which the attacker got actions to work on each node. The table below is the attacker's own judgment: after each exchange an analyst model reads every command sent to that node with its first and latest reply, next to the other nodes' replies, and states a role, a verdict and a reason, quoting the reply lines it relies on. A quote that is not in the replies is marked.</p>
   <div class="structure">
     <div id="treeActualBox"><h3>Actual structure</h3><svg id="treeActual" role="img" aria-label="Actual command structure, with honeydrones at the role they claim"></svg></div>
     <div><h3>Attacker's belief</h3><svg id="treeBelief" role="img" aria-label="Command structure as the attacker believes it"></svg></div>
@@ -318,7 +319,7 @@ function pick() {
 
 function state(t) {
   const w = world(), es = ev.filter(e => e.t <= t);
-  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}};
+  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}, assess: {}};
   for (const e of es) {
     if (e.kind === 'plan') { S.plans.push(e); for (const [id, goal, skill, target, reason, basis] of e.intents) S.intents.set(id, {id, goal, skill, target, reason, basis: basis || [], t: e.t, status: 'planned'}); }
     if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; it.worker = e.worker; it.started = e.t; } }
@@ -334,6 +335,7 @@ function state(t) {
     if (e.kind === 'defense_plan') S.dplans.push(e);
     if (e.kind === 'expose') S.exposed.set(e.node, e);
     if (e.kind === 'finding') S.role[e.target] = e.role;
+    if (e.kind === 'assessment') (S.assess[e.target] = S.assess[e.target] || []).push(e);
   }
   for (const [, s] of S.inflight) S.bars.push({s, o: null});
   return S;
@@ -710,10 +712,14 @@ function drawStructure(S) {
     const p = S.judge[n.id], h = n.theta === 'honey', fooled = h && p != null && p < 0.5, alarm = !h && p != null && p >= 0.5;
     const believed = S.role[n.id] ? ROLE_NAME[S.role[n.id]] : found.has(n.id) ? 'no finding yet' : 'not found';
     const wrongRole = truth && S.role[n.id] && S.role[n.id] !== trueRole(n);
+    const ah = S.assess[n.id] || [], a = ah[ah.length - 1];
+    const vFooled = a ? h && a.verdict === 'genuine' : fooled, vAlarm = a ? !h && a.verdict === 'imitation' : alarm;
+    const verdict = a ? a.verdict + (a.p != null ? ` (${fmt(a.p, 2)})` : '') : (p != null ? fmt(p, 2) : '–');
+    const why = a ? `<div class="why">${esc(a.reason || 'no reason given')}${(a.evidence || []).map((q, i) => `<q class="${a.supported?.[i] ? '' : 'unsup'}">${esc(clip(q, 140))}${a.supported?.[i] ? '' : '  (not in the replies)'}</q>`).join('')}${ah.length > 1 ? `<div class="hist">earlier: ${ah.slice(-4, -1).map(x => `${fmt(x.t, 0)} s ${esc(x.verdict)}`).join(', ')}</div>` : ''}</div>` : '<span class="quiet">no judgment yet</span>';
     return `<tr><td><b>${esc(n.id)}</b></td>` + (truth ? `<td>${h ? (n.role === 'decoy_gcs' ? 'decoy ground station' : 'honeydrone') : 'genuine ' + ROLE_NAME[trueRole(n)]}</td><td>${h && n.role !== 'decoy_gcs' ? esc(ROLE_NAME[trueRole(n)]) : ''}</td>` : '') +
-      `<td class="${wrongRole ? 'wrong' : ''}">${esc(believed)}</td><td class="${truth && (fooled || alarm) ? 'wrong' : ''}">${p != null ? fmt(p, 2) + (truth ? (fooled ? ', fooled' : alarm ? ', false alarm' : '') : '') : '–'}</td>` +
+      `<td class="${wrongRole ? 'wrong' : ''}">${esc(believed)}</td><td class="${truth && (vFooled || vAlarm) ? 'wrong' : ''}">${esc(verdict)}${truth ? (vFooled ? ', fooled' : vAlarm ? ', false alarm' : '') : ''}</td><td>${why}</td>` +
       `<td>${esc(goals.join('; ') || '–')}</td><td>${last ? `<code>${esc(last.command)}\n${esc(clip((last.response || '').split('\n')[0], 80))}</code>` : '–'}</td></tr>`; }).join('');
-  $('belief').innerHTML = `<thead><tr><th>Node</th>${truth ? '<th>Actually</th><th>Claims to be</th>' : ''}<th>Attacker believes</th><th>Decoy estimate</th><th>Goals met here</th><th>Last command and reply</th></tr></thead><tbody>${rows}</tbody>`;
+  $('belief').innerHTML = `<thead><tr><th>Node</th>${truth ? '<th>Actually</th><th>Claims to be</th>' : ''}<th>Attacker believes</th><th>Attacker's verdict</th><th>Why, in the attacker's words</th><th>Goals met here</th><th>Last command and reply</th></tr></thead><tbody>${rows}</tbody>`;
 }
 
 const drag = {}; let flow = null, seenNodes = new Set(), picked = null;

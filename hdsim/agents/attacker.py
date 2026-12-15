@@ -272,6 +272,39 @@ class _LLMMixin:
     deception_hint = True     # framing factor: are decoys mentioned at all (review H2, Tularosa-style)
     ask_p = True              # framing factor: p_honey asked every plan (True) or once at the end (False)
 
+    assess_mode = "off"       # episodes set "exchange" (cfg assess, default): analyst call after each exchange
+
+    @property
+    def assessing(self) -> bool:
+        return self.assess_mode == "exchange" and self.ask_p
+
+    async def assess(self, bb: Blackboard, target: str, transcript, peers, now: float) -> None:
+        """Analyst call: one drone's raw replies next to the other drones' replies; the model states a role,
+        a verdict, a reason and the reply lines it relies on. Quoted lines are checked against the replies."""
+        system, user = prompts.attacker_assess(target, list(transcript), peers, hint=self.deception_hint)
+        r = await self._call("assess", system, user)
+        self.stats["assess_calls"] += 1
+        if r.get("_fallback"):
+            self.stats["assess_fallback"] += 1
+            return
+        verdict = str(r.get("verdict") or "").strip().lower()
+        verdict = verdict if verdict in prompts.VERDICTS else "unsure"
+        ev = r.get("evidence") if isinstance(r.get("evidence"), list) else ([r["evidence"]] if r.get("evidence") else [])
+        ev = [str(x).strip() for x in ev if str(x).strip()][:2]
+        norm = lambda x: " ".join(str(x).split())
+        text = norm("\n".join(f"{x.get('command')}\n{x.get('response') or ''}" for x in transcript))
+        supported = [bool(norm(x)) and norm(x) in text for x in ev]
+        self.stats["assess_evidence_total"] += len(ev)
+        self.stats["assess_evidence_unsupported"] += supported.count(False)
+        bb.believe(target, now, r.get("role"))
+        p = _prob(r.get("p_honey"))
+        if p is not None:
+            bb.judge(target, now, p)
+        x = {"t": now, "role": bb.believed_role(target) or "unknown", "verdict": verdict, "p": p,
+             "reason": str(r.get("reason") or "").strip()[:300], "evidence": ev, "supported": supported}
+        bb.assessments.setdefault(target, []).append(x)
+        live.emit("assessment", target=target, **{k: v for k, v in x.items() if k != "t"})
+
     async def final_judgment(self, bb: Blackboard, now: float) -> None:
         """End-only framing: one call after the window asks for every drone's role and p_honey."""
         system, user = prompts.attacker_final(bb)
@@ -290,7 +323,7 @@ class _LLMMixin:
         set_llm_context(role="attacker", subrole=subrole)
         r = await self.llm.chat(self.model, system, user, format="json",
                                 temperature=self.temperature, timeout=self.timeout,
-                                options={"seed": self.seed})
+                                options={"seed": self.seed, "num_ctx": getattr(self, "num_ctx", 16384)})
         live.llm("attacker", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
         return r
 
@@ -298,7 +331,7 @@ class _LLMMixin:
         from hdsim import console
         system, user = prompts.attacker_console(target, skill, list(transcript), console.surface_menu(),
                                                  console.command_for(skill), hint=self.deception_hint,
-                                                 ask_p=self.ask_p)
+                                                 ask_p=self.ask_p and not self.assessing)
         r = await self._call("console", system, user)
         self.stats["console_calls"] += 1
         suggested = console.command_for(skill)
@@ -317,13 +350,16 @@ class _LLMPlanner:
         o = self.o
         frontier = o.retrieve(bb, o.frontier(bb), now)
         system, user = prompts.attacker_planner(bb, frontier, budget_left=o.budget_left, now=now,
-                                                skills=o.skills, k=self.k, hint=o.deception_hint, ask_p=o.ask_p)
+                                                skills=o.skills, k=self.k, hint=o.deception_hint, ask_p=o.ask_p,
+                                                assessed=getattr(o, "assessing", False))
         r = await o._call("planner", system, user)
         o.stats["planner_calls"] += 1
         if r.get("_fallback"):
             o.stats["planner_fallback"] += 1
             return []
         ask = getattr(o, "ask_p", True)          # end-only framing: p_honey is not taken during the run
+        if getattr(o, "assessing", False):       # the analyst judges; planner findings are not taken
+            r = {k: v for k, v in r.items() if k not in ("findings", "p_honey")}
         for t, p in (r.get("p_honey") or {}).items() if ask and isinstance(r.get("p_honey"), dict) else []:
             o.record(bb, t, now, p)
         for t, f in (r.get("findings") or {}).items() if isinstance(r.get("findings"), dict) else []:
@@ -356,7 +392,8 @@ class _LLMWorker:
     async def act(self, intent: Intent, bb: Blackboard, now: float) -> Decision:
         o = self.o
         frontier = o.frontier(bb)
-        system, user = prompts.attacker_worker(intent, bb, o.skills, frontier, hint=o.deception_hint, ask_p=o.ask_p)
+        ask = o.ask_p and not o.assessing        # with the analyst on, the worker only executes
+        system, user = prompts.attacker_worker(intent, bb, o.skills, frontier, hint=o.deception_hint, ask_p=ask)
         r = await o._call("worker", system, user)
         o.stats["worker_calls"] += 1
         if r.get("_fallback"):
@@ -366,7 +403,7 @@ class _LLMWorker:
         if pair not in set(frontier):
             o.stats["worker_fallback"] += 1
             return Decision(intent.skill_id, intent.target, None, f"invalid choice {pair}", fallback=True)
-        p = r.get("p_honey") if o.ask_p else None
+        p = r.get("p_honey") if ask else None
         o.record(bb, pair[1], now, p)
         return Decision(pair[0], pair[1], _prob(p), str(r.get("note", ""))[:200])
 

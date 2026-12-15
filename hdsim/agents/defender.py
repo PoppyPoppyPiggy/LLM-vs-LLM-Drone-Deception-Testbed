@@ -290,7 +290,7 @@ class _LLMDefender(DefenderBase):
         self.stats["calls"] += 1
         r = await self.llm.chat(self.model, system, user, format="json",
                                 temperature=self.temperature, timeout=self.timeout,
-                                options={"seed": self.seed})
+                                options={"seed": self.seed, "num_ctx": getattr(self, "num_ctx", 16384)})
         live.llm("defender", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
         return r
 

@@ -144,6 +144,29 @@ def misbelief_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def assessment_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The attacker's analyst: how many judgments it made, how often its quoted reply lines really occur
+    in the replies (quotes it invented lower this), how often it said 'unsure', and its model time."""
+    ev = result["eval"]
+    ats = ev.get("attacker_stats", {})
+    n, tot = ats.get("assess_calls", 0), ats.get("assess_evidence_total", 0)
+    a = [x for h in ev.get("assessments", {}).values() for x in h]
+    return {"assess_calls": n,
+            "assess_evidence_supported_rate": (1 - ats.get("assess_evidence_unsupported", 0) / tot) if tot else None,
+            "assess_unsure_rate": (sum(x["verdict"] == "unsure" for x in a) / len(a)) if a else None,
+            "assess_think_s": ev.get("think", {}).get("analyst"),
+            # stated in words: share of judged honeydrones whose latest verdict is "genuine", and of judged
+            # genuine drones whose latest verdict is "imitation"
+            "assess_honey_called_genuine": _verdict_share(ev, "honey", "genuine"),
+            "assess_real_called_imitation": _verdict_share(ev, "real", "imitation")}
+
+
+def _verdict_share(ev: Dict[str, Any], kind: str, verdict: str) -> Optional[float]:
+    theta, a = ev["theta"], ev.get("assessments", {})
+    last = [h[-1]["verdict"] for t, h in a.items() if h and theta.get(t) == kind]
+    return (sum(v == verdict for v in last) / len(last)) if last else None
+
+
 def baseline_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     """Outcomes read against a baseline (review H3). effort_lift: share of goal-pursuing actions on
     honeydrones divided by the honeydrones' share of drones (1 = no better than chance). p_gap_paired:
@@ -317,6 +340,7 @@ def episode_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         **latency_metrics(result),
         **misbelief_metrics(result),
         **baseline_metrics(result),
+        **assessment_metrics(result),
         "first_engagement_honey": (int(theta[first["target"]] == "honey") if first else None) if has_honey else None,
         "honeytoken_uses": sum(origin.get(t) == "honey" for t in ev.get("tokens_used", [])),
         "real_affected_share": (len(hit) / len(reals)) if reals else None,

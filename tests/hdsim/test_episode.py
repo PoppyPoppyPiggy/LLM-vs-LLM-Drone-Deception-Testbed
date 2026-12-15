@@ -98,6 +98,14 @@ class SingleAttackerParallelTest(unittest.TestCase):
         self.assertEqual({x["worker"] for x in r["trace"]}, {0, 1, 2})
 
 
+class PendingWakeTest(unittest.TestCase):
+    def test_pending_wake_of_a_kind_the_attacker_ignores_does_not_loop(self):
+        # a pending planner wake carried a kind outside the attacker's wake kinds and was retried at a past
+        # time forever (single-LLM attacker, found when the analyst changed reasoning times)
+        r = ep(window=120, atk="atk.single", dfn="def.rule", llm=FakeLLM(), assess="exchange")
+        self.assertTrue(r["trace"])
+
+
 class PlannerFailureTest(unittest.TestCase):
     def test_bad_planner_output_at_start_does_not_stall_episode(self):
         llm = FakeLLM(script=[None, {"intents": "oops"}])      # two broken planner answers first

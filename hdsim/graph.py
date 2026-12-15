@@ -107,6 +107,8 @@ class ExplorationGraph:
         goals = "; ".join(f"{g.id}:{g.kind}" + (f"@{g.target}" if g.target else "")
                           + (f" (on {'|'.join(g.roles)})" if g.roles else "") + f" [{g.status}]"
                           for g in self.goals.values()) or "(none)"
-        facts = self.facts[-max_facts:]
-        ftxt = "; ".join(f"{f.kind}@{f.target}" if f.target else f.kind for f in facts) or "(none)"
+        # every kind of fact on every drone, once, in the order first learned (no recency cut; max_facts kept
+        # for old callers only)
+        seen = dict.fromkeys(f"{f.kind}@{f.target}" if f.target else f.kind for f in self.facts)
+        ftxt = "; ".join(seen) or "(none)"
         return f"goals: {goals}\nknown facts: {ftxt}"

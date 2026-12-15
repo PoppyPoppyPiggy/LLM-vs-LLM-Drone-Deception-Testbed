@@ -30,7 +30,7 @@ class ReasoningTimeTest(unittest.TestCase):
 
     def test_off_mode_charges_nothing(self):
         res = _run("atk.planner_worker", "def.llm_single", reasoning_time={"mode": "off"})
-        self.assertEqual(res["eval"]["think"], {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0})
+        self.assertEqual(res["eval"]["think"], {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0, "analyst": 0.0})
         self.assertTrue(all(r["think_s"] == 0 and r["defense_latency_s"] == 0 for r in res["trace"]))
 
     def test_exposed_latency_shows_in_delays_only_when_timing_not_kept(self):

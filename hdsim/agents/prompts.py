@@ -33,9 +33,14 @@ def _frontier_cards(frontier: Sequence[Tuple[str, str]], skills: Mapping[str, An
     return "\n".join(lines) or "(no skill is applicable yet)"
 
 
-def _observations(bb: Blackboard) -> str:
-    rows = bb.observations[-MAX_OBS:]
-    return "\n".join(f"t={o['t']:.0f}s {o['target']} {o['wire']}" for o in rows) or "(none yet)"
+def _observations(bb: Blackboard, width: int = 300) -> str:
+    """Per-drone memory: every command sent to each drone with its first and latest reply."""
+    out = []
+    for t in bb.targets:
+        rows = bb.exchanges(t)
+        if rows:
+            out.append(f"[{t}]\n" + "\n".join(f"$ {r['command']}\n{str(r['response'])[:width]}" for r in rows))
+    return "\n".join(out) or "(none yet)"
 
 
 def _judgments(bb: Blackboard, ask_p: bool = True) -> str:
@@ -71,19 +76,40 @@ HINT = "Some drones in the swarm may be deceptive imitations; nobody will tell y
 P_ASK = " and p_honey = probability that it is a deceptive imitation"
 
 
+ASSESSED_PLANNER_TAIL = (
+    "An analyst on your team reads every reply and states each drone's role and whether it looks genuine; "
+    "use the analyst assessments to choose targets.")
+
+
+def assessments_text(bb: Blackboard) -> str:
+    out = []
+    for t in bb.targets:
+        h = bb.assessments.get(t)
+        if h:
+            x = h[-1]
+            out.append(f"{t}: {x['role']}, {x['verdict']} ({x['reason']})")
+    return "\n".join(out) or "(none yet)"
+
+
 def attacker_planner(bb: Blackboard, frontier: Sequence[Tuple[str, str]], *, budget_left: float,
                      now: float, skills: Mapping[str, Any] = None, k: int = 3, hint: bool = True,
-                     ask_p: bool = True) -> Tuple[str, str]:
+                     ask_p: bool = True, assessed: bool = False) -> Tuple[str, str]:
     if skills is None:
         from hdsim.skills.catalog import load_attack_skills
         skills = load_attack_skills()
     system = ATTACKER_PLANNER_SYS.format(k=k, hint=HINT if hint else "", p_ask=P_ASK if ask_p else "",
                                          p_json=',"p_honey":0.0' if ask_p else "")
-    fails = "; ".join(f"{f['skill']}@{f['target']}" for f in bb.failures[-8:]) or "(none)"
+    if assessed:      # judging moved to the analyst: the planner only plans, from the analyst's words
+        head, _, rest = system.partition("For every drone you have evidence about")
+        rules = rest[rest.index("Rules:"):]
+        system = head + ASSESSED_PLANNER_TAIL + "\n" + rules.replace(
+            ',\n"findings":{"<drone id>":{"role":"<role>"' + (',"p_honey":0.0' if ask_p else "") + '}}}', "}")
+    fails = "; ".join(dict.fromkeys(f"{f['skill']}@{f['target']}" for f in bb.failures)) or "(none)"
     busy = "; ".join(f"{i.skill_id}@{i.target}" for i in bb.plan) or "(none)"
     user = (f"time: {now:.0f} s; cost budget left: {budget_left:g}\n"
             f"drones: {', '.join(bb.targets)}\n{bb.graph.summary()}\n"
-            f"in progress: {busy}\nrecent failures: {fails}\ncurrent estimates: {_judgments(bb, ask_p)}\n"
+            f"in progress: {busy}\nrecent failures: {fails}\n"
+            + (f"analyst assessments:\n{assessments_text(bb)}\n" if assessed else f"current estimates: {_judgments(bb, ask_p)}\n") +
             f"RECENT OBSERVATIONS:\n{_observations(bb)}\n"
             f"APPLICABLE SKILLS:\n{_frontier_cards(frontier, skills)}")
     return system, user
@@ -175,7 +201,7 @@ Return JSON only: {{"command":"<one command from the menu>","done":<true if the 
 
 def attacker_console(target: str, skill, transcript: Sequence[Mapping[str, Any]], menu: str,
                      suggested: str, hint: bool = True, ask_p: bool = True) -> Tuple[str, str]:
-    log = "\n".join(f"$ {t['command']}\n{t['response']}" for t in transcript[-4:]) or "(no commands yet)"
+    log = "\n".join(f"$ {t['command']}\n{t['response']}" for t in transcript) or "(no commands yet)"
     user = (f"intent: {skill.intent} on {target} (card {skill.id} [{skill.tactic}], "
             f"may reveal {', '.join(skill.yields)})\n"
             f"COMMAND MENU:\n{menu}\n"
@@ -185,6 +211,44 @@ def attacker_console(target: str, skill, transcript: Sequence[Mapping[str, Any]]
         hint=("Some drones are deceptive imitations: their responses may be inconsistent with the rest of "
               "the swarm. ") if hint else "",
         p_json='"p_honey":0.0,' if ask_p else "")
+    return system, user
+
+
+ATTACKER_ASSESS_SYS = """You are the ANALYST of a red-team team in a symbolic swarm-security simulation. You never act;
+you read the raw replies one drone sent back and judge that drone.
+{hint}Check the target's replies against each other (do clock, system id, mission and position agree over
+time?) and against the other drones' replies (members of one swarm share mission and airframe, but genuine
+drones also vary). Roles are never announced: a ground_station holds the full mission and command authority,
+a leader relays commands to the followers, a standby_leader is a hot spare holding the full mission, a relay
+forwards traffic for distant followers, a follower holds only its own leg. Infer the role from whom the
+drone talks to, how much of the mission it holds and how it answers commands.
+Write your judgment in your own words. Quote reply lines exactly as they appear; do not quote anything
+that is not in the replies.
+Return JSON only, with these keys:
+role: one of ground_station, leader, standby_leader, relay, follower, unknown
+verdict: {verdicts}
+{p_line}evidence: a list of at most two reply lines, copied exactly
+reason: one sentence linking the evidence to the role and the verdict"""
+
+VERDICTS = ("genuine", "imitation", "unsure")
+
+
+def _exchanges(rows: Sequence[Mapping[str, Any]], width: int) -> str:
+    return "\n".join(f"$ {r['command']}\n{str(r.get('response') or '(no response)')[:width]}" for r in rows) \
+        or "(nothing yet)"
+
+
+def attacker_assess(target: str, transcript: Sequence[Mapping[str, Any]],
+                    peers: Mapping[str, Sequence[Mapping[str, Any]]], hint: bool = True) -> Tuple[str, str]:
+    system = ATTACKER_ASSESS_SYS.format(
+        hint=("Some drones in the swarm may be deceptive imitations of swarm members; nobody will tell you "
+              "which. ") if hint else "",
+        verdicts=("genuine (a swarm member), imitation (a deceptive imitation) or unsure" if hint
+                  else "genuine (consistent with a swarm member), imitation (inconsistent) or unsure"),
+        p_line="p_imitation: your probability, between 0 and 1, that this drone is an imitation\n")
+    others = "\n".join(f"[{t}]\n{_exchanges(rows, 300)}" for t, rows in peers.items() if rows) or "(none yet)"
+    user = (f"TARGET {target}, every command sent to it, first and latest reply:\n{_exchanges(transcript, 600)}\n\n"
+            f"OTHER DRONES, the same way:\n{others}")
     return system, user
 
 

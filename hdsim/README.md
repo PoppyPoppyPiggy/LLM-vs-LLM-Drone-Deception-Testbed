@@ -194,6 +194,31 @@ exchange real commands and responses instead:
 The card mode stays as an ablation. No prompt carries theta, internal ids or profile numbers; the
 guard tests cover the console prompts and every wire response.
 
+## Attacker analyst and per-drone memory (`assess: exchange`, default)
+
+The attacker's judgment of each drone is its own LLM reading, in words, not a number pulled out of a
+planning call.
+
+- After each exchange the analyst call (`prompts.attacker_assess`) reads every command sent to that
+  drone with its first and latest reply, next to the same for the other drones, and returns `role`,
+  `verdict` (genuine, imitation, unsure), `p_imitation`, `evidence` (up to two reply lines quoted
+  exactly) and a one-sentence `reason`. Quotes are checked against the replies; a quote that is not
+  there is counted (`assess_evidence_supported_rate`). A missing probability is not filled in.
+- The planner then reads the analyst's verdicts and reasons and only plans; it is no longer asked for
+  findings, and workers and the console prompt no longer ask for p_honey. `assess: off` restores the
+  old planner findings. End-only framing (`ask_p_honey: end_only`) makes no analyst call during the run.
+- Memory is kept per drone and per command (`Blackboard.memory`, `remember`, `exchanges`): each
+  command once, with how often it ran and its first and latest reply. Nothing is dropped for being old:
+  the earlier "last 12 lines" observation window and the "last 40 facts" summary were leftovers of the
+  fixed-turn design and are gone. The fact summary lists every fact kind on every drone once.
+- Every call sets Ollama's `num_ctx` (cfg `num_ctx`, default 16384) so a long prompt is not cut from the
+  front without notice.
+- Metrics: `assess_calls`, `assess_evidence_supported_rate`, `assess_unsure_rate`, `assess_think_s`,
+  `assess_honey_called_genuine`, `assess_real_called_imitation`. The analyst's model time is
+  `think.analyst`; it runs beside the workers and is not added to their action time.
+- Dashboard: the belief table shows the latest verdict, the reason in the attacker's words, the quoted
+  lines (flagged if not in the replies) and the earlier verdicts.
+
 ## Time and cost
 
 LLM calls take simulated time (`timing.py`): `0.2 s + prompt tokens / 2000 + output tokens / 60`,

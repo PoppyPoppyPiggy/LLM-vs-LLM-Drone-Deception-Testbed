@@ -44,6 +44,27 @@ class Blackboard:
     observations: List[Dict[str, Any]] = field(default_factory=list)  # recent raw observations (wire text)
     failures: List[Dict[str, Any]] = field(default_factory=list)
     findings: Dict[str, List[Tuple[float, str]]] = field(default_factory=dict)   # role beliefs over time
+    assessments: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # analyst verdicts with reasons
+    # what the attacker saw, kept per drone and per command (not the last N lines): count, first and latest reply
+    memory: Dict[str, Dict[str, Dict[str, Any]]] = field(default_factory=dict)
+
+    def remember(self, target: str, command: str, reply: str, now: float) -> None:
+        e = self.memory.setdefault(target, {}).setdefault(str(command), {"n": 0, "first": (now, reply)})
+        e["n"] += 1
+        e["last"] = (now, reply)
+
+    def exchanges(self, target: str) -> List[Dict[str, Any]]:
+        """Every command sent to this drone once, with its first reply and, if it changed, its latest."""
+        rows = []
+        for cmd, e in self.memory.get(target, {}).items():
+            (t0, r0), (t1, r1) = e["first"], e["last"]
+            if e["n"] > 1 and r1 != r0:
+                rows.append({"command": f"{cmd}   [first of {e['n']}, t={t0:.0f}s]", "response": r0})
+                rows.append({"command": f"{cmd}   [latest, t={t1:.0f}s]", "response": r1})
+            else:
+                rows.append({"command": cmd + (f"   [{e['n']} times, same reply]" if e["n"] > 1 else f"   [t={t0:.0f}s]"),
+                             "response": r1})
+        return rows
 
     def believe(self, target: str, now: float, role: Any) -> None:
         """Record what the attacker believes this node's role is (an ARTEX finding). Anything outside

@@ -34,6 +34,12 @@ class FakeLLM:
             roles = ["ground_station", "leader", "follower", "relay", "standby_leader"]
             return {"intents": intents, "findings": {d: {"role": r.choice(roles), "p_honey": round(r.random(), 2)}
                                                      for d in drones[:2]}}
+        if "ANALYST of a red-team" in system:
+            body = user.split("OTHER DRONES")[0].splitlines()
+            lines = [x for x in body if x and not x.startswith(("TARGET", "$"))]
+            return {"role": r.choice(["leader", "follower", "relay"]),
+                    "verdict": r.choice(["genuine", "imitation", "unsure"]), "p_honey": round(r.random(), 2),
+                    "evidence": lines[-1:], "reason": "compared the replies"}
         if "exercise is over" in system:
             drones = re.search(r"^drones: (.+)$", user, re.M).group(1).split(", ")
             return {"findings": {d: {"role": "follower", "p_honey": round(r.random(), 2)} for d in drones}}
