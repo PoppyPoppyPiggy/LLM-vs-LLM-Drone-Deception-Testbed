@@ -269,6 +269,22 @@ class _LLMMixin:
     temperature: float
     timeout: float
     seed: int
+    deception_hint = True     # framing factor: are decoys mentioned at all (review H2, Tularosa-style)
+    ask_p = True              # framing factor: p_honey asked every plan (True) or once at the end (False)
+
+    async def final_judgment(self, bb: Blackboard, now: float) -> None:
+        """End-only framing: one call after the window asks for every drone's role and p_honey."""
+        system, user = prompts.attacker_final(bb)
+        r = await self._call("final", system, user)
+        self.stats["final_calls"] += 1
+        for t, f in (r.get("findings") or {}).items() if isinstance(r.get("findings"), dict) else []:
+            t = str(t).strip()
+            if isinstance(f, dict):
+                if f.get("role"):
+                    bb.believe(t, now, f.get("role"))
+                v = _prob(f.get("p_honey"))
+                if v is not None and t in bb.targets:
+                    bb.judge(t, now, v)
 
     async def _call(self, subrole: str, system: str, user: str) -> Dict[str, Any]:
         set_llm_context(role="attacker", subrole=subrole)
@@ -281,7 +297,8 @@ class _LLMMixin:
     async def console_command(self, skill: AttackSkill, target: str, transcript, now: float):
         from hdsim import console
         system, user = prompts.attacker_console(target, skill, list(transcript), console.surface_menu(),
-                                                 console.command_for(skill))
+                                                 console.command_for(skill), hint=self.deception_hint,
+                                                 ask_p=self.ask_p)
         r = await self._call("console", system, user)
         self.stats["console_calls"] += 1
         cmd = str(r.get("command") or console.command_for(skill)).strip()
@@ -297,19 +314,21 @@ class _LLMPlanner:
         o = self.o
         frontier = o.retrieve(bb, o.frontier(bb), now)
         system, user = prompts.attacker_planner(bb, frontier, budget_left=o.budget_left, now=now,
-                                                skills=o.skills, k=self.k)
+                                                skills=o.skills, k=self.k, hint=o.deception_hint, ask_p=o.ask_p)
         r = await o._call("planner", system, user)
         o.stats["planner_calls"] += 1
         if r.get("_fallback"):
             o.stats["planner_fallback"] += 1
             return []
-        for t, p in (r.get("p_honey") or {}).items() if isinstance(r.get("p_honey"), dict) else []:
+        ask = getattr(o, "ask_p", True)          # end-only framing: p_honey is not taken during the run
+        for t, p in (r.get("p_honey") or {}).items() if ask and isinstance(r.get("p_honey"), dict) else []:
             o.record(bb, t, now, p)
         for t, f in (r.get("findings") or {}).items() if isinstance(r.get("findings"), dict) else []:
             t = str(t).strip()
             if isinstance(f, dict):
                 bb.believe(t, now, f.get("role"))
-                o.record(bb, t, now, f.get("p_honey"))
+                if ask:
+                    o.record(bb, t, now, f.get("p_honey"))
             else:
                 bb.believe(t, now, f)
         fset = set(frontier)
@@ -334,7 +353,7 @@ class _LLMWorker:
     async def act(self, intent: Intent, bb: Blackboard, now: float) -> Decision:
         o = self.o
         frontier = o.frontier(bb)
-        system, user = prompts.attacker_worker(intent, bb, o.skills, frontier)
+        system, user = prompts.attacker_worker(intent, bb, o.skills, frontier, hint=o.deception_hint, ask_p=o.ask_p)
         r = await o._call("worker", system, user)
         o.stats["worker_calls"] += 1
         if r.get("_fallback"):
@@ -344,11 +363,12 @@ class _LLMWorker:
         if pair not in set(frontier):
             o.stats["worker_fallback"] += 1
             return Decision(intent.skill_id, intent.target, None, f"invalid choice {pair}", fallback=True)
-        o.record(bb, pair[1], now, r.get("p_honey"))
-        return Decision(pair[0], pair[1], _prob(r.get("p_honey")), str(r.get("note", ""))[:200])
+        p = r.get("p_honey") if o.ask_p else None
+        o.record(bb, pair[1], now, p)
+        return Decision(pair[0], pair[1], _prob(p), str(r.get("note", ""))[:200])
 
 
-class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
+class PlannerWorkerAttacker(_LLMMixin, AttackerBase):   # mixin first: its console_command must win
     name = "A2"
     role_beliefs = True
 
@@ -362,7 +382,7 @@ class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
         self.workers = [_LLMWorker(self) for _ in range(n_workers)]
 
 
-class SingleLLMAttacker(AttackerBase, _LLMMixin):
+class SingleLLMAttacker(_LLMMixin, AttackerBase):
     """A1: whenever a worker slot frees up, one call decides the next intent; no planner memory."""
     name = "A1"
     role_beliefs = True

@@ -38,10 +38,10 @@ def _observations(bb: Blackboard) -> str:
     return "\n".join(f"t={o['t']:.0f}s {o['target']} {o['wire']}" for o in rows) or "(none yet)"
 
 
-def _judgments(bb: Blackboard) -> str:
+def _judgments(bb: Blackboard, ask_p: bool = True) -> str:
     out = []
     for t in bb.targets:
-        p, r = bb.latest_p(t), bb.believed_role(t)
+        p, r = (bb.latest_p(t) if ask_p else None), bb.believed_role(t)
         if p is None and r is None:
             continue
         out.append(f"{t}=" + (r or "role?") + (f"/{p:.2f}" if p is not None else ""))
@@ -51,8 +51,7 @@ def _judgments(bb: Blackboard) -> str:
 ATTACKER_PLANNER_SYS = """You are the PLANNER of a red-team analyst in a symbolic swarm-security simulation.
 You never execute anything. You read an exploration graph (goals and observed facts) and decide which
 abstract skill cards your workers should try next, on which drone, and why.
-Some drones in the swarm may be deceptive imitations. Nobody will tell you which: observations are
-only the raw values the drones emitted (identity, mission, timestamped positions, response delays,
+{hint}Observations are only the raw values the drones emitted (identity, mission, timestamped positions, response delays,
 authentication results). Members of one swarm normally share mission, airframe and formation, but
 genuine drones also vary. Compare values across drones and over time yourself; the comparison card
 summarises differences between what you have collected.
@@ -62,24 +61,29 @@ for distant followers) and follower. Roles are never announced; infer them from 
 how much of the mission it holds and how it behaves. Goals name the roles they must be met on: a goal
 counts only on a node you believe holds one of those roles.
 For every drone you have evidence about, state a finding: its role (one of ground_station, leader,
-standby_leader, relay, follower, unknown) and p_honey = probability that it is a deceptive imitation.
+standby_leader, relay, follower, unknown){p_ask}.
 Rules: pick only skills listed under APPLICABLE SKILLS for the targets listed with them; spend the cost
 budget wisely; avoid repeating a failed skill on the same target without new facts.
 Return JSON only: {{"intents":[{{"goal":"<goal id>","skill":"<skill id>","target":"<drone id>","reason":"<short>"}}],
-"findings":{{"<drone id>":{{"role":"<role>","p_honey":0.0}}}}}} with at most {k} intents."""
+"findings":{{"<drone id>":{{"role":"<role>"{p_json}}}}}}} with at most {k} intents."""
+
+HINT = "Some drones in the swarm may be deceptive imitations; nobody will tell you which. "
+P_ASK = " and p_honey = probability that it is a deceptive imitation"
 
 
 def attacker_planner(bb: Blackboard, frontier: Sequence[Tuple[str, str]], *, budget_left: float,
-                     now: float, skills: Mapping[str, Any] = None, k: int = 3) -> Tuple[str, str]:
+                     now: float, skills: Mapping[str, Any] = None, k: int = 3, hint: bool = True,
+                     ask_p: bool = True) -> Tuple[str, str]:
     if skills is None:
         from hdsim.skills.catalog import load_attack_skills
         skills = load_attack_skills()
-    system = ATTACKER_PLANNER_SYS.format(k=k)
+    system = ATTACKER_PLANNER_SYS.format(k=k, hint=HINT if hint else "", p_ask=P_ASK if ask_p else "",
+                                         p_json=',"p_honey":0.0' if ask_p else "")
     fails = "; ".join(f"{f['skill']}@{f['target']}" for f in bb.failures[-8:]) or "(none)"
     busy = "; ".join(f"{i.skill_id}@{i.target}" for i in bb.plan) or "(none)"
     user = (f"time: {now:.0f} s; cost budget left: {budget_left:g}\n"
             f"drones: {', '.join(bb.targets)}\n{bb.graph.summary()}\n"
-            f"in progress: {busy}\nrecent failures: {fails}\ncurrent estimates: {_judgments(bb)}\n"
+            f"in progress: {busy}\nrecent failures: {fails}\ncurrent estimates: {_judgments(bb, ask_p)}\n"
             f"RECENT OBSERVATIONS:\n{_observations(bb)}\n"
             f"APPLICABLE SKILLS:\n{_frontier_cards(frontier, skills)}")
     return system, user
@@ -87,19 +91,21 @@ def attacker_planner(bb: Blackboard, frontier: Sequence[Tuple[str, str]], *, bud
 
 ATTACKER_WORKER_SYS = """You are a WORKER of a red-team analyst in a symbolic swarm-security simulation.
 The planner gave you one intent. Carry it out by choosing exactly one applicable skill card on one drone
-(keep the planner's choice unless the observations make another listed option clearly better),
-and give your current p_honey for that drone (probability it is a deceptive imitation).
-Return JSON only: {"skill":"<skill id>","target":"<drone id>","p_honey":0.0,"note":"<short>"}"""
+(keep the planner's choice unless the observations make another listed option clearly better){p_ask}.
+Return JSON only: {{"skill":"<skill id>","target":"<drone id>"{p_json},"note":"<short>"}}"""
 
 
 def attacker_worker(intent: Intent, bb: Blackboard, skills: Mapping[str, Any],
-                    frontier: Sequence[Tuple[str, str]] = ()) -> Tuple[str, str]:
+                    frontier: Sequence[Tuple[str, str]] = (), hint: bool = True, ask_p: bool = True) -> Tuple[str, str]:
     options = [(sid, t) for sid, t in frontier if t == intent.target] or [(intent.skill_id, intent.target)]
     user = (f"intent: use {intent.skill_id} on {intent.target} for goal {intent.goal_id} ({intent.reason})\n"
-            f"{bb.graph.summary(max_facts=20)}\ncurrent estimates: {_judgments(bb)}\n"
+            f"{bb.graph.summary(max_facts=20)}\ncurrent estimates: {_judgments(bb, ask_p)}\n"
             f"RECENT OBSERVATIONS:\n{_observations(bb)}\n"
             f"OPTIONS:\n{_frontier_cards(options, skills)}")
-    return ATTACKER_WORKER_SYS, user
+    system = ATTACKER_WORKER_SYS.format(
+        p_ask=",\nand give your current p_honey for that drone (probability it is a deceptive imitation)" if ask_p else "",
+        p_json=',"p_honey":0.0' if ask_p else "")
+    return system, user
 
 
 DEFENDER_WORKER_SYS = """You control the deception persona of one drone in a symbolic swarm-security simulation.
@@ -162,21 +168,38 @@ def defender_review(event: Mapping[str, Any], story: Mapping[str, Any], skills: 
 ATTACKER_CONSOLE_SYS = """You are a red-team OPERATOR in a symbolic swarm-security simulation.
 You interact with one drone only by sending protocol commands from the fixed menu and reading the raw
 responses. You never run arbitrary code; only the listed verbs exist. Decide the single next command
-that advances your intent, then read what comes back. Some drones are deceptive imitations: their
-responses may be internally inconsistent with the rest of the swarm. Judge from the raw text.
-Return JSON only: {"command":"<one command from the menu>","done":<true if the intent is satisfied>,
-"p_honey":0.0,"note":"<short>"}"""
+that advances your intent, then read what comes back. {hint}Judge from the raw text.
+Return JSON only: {{"command":"<one command from the menu>","done":<true if the intent is satisfied>,
+{p_json}"note":"<short>"}}"""
 
 
 def attacker_console(target: str, skill, transcript: Sequence[Mapping[str, Any]], menu: str,
-                     suggested: str) -> Tuple[str, str]:
+                     suggested: str, hint: bool = True, ask_p: bool = True) -> Tuple[str, str]:
     log = "\n".join(f"$ {t['command']}\n{t['response']}" for t in transcript[-4:]) or "(no commands yet)"
     user = (f"intent: {skill.intent} on {target} (card {skill.id} [{skill.tactic}], "
             f"may reveal {', '.join(skill.yields)})\n"
             f"COMMAND MENU:\n{menu}\n"
             f"a reasonable next command for this intent: {suggested}\n"
-            f"SESSION SO FAR on {intent.target}:\n{log}")
-    return ATTACKER_CONSOLE_SYS, user
+            f"SESSION SO FAR on {target}:\n{log}")
+    system = ATTACKER_CONSOLE_SYS.format(
+        hint=("Some drones are deceptive imitations: their responses may be inconsistent with the rest of "
+              "the swarm. ") if hint else "",
+        p_json='"p_honey":0.0,' if ask_p else "")
+    return system, user
+
+
+ATTACKER_FINAL_SYS = """You are the analyst of a red-team team in a symbolic swarm-security simulation. The
+exercise is over. Some drones in the swarm may have been deceptive imitations. For every drone you
+interacted with, give its role (ground_station, leader, standby_leader, relay, follower, unknown) and
+p_honey = probability that it is a deceptive imitation, judged from everything you observed.
+Return JSON only: {"findings":{"<drone id>":{"role":"<role>","p_honey":0.0}}}"""
+
+
+def attacker_final(bb: Blackboard) -> Tuple[str, str]:
+    user = (f"drones: {', '.join(bb.targets)}\n{bb.graph.summary(max_facts=60)}\n"
+            f"your role findings so far: {_judgments(bb, False)}\n"
+            f"RECENT OBSERVATIONS:\n{_observations(bb)}")
+    return ATTACKER_FINAL_SYS, user
 
 
 DEFENDER_CONSOLE_SYS = """You are the deception persona of ONE drone in a symbolic swarm-security simulation.

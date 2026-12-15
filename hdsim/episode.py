@@ -97,6 +97,9 @@ class _Episode:
         self.sink = sink
         if sink is not None:
             sink.clock = lambda: self.k.now
+        if hasattr(attacker, "deception_hint"):     # framing factors (review H2)
+            attacker.deception_hint = bool(self.cfg.get("deception_hint", True))
+            attacker.ask_p = str(self.cfg.get("ask_p_honey", "every_plan")) != "end_only"
         import hdsim.console as _console
         _console.ACCEPT_P = float(self.cfg.get("accept_p", 0.12))     # set every episode: no carry-over
         if hasattr(defender, "console_prompt"):
@@ -413,6 +416,8 @@ class _Episode:
         if self.end_reason is None:
             self._end("window")
             self.k.now = min(self.k.now, float(self.cfg["window_s"]))
+        if getattr(self.atk, "ask_p", True) is False and hasattr(self.atk, "final_judgment"):
+            await self.atk.final_judgment(self.bb, self.k.now)   # end-only framing: asked once, after the window
         self.cancel_inflight()
         live.emit("end", reason=self.end_reason, spent=self.spent, think=dict(self.think))
 
