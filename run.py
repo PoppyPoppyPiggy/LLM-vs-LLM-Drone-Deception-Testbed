@@ -13,7 +13,7 @@ from pathlib import Path
 import yaml
 from fanet.network import Fanet
 from fanet.nodes import NodeType
-from core.llm_client import (LLMClient, set_llm_context, set_deterministic, reset_calls, get_calls,
+from core.llm_client import (LLMClient, set_llm_context, set_deterministic, set_think, reset_calls, get_calls,
                              open_io_log, close_io_log)
 from core.knowledge import (PromptOnly, make_knowledge, open_retrieval_log, close_retrieval_log,
                             set_blind_retrieval)
@@ -197,6 +197,8 @@ def main():
     ap.add_argument("--model-deceiver", default=None)
     ap.add_argument("--ollama-url", default=None,
                     help="Ollama base URL for chat and embeddings (default: config, or $TIIS_OLLAMA_URL)")
+    ap.add_argument("--think", default=None, choices=["default", "on", "off"],
+                    help="reasoning output for models that support it (default: server default, field not sent)")
     ap.add_argument("--io-log", action="store_true", help="write every prompt/response to llm_io.jsonl")
     ap.add_argument("--deception", default=None,
                     choices=["none", "visible", "concealed", "on", "off"],
@@ -280,6 +282,9 @@ def main():
     if url:                                   # recorded in config_used.yaml; no effect on conditions
         cfg["models"]["ollama_url"] = url
         cfg["models"]["embed_url"] = url
+    if a.think is not None:
+        cfg["models"]["think"] = a.think
+    set_think({"on": True, "off": False}.get(cfg["models"].get("think", "default")))
     if a.model_observer:
         cfg["models"]["roles"]["observer"] = a.model_observer
     if a.model_deceiver:

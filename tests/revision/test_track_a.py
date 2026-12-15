@@ -270,3 +270,17 @@ class OfflineScripts(unittest.TestCase):
             leak_check.main([])
         self.assertIn("optimal skills", buf.getvalue())
         self.assertIn("blind=True: `Retrieved references:`", buf.getvalue())
+
+
+class ThinkAndAuroc(unittest.TestCase):
+    def test_think_field_only_when_set(self):
+        from core import llm_client
+        llm_client.set_think(None); self.assertIsNone(llm_client._THINK["mode"])
+        llm_client.set_think(False); self.assertIs(llm_client._THINK["mode"], False)
+        llm_client.set_think(None)
+
+    def test_attacker_auroc(self):
+        sys.path.insert(0, str(ROOT / "revision"))
+        import analyze
+        self.assertEqual(analyze.auroc([0.9, 0.8], [0.1, 0.2]), 1.0)
+        self.assertEqual(analyze.auroc([0.5], [0.5]), 0.5)

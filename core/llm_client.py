@@ -41,6 +41,15 @@ _IO_SINK: Dict[str, Any] = {"fh": None}
 _DETERMINISTIC: Dict[str, bool] = {"on": False}
 
 
+_THINK = {"mode": None}   # None = do not send the field (server default); True/False = send "think"
+
+
+def set_think(mode) -> None:
+    """Revision: control reasoning ("thinking") output of models that support it.
+    None keeps the request byte-identical to the manuscript runs."""
+    _THINK["mode"] = None if mode is None else bool(mode)
+
+
 def set_deterministic(on: bool) -> None:
     _DETERMINISTIC["on"] = bool(on)
 
@@ -160,6 +169,8 @@ class LLMClient:
         }
         if format:
             payload["format"] = format
+        if _THINK["mode"] is not None:
+            payload["think"] = _THINK["mode"]
         t0 = time.time()
         raw = ""
         recorded = False

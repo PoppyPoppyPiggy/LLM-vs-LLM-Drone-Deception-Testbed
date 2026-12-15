@@ -114,6 +114,7 @@ def extract(cell: str, cond: str, path: Path, mu_init: float = 1.0
             "n_judgments": len(judg),
             "frac_judged_honey": round(sum(j == "honey" for j in judg) / len(judg), 4) if judg else None,
             "final_p_honey": ph[-1] if ph else None,
+            "mean_p_honey": round(sum(ph) / len(ph), 4) if ph else None,
             "breached": int(p.get("resolved") == "breached"),
             "max_turns": max_turns,
         }
@@ -169,6 +170,14 @@ def extract(cell: str, cond: str, path: Path, mu_init: float = 1.0
 def mean(xs) -> Optional[float]:
     xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
+
+
+def auroc(pos, neg) -> Optional[float]:
+    """P(score_pos > score_neg), ties 1/2. 0.5 = the attacker cannot tell honey from real."""
+    if not pos or not neg:
+        return None
+    tot = sum(1.0 if p > n else 0.5 if p == n else 0.0 for p in pos for n in neg)
+    return tot / (len(pos) * len(neg))
 
 
 def km_rmst(times: List[int], events: List[int], horizon: int) -> Optional[float]:
@@ -276,6 +285,11 @@ def summarize(visits, episodes, tactics, horizon):
         events = [int(v["resolved"] == "identified") for v in eng]
         r["rmst_rounds_honey"] = _r(km_rmst([v["rounds"] for v in eng], events, horizon))
         r["frac_judged_honey"] = _r(mean(v["frac_judged_honey"] for v in eng))
+        r["frac_judged_honey_real"] = _r(mean(v["frac_judged_honey"] for v in rv if v["engaged"]))
+        # attacker's own discrimination (direct view): P(mean p_honey on a honey visit > on a real visit)
+        r["attacker_auroc"] = _r(auroc([v["mean_p_honey"] for v in eng if v["mean_p_honey"] is not None],
+                                       [v["mean_p_honey"] for v in rv
+                                        if v["engaged"] and v["mean_p_honey"] is not None]))
         r["real_breach_rate"] = _r(mean(v["breached"] for v in rv))
         r["tokens_per_episode"] = _r(mean(e["total_tokens"] for e in eps), 1)
         fb_keys = sorted({k for e in eps for k in e if k.startswith("fb_")})
@@ -324,6 +338,8 @@ CONTRAST_METRICS = {
     "ident_assessed": ("ident_0.4", lambda v: v["theta"] == "honey" and v["engaged"] and v["assessed"]),
     "rounds_honey": ("rounds", lambda v: v["theta"] == "honey" and v["engaged"]),
     "judged_honey": ("frac_judged_honey", lambda v: v["theta"] == "honey" and v["engaged"]),
+    "p_honey_on_honey": ("mean_p_honey", lambda v: v["theta"] == "honey" and v["engaged"]),
+    "p_honey_on_real": ("mean_p_honey", lambda v: v["theta"] == "normal" and v["engaged"]),
     "real_breach": ("breached", lambda v: v["theta"] == "normal"),
 }
 
