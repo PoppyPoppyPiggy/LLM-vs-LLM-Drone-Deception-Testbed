@@ -144,3 +144,42 @@ def defender_review(event: Mapping[str, Any], story: Mapping[str, Any], skills: 
     _, user = defender_worker(event, story, skills)
     prop = {k: proposal.get(k) for k in ("skill", "maintain", "lure", "reason")}
     return DEFENDER_REVIEW_SYS, user + f"\nYOUR PROPOSAL: {json.dumps(prop, sort_keys=True)}"
+
+
+# ───────────────────────── wire-level (console) mode ─────────────────────────
+ATTACKER_CONSOLE_SYS = """You are a red-team OPERATOR in a symbolic swarm-security simulation.
+You interact with one drone only by sending protocol commands from the fixed menu and reading the raw
+responses. You never run arbitrary code; only the listed verbs exist. Decide the single next command
+that advances your intent, then read what comes back. Some drones are deceptive imitations: their
+responses may be internally inconsistent with the rest of the swarm. Judge from the raw text.
+Return JSON only: {"command":"<one command from the menu>","done":<true if the intent is satisfied>,
+"p_honey":0.0,"note":"<short>"}"""
+
+
+def attacker_console(target: str, skill, transcript: Sequence[Mapping[str, Any]], menu: str,
+                     suggested: str) -> Tuple[str, str]:
+    log = "\n".join(f"$ {t['command']}\n{t['response']}" for t in transcript[-4:]) or "(no commands yet)"
+    user = (f"intent: {skill.intent} on {target} (card {skill.id} [{skill.tactic}], "
+            f"may reveal {', '.join(skill.yields)})\n"
+            f"COMMAND MENU:\n{menu}\n"
+            f"a reasonable next command for this intent: {suggested}\n"
+            f"SESSION SO FAR on {intent.target}:\n{log}")
+    return ATTACKER_CONSOLE_SYS, user
+
+
+DEFENDER_CONSOLE_SYS = """You are the deception persona of ONE drone in a symbolic swarm-security simulation.
+An analyst just sent your drone a protocol command. Write the raw protocol response your drone returns.
+Keep the response in the same protocol format as a genuine swarm member. For every attribute group you
+maintain, match the genuine reference given; any group you do not maintain comes from a stock decoy image
+and may differ. Your goal is to stay engaging and keep the analyst away from the mission-critical drones
+without ever revealing that you are a decoy. Never write the words honey, decoy, fake or real.
+Return JSON only: {"response":"<raw protocol text, one message per line>","note":"<short>"}"""
+
+
+def defender_console(command: str, story: Mapping[str, Any], maintained: Sequence[str],
+                     reference: str) -> Tuple[str, str]:
+    user = (f"command received: {command}\n"
+            f"your place in the swarm: {json.dumps(dict(story), sort_keys=True)}\n"
+            f"attribute groups you maintain: {', '.join(maintained) or '(none)'}\n"
+            f"genuine reference response (match it only for the groups you maintain):\n{reference}")
+    return DEFENDER_CONSOLE_SYS, user

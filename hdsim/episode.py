@@ -21,7 +21,7 @@ from hdsim.analysis import features, oddness
 from hdsim.graph import ExplorationGraph, Fact, Intent
 from hdsim.invariants import InvariantState
 from hdsim.kernel import Kernel
-from hdsim.observe import CRED_KINDS, Defense, Observation, _center, _slot_pos, execute
+from hdsim.observe import CRED_KINDS, Defense, Observation, _Emitter, _center, _slot_pos, execute
 from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
@@ -73,6 +73,7 @@ class _Episode:
         self.inv = {n.id: InvariantState() for n in self.world.all_nodes()}
         self.exposed: Dict[str, Dict[str, Any]] = {}     # decoy asset opaque -> how it was exposed
         self.breadcrumb_facts: List[int] = []           # event ids of facts that point into the decoy network
+        self._wire_hist: Dict[str, List[Dict[str, Any]]] = {}   # per-drone console transcript (wire mode)
         self.eids = itertools.count(1)
         self.trace: List[Dict[str, Any]] = []
         self.queue: List[Intent] = []
@@ -209,8 +210,13 @@ class _Episode:
         token = None if skill.local else self._token_for(skill, target)
         if token:
             self.tokens_used.append(token)
-        obs: Observation = execute(skill, node, self.world, self.bb.graph, defense, self.k.rng,
-                                   token=token, inv=self.inv[node.id], now=now)
+        command = response = None
+        if self.cfg.get("io") == "wire" and not skill.local:
+            obs, wlat, command, response = await self._wire_exchange(skill, node, defense, now)
+            latency += wlat
+        else:
+            obs = execute(skill, node, self.world, self.bb.graph, defense, self.k.rng,
+                          token=token, inv=self.inv[node.id], now=now)
         new_facts = []
         for kind, tgt, value in obs.facts:
             f = Fact(kind, tgt, value, next(self.eids))
@@ -219,7 +225,39 @@ class _Episode:
                 self.honey_facts.append(f.event_id)
             if node.theta == "honey" and kind in CRED_KINDS:
                 self.dfn.on_credential(node, value)
-        return {"obs": obs, "facts": new_facts, "defense": dlog, "latency_s": latency}
+        return {"obs": obs, "facts": new_facts, "defense": dlog, "latency_s": latency,
+                "command": command, "response": response}
+
+    async def _wire_exchange(self, skill, node, defense, now):
+        """Wire mode: the attacker issues protocol commands and reads raw responses; a honeydrone's
+        responses are written by the defender (LLM) and validated, a genuine drone's by the emulator.
+        Facts come only from claims the response text supports (console.wire_facts)."""
+        from hdsim.console import parse_command, render_response, wire_facts
+        if not all(self.bb.graph.known(k, node.opaque) for k in skill.requires if k not in CRED_KINDS):
+            return Observation(False, [], "no prerequisite met"), 0.0, None, None
+        hist = self._wire_hist.setdefault(node.opaque, [])
+        facts: List[Tuple[str, Optional[str], str]] = []
+        wire = command = response = None
+        total_lat = 0.0
+        for _ in range(int(self.cfg.get("max_commands", 3))):
+            cmd_text, done = await self.atk.console_command(skill, node.opaque, hist, now)
+            c = parse_command(cmd_text)
+            em = _Emitter(node, self.world, defense, self.inv[node.id], self.k.rng, now)
+            if node.theta == "honey" and defense is not None and defense.skill_id is not None:
+                text, lat = await self.dfn.write_response(node, c, defense, em, self.world, self.k.rng)
+            else:
+                text, lat = render_response(c, node, em, self.world, self.k.rng), 0.0
+            total_lat += lat
+            command, response = c.raw, text
+            hist.append({"command": c.raw, "response": text})
+            line = text.splitlines()[0] if text else "(no response)"
+            wire = f"$ {c.raw} -> {line}"
+            got = [(k, node.opaque if t == "TARGET" else t, line) for k, t, v in wire_facts(c, text, skill.yields)]
+            have = {k for k, _, _ in facts}
+            facts.extend((k, t, v) for k, t, v in got if k not in have)
+            if done or got:
+                break
+        return Observation(bool(facts), facts, wire or "(no command)"), total_lat, command, response
 
     def _book(self, target: str, obs: Observation, facts: List[Fact]) -> None:
         now = self.k.now
@@ -287,11 +325,13 @@ class _Episode:
             if not obs.success:
                 self.bb.failures.append({"skill": p["skill"], "target": d.target})
             row.update(success=obs.success, facts=[[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
-                       wire=obs.wire, defense=res["defense"])
+                       wire=obs.wire, defense=res["defense"],
+                       command=res.get("command"), response=res.get("response"))
         self.trace.append(row)
         live.emit("obs", worker=w, intent=intent.id, skill=p["skill"], target=d.target,
                   success=row["success"], wire=row["wire"], facts=row["facts"],
-                  t_start=row["t_start"], defense_latency_s=row["defense_latency_s"])
+                  t_start=row["t_start"], defense_latency_s=row["defense_latency_s"],
+                  command=row.get("command"), response=row.get("response"))
         if new:
             self._goals()
         self.idle.append(w)

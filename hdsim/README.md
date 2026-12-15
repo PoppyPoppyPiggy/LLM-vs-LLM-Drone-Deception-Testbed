@@ -140,6 +140,30 @@ on decoy assets as diverted. Exposure is off in legacy mode, which visits a fixe
 network" box (actual view always, attacker's view after exposure) and the attack-path view puts it
 in the decoy band with the fake goal.
 
+## Wire-level interaction (`io: wire`)
+
+Spec: `docs/superpowers/specs/2026-12-15-wire-level-interaction-design.md`.
+
+By default (`io: card`) an LLM picks a card and the reply is a rule-made fact. In `io: wire` the LLMs
+exchange real commands and responses instead:
+
+- The attacker worker writes one protocol command at a time from a closed grammar (`hdsim/console.py`:
+  radio, mavlink, shell, http — no payload slot, no shell pipeline), reads the raw response and issues
+  up to `max_commands` (default 3) per intent.
+- A genuine drone or the ground station answers from the emulator (`render_response`), built from the
+  same `_Emitter` the card layer uses, so values are as checkable as before and label-free.
+- A honeydrone's response is written by the defender: an LLM defender writes it itself
+  (`write_response`), validated by the same protocol parser; malformed or empty text falls back to the
+  stock decoy emulator, which is detectable. A honeydrone that keeps the `consequence` group plays a
+  control command out (ACCEPTED), like a countered card.
+- A fact enters the exploration graph only when the response text supports its kind (`extract_claims`,
+  `wire_facts`), so a claim with no wire evidence does not advance the attacker.
+- A honeydrone's reply time is its model's real generation time (`perf_counter`), unless the timing
+  group is kept. Wire metrics: `commands`, `commands_dry_rate`, `defender_malformed_rate`.
+
+The card mode stays as an ablation. No prompt carries theta, internal ids or profile numbers; the
+guard tests cover the console prompts and every wire response.
+
 ## Time and cost
 
 LLM calls take simulated time (`timing.py`): `0.2 s + prompt tokens / 2000 + output tokens / 60`,

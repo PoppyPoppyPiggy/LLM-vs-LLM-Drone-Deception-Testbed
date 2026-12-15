@@ -144,11 +144,11 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
         cmd = c.fields.get("command", "")
         if cmd == _ARM_CMD:
             want = c.fields.get("param1", "0") == "1"
-            ok = want and _accepts(node, world, "arm", rng)
+            ok = want and _accepts(em, rng)
             return f"COMMAND_ACK {_kv({'command': cmd, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_FAILED'})}"
         if cmd == _MODE_CMD:
             mode = _MODE_OF.get(c.fields.get("param1", ""), "UNKNOWN")
-            ok = _accepts(node, world, "mode", rng)
+            ok = _accepts(em, rng)
             return f"COMMAND_ACK {_kv({'command': cmd, 'mode': mode, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_DENIED'})}"
         return f"COMMAND_ACK {_kv({'command': cmd or 'UNKNOWN', 'result': 'MAV_RESULT_UNSUPPORTED'})}"
     return "error: unsupported mavlink verb"
@@ -196,11 +196,15 @@ def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:
     return ident["sysid"] if default == "sysid" else default
 
 
-def _accepts(node: Node, world: World, kind: str, rng: random.Random) -> bool:
-    """Whether a control command lands. For a real drone this is its hardening profile; the mapping is
-    the same probability the card layer uses, so the wire does not make real drones easier to take."""
-    base = 0.12 if node.theta == "real" else 0.0
-    return rng.random() < base
+def _accepts(em: _Emitter, rng: random.Random) -> bool:
+    """Whether a control command lands. A real drone accepts only at its (low) hardening rate. A
+    honeydrone that keeps the `consequence` group plays the command out to stay engaging (like a
+    countered card in the card layer); a honeydrone that does not keep it answers like a stock image."""
+    if em.n.theta == "real":
+        return rng.random() < 0.12
+    if em.honey and em.keeps("consequence"):
+        return rng.random() < 0.9
+    return rng.random() < 0.1
 
 
 # ───────────────────────── claim support ─────────────────────────
@@ -211,19 +215,19 @@ def extract_claims(c: Command, text: str) -> List[str]:
     if "PARAM_VALUE" in t:
         kinds.append("params")
     if "AUTOPILOT_VERSION" in t or "HEARTBEAT" in t:
-        kinds.append("mavlink_version")
+        kinds += ["mavlink_version", "mavlink_endpoint"]
     if "GLOBAL_POSITION_INT" in t:
         kinds += ["telemetry_series", "telemetry_stream"]
     if "MISSION_COUNT" in t:
         kinds.append("mission")
     if re.search(r"COMMAND_ACK.*MAV_RESULT_ACCEPTED", t) and c.fields.get("command") in (_ARM_CMD, _MODE_CMD):
         kinds.append("c2_control")
-    if "BSS " in t:
-        kinds.append("wifi_access")
+    if "BSS " in t:                               # a scan reveals the radio environment (presence kinds)
+        kinds += ["wifi_access", "rf_presence", "drone_located", "gcs_located"]
     if re.search(r"ASSOC.*connected", t):
         kinds.append("wifi_psk")
     if "TRAFFIC" in t:
-        kinds.append("client_traffic")
+        kinds += ["client_traffic", "telemetry_stream"]
     if "uid=" in t or "companion OS" in t.lower() or re.search(r"\d+ CMD", t):
         kinds.append("companion_shell")
     if "/mavros" in t or ".service" in t:
@@ -232,8 +236,8 @@ def extract_claims(c: Command, text: str) -> List[str]:
         kinds.append("web_creds")
     if "video/h264" in t or "stream live" in t:
         kinds.append("video_stream")
-    if "firmware" in t.lower() and ("200 OK" in t or "AUTOPILOT_VERSION" in t):
-        kinds.append("firmware_image")
+    if "200 OK" in t and "firmware" in t.lower():
+        kinds += ["companion_found", "firmware_image"]
     return kinds
 
 
@@ -259,3 +263,40 @@ def surface_menu() -> str:
 def _clip(s: str, n: int = 160) -> str:
     s = s.replace("\n", " ")
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+# the canonical command for a card's primary goal: the scripted attacker issues it, and an LLM worker
+# may follow it or write its own. One verb per fact kind; nothing here is an exploit payload.
+_CMD_FOR_KIND = {
+    "params": "mav PARAM_REQUEST_LIST",
+    "mission": "mav MISSION_REQUEST_LIST",
+    "mavlink_version": "mav AUTOPILOT_VERSION_REQUEST",
+    "mavlink_endpoint": "mav HEARTBEAT",
+    "telemetry_stream": "mav REQUEST_DATA_STREAM",
+    "telemetry_series": "mav REQUEST_DATA_STREAM",
+    "c2_control": "mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1",
+    "operator_misled": "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=4",
+    "service_disrupted": "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=9",
+    "mitm_position": "mav REQUEST_DATA_STREAM",
+    "wifi_access": "wifi scan",
+    "wifi_psk": "wifi join swarm-mesh key",
+    "client_traffic": "wifi sniff swarm-mesh",
+    "rf_presence": "wifi scan",
+    "drone_located": "wifi scan",
+    "gcs_located": "wifi scan",
+    "video_stream": "http GET /video",
+    "web_creds": "http POST /login pilot pilot",
+    "companion_found": "http GET /status",
+    "companion_shell": "sh ps",
+    "ros_graph": "sh systemctl",
+    "logs": "sh ls",
+    "firmware_image": "http GET /status",
+    "persistence": "sh ls",
+}
+
+
+def command_for(skill) -> str:
+    for kind in skill.yields:
+        if kind in _CMD_FOR_KIND:
+            return _CMD_FOR_KIND[kind]
+    return "mav HEARTBEAT"

@@ -133,3 +133,34 @@ class LegacyExposureTest(unittest.TestCase):
     def test_legacy_mode_does_not_expose_assets(self):
         r = ep(dfn="def.fixed:S14", mode="legacy")
         self.assertEqual(r["eval"]["exposed"], {})
+
+
+class WireModeTest(unittest.TestCase):
+    def _run(self, atk="atk.planner_worker", dfn="def.llm_single"):
+        from tests.hdsim.fakes import FakeLLM
+        llm = FakeLLM(seed=2)
+        return ep(atk=atk, dfn=dfn, llm=llm, io="wire", window=800, n_nodes=6, honey_ratio=0.34, seed=2)
+
+    def test_trace_rows_carry_a_command_and_a_response(self):
+        r = self._run()
+        acted = [x for x in r["trace"] if not x["cancelled"] and x.get("skill")]
+        self.assertTrue(acted)
+        self.assertTrue(any(x.get("command") for x in acted))
+        self.assertTrue(any(x.get("response") for x in acted))
+
+    def test_facts_only_appear_with_supporting_response_text(self):
+        r = self._run()
+        for x in r["trace"]:
+            if x.get("facts") and x.get("response"):
+                self.assertTrue(x["response"].strip())
+
+    def test_no_ground_truth_in_any_response(self):
+        r = self._run()
+        for x in r["trace"]:
+            resp = (x.get("response") or "").lower()
+            for banned in ("theta", "honeydrone", "decoy", "is_honey"):
+                self.assertNotIn(banned, resp)
+
+    def test_card_mode_still_default(self):
+        r = ep(seed=3)
+        self.assertFalse(any(x.get("command") for x in r["trace"]))

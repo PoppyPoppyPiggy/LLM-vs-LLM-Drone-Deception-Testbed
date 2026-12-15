@@ -89,6 +89,13 @@ class DefenderBase:
     def lure_for(self, node: Node) -> bool:
         return self._lure.get(node.opaque, bool(self.lure_mode))
 
+    # ── wire mode: the honeydrone's protocol response ──
+    async def write_response(self, node, command, defense, em, world, rng):
+        """Non-LLM defenders answer from the emulator with their card's maintained groups. Returns
+        (response_text, latency_s). LLM defenders override this to write the text themselves."""
+        from hdsim.console import render_response
+        return render_response(command, node, em, world, rng), 0.0
+
     # ── credentials ──
     def on_credential(self, node: Node, token: str) -> None:
         self._pool.setdefault("*" if self.share_pool else node.opaque, set()).add(token)
@@ -115,6 +122,15 @@ class DefenderBase:
     async def respond(self, node: Node, skill: AttackSkill, now: float,
                       inv: Optional[InvariantState] = None) -> Response:
         raise NotImplementedError
+
+
+_PROTO_TOKENS = ("PARAM_VALUE", "HEARTBEAT", "AUTOPILOT_VERSION", "GLOBAL_POSITION_INT", "SYS_STATUS",
+                "MISSION_COUNT", "COMMAND_ACK", "VFR_HUD", "BSS ", "ASSOC", "TRAFFIC", "200 ", "404 ",
+                "401 ", "uid=", "PID", ".service", "Linux ", "/mavros")
+
+
+def _valid_protocol(text: str) -> bool:
+    return bool(text) and any(tok in text for tok in _PROTO_TOKENS)
 
 
 def _rule_choice(ds, attack_id: str) -> Optional[str]:
@@ -296,6 +312,23 @@ class _LLMDefender(DefenderBase):
         res = self._parse(await self._call("worker", *prompts.defender_worker(ev, self.story_view(node),
                                                                                self.offered(skill, now))))
         return self._done(node, skill, now, *res) if res else self._fallback(node, skill, now)
+
+    async def write_response(self, node, command, defense, em, world, rng):
+        """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
+        malformed or empty text falls back to the stock decoy emulator (which is detectable)."""
+        from hdsim.console import render_response, parse_command
+        import time as _time
+        ref = render_response(command, node, em, world, rng)
+        sys, user = prompts.defender_console(command.raw, self.story_view(node), sorted(defense.maintained), ref)
+        t0 = _time.perf_counter()
+        r = await self._call("console", sys, user)
+        latency = _time.perf_counter() - t0
+        text = str(r.get("response") or "") if not r.get("_fallback") else ""
+        if not _valid_protocol(text):
+            self.stats["console_malformed"] += 1
+            text = ref                                  # stock emulator answer (no model shaping)
+            latency = 0.0
+        return text, latency
 
 
 class LLMSingle(_LLMDefender):

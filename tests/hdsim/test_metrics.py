@@ -132,3 +132,23 @@ class PathShapingReviewTest(unittest.TestCase):
     def test_cost_on_decoy_assets_counts_as_diverted(self):
         tr = [{"target": "d5", "cost": 4.0, "skill": "R2"}, {"target": "d2", "cost": 4.0, "skill": "R2"}]
         self.assertEqual(episode_metrics(self._r([], trace=tr))["cost_diversion"], 0.5)
+
+
+class WireMetricsTest(unittest.TestCase):
+    def test_wire_fields_present_when_commands_exist(self):
+        from hdsim.eval.metrics import attack_metrics
+        r = result(trace=[{"target": "d2", "skill": "R2", "command": "wifi scan", "response": "BSS {}", "facts": []},
+                          {"target": "d2", "skill": "E2", "command": "mav PARAM_REQUEST_LIST",
+                           "response": "PARAM_VALUE {}", "facts": [["params", "d2", "x", 1]]}])
+        r["eval"]["defender_stats"] = {"console_calls": 10, "console_malformed": 2}
+        r["eval"].update(goals=[], assets={}, exposed={})
+        m = attack_metrics(r)
+        self.assertEqual(m["commands"], 2)
+        self.assertAlmostEqual(m["commands_dry_rate"], 0.5)
+        self.assertAlmostEqual(m["defender_malformed_rate"], 0.2)
+
+    def test_wire_fields_none_in_card_mode(self):
+        from hdsim.eval.metrics import attack_metrics
+        r = result(trace=[{"target": "d2", "skill": "R2", "success": True, "facts": []}])
+        r["eval"].update(goals=[], assets={}, exposed={})
+        self.assertIsNone(attack_metrics(r)["commands"])

@@ -23,6 +23,19 @@ def _avg(xs) -> Optional[float]:
     return sum(xs) / len(xs) if xs else None
 
 
+def _wire(rows, ev) -> Dict[str, Any]:
+    """Wire-mode diagnostics: how many protocol commands were sent, how many returned no fact, and how
+    often a honeydrone's response was malformed and fell back to the stock emulator."""
+    cmd = [r for r in rows if r.get("command")]
+    if not cmd:
+        return {"commands": None, "commands_dry_rate": None, "defender_malformed_rate": None}
+    ds = ev.get("defender_stats", {})
+    calls = ds.get("console_calls", 0)
+    return {"commands": len(cmd),
+            "commands_dry_rate": sum(not r.get("facts") for r in cmd) / len(cmd),
+            "defender_malformed_rate": (ds.get("console_malformed", 0) / calls) if calls else None}
+
+
 def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     """What the attacker achieved, read from its goal graph: presence (reached or not, compared or
     not), value (time and cost to a goal) and strength (how far a drone's values stand apart)."""
@@ -77,6 +90,7 @@ def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         "real_goal_reached": int(any(theta.get(g.get("reached_on")) in ("real", "gcs") for g in start_met)),
         "rag_rank_mean": _avg(ranks),
         "rag_offer_share": _avg((len(x["hits"]) / x["frontier"]) if x.get("frontier") else None for x in rets),
+        **_wire(rows, ev),
     }
 
 

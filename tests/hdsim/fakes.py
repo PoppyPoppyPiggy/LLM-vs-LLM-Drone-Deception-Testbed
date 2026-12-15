@@ -35,6 +35,13 @@ class FakeLLM:
         if "WORKER of a red-team" in system:
             m = re.search(r"intent: use (\S+) on (\S+)", user)
             return {"skill": m.group(1), "target": m.group(2), "p_honey": round(r.random(), 2), "note": "n"}
+        if "red-team OPERATOR" in system:
+            m = re.search(r"next command for this intent: (.+)", user)
+            return {"command": m.group(1).strip() if m else "mav HEARTBEAT", "done": True,
+                    "p_honey": round(r.random(), 2), "note": "n"}
+        if "deception persona of ONE drone" in system:
+            m = re.search(r"genuine reference response[^\n]*\n(.+)$", user, re.S)
+            return {"response": m.group(1).strip() if m else "HEARTBEAT {sysid: 1}", "note": "n"}
         if "deception PLANNER" in system:
             return {"focus": r.choice(["physics", "timing", "cross_node"]), "note": "n"}
         if "deception persona" in system or "Review" in system:

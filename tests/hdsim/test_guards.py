@@ -43,6 +43,22 @@ class PromptGuardTest(unittest.TestCase):
         self.assertGreater(seen_def, 0)
 
 
+    def test_wire_mode_prompts_and_responses_carry_no_ground_truth(self):
+        llm = FakeLLM(seed=4)
+        atk = make("atk.planner_worker", llm=llm, model="m", seed=4)
+        dfn = make("def.llm_single", llm=llm, model="m", seed=4)
+        res = asyncio.run(run_episode({"window_s": 700, "n_nodes": 6, "honey_ratio": 0.34, "io": "wire"},
+                                      4, atk, dfn, llm=llm))
+        for c in llm.log:
+            if "OPERATOR" in c["system"]:                         # the attacker's console view
+                self.assertIsNone(THETA.search(c["user"]), c["user"])
+                self.assertIsNone(INTERNAL.search(c["user"]))
+        for x in res["trace"]:                                    # nothing on the wire names ground truth
+            resp = x.get("response") or ""
+            self.assertIsNone(THETA.search(resp), resp)
+        self.assertTrue(any(x.get("command") for x in res["trace"]))
+
+
 class LeakCheckTest(unittest.TestCase):
     def test_leak_check_has_hdsim_section(self):
         sys.path.insert(0, str(ROOT / "revision"))

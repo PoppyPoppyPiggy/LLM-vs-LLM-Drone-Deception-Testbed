@@ -110,6 +110,11 @@ class AttackerBase:
         s, self.shifted = self.shifted, False
         return s
 
+    # ── wire mode: one protocol command per step (scripted default) ──
+    async def console_command(self, skill: AttackSkill, target: str, transcript, now: float):
+        from hdsim.console import command_for
+        return command_for(skill), True
+
     # ── shared helpers ──
     def init_goals(self, bb: Blackboard) -> None:
         for gid, kind in START_GOALS:
@@ -265,6 +270,15 @@ class _LLMMixin:
                                 options={"seed": self.seed})
         live.llm("attacker", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
         return r
+
+    async def console_command(self, skill: AttackSkill, target: str, transcript, now: float):
+        from hdsim import console
+        system, user = prompts.attacker_console(target, skill, list(transcript), console.surface_menu(),
+                                                 console.command_for(skill))
+        r = await self._call("console", system, user)
+        self.stats["console_calls"] += 1
+        cmd = str(r.get("command") or console.command_for(skill)).strip()
+        return (cmd or console.command_for(skill)), bool(r.get("done", True))
 
 
 class _LLMPlanner:

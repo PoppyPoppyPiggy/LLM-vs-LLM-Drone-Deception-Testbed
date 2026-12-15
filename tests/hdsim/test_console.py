@@ -115,3 +115,36 @@ class WireFactsTest(unittest.TestCase):
             self.assertIn(s, m)
         for banned in ("exploit", "payload", "reverse shell", "nc "):
             self.assertNotIn(banned, m.lower())
+
+
+class ReconClaimsTest(unittest.TestCase):
+    def test_scan_reveals_presence_kinds(self):
+        k = extract_claims(parse_command("wifi scan"), "BSS {ssid: m-mesh, signal: -60, enc: WPA2}")
+        for kind in ("wifi_access", "rf_presence", "drone_located"):
+            self.assertIn(kind, k)
+
+    def test_heartbeat_reveals_the_mavlink_endpoint(self):
+        k = extract_claims(parse_command("mav HEARTBEAT"), "HEARTBEAT {type: QUADROTOR, sysid: 2}")
+        self.assertIn("mavlink_endpoint", k)
+
+    def test_status_page_reveals_the_companion(self):
+        k = extract_claims(parse_command("http GET /status"), "200 OK {firmware: 4.4.4, uptime: 3600}")
+        self.assertIn("companion_found", k)
+
+
+class ControlAcceptanceTest(unittest.TestCase):
+    def _arm(self, node, defense):
+        w = build_world(6, 0.4, 3, SK)
+        em = _Emitter(node, w, defense, InvariantState(), random.Random(0), 100.0)
+        outs = [render_response(parse_command("mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"),
+                                node, em, w, random.Random(i)) for i in range(40)]
+        return sum("ACCEPTED" in o for o in outs)
+
+    def test_honeydrone_keeping_consequence_plays_the_command_out(self):
+        w = build_world(6, 0.4, 3, SK)
+        honey = next(n for n in w.nodes if n.theta == "honey")
+        from hdsim.observe import Story
+        st = Story(slot=0, mission_id=w.swarm.mission_id, firmware=w.swarm.firmware, airframe=w.swarm.airframe)
+        keep = Defense("S5", frozenset({"consequence"}), story=st)
+        none = Defense("S2", frozenset(), story=st)
+        self.assertGreater(self._arm(honey, keep), self._arm(honey, none))
