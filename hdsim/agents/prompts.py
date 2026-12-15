@@ -130,3 +130,16 @@ def defender_planner(defense_bb: Mapping[str, Any]) -> Tuple[str, str]:
             f"assignments: {json.dumps(dict(defense_bb.get('assignments', {})), sort_keys=True)}\n"
             f"recent analyst activity:\n" + ("\n".join(recent) or "(none)"))
     return DEFENDER_PLANNER_SYS, user
+
+
+DEFENDER_REVIEW_SYS = """Review your own proposal as the deception persona of one drone in a symbolic
+swarm-security simulation. Check it against the observed analyst behaviour and the swarm story; keep it or
+replace it with a better deception skill card. Return JSON only:
+{"skill":"<S id>","maintain":["<invariant>"],"reason":"<short>"}"""
+
+
+def defender_review(event: Mapping[str, Any], story: Mapping[str, Any], skills: Mapping[str, Any],
+                    proposal: Mapping[str, Any]) -> Tuple[str, str]:
+    _, user = defender_worker(event, story, skills)
+    prop = {k: proposal.get(k) for k in ("skill", "maintain", "reason")}
+    return DEFENDER_REVIEW_SYS, user + f"\nYOUR PROPOSAL: {json.dumps(prop, sort_keys=True)}"
