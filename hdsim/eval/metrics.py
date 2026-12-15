@@ -30,13 +30,15 @@ def _wire(rows, ev) -> Dict[str, Any]:
     cmd = [r for r in rows if r.get("command")]
     if not cmd:
         return {"commands": None, "commands_dry_rate": None, "defender_malformed_rate": None,
-                "defender_story_break_rate": None}
+                "defender_story_break_rate": None, "defender_copy_rate": None}
     ds = ev.get("defender_stats", {})
     calls = ds.get("console_calls", 0)
     return {"commands": len(cmd),
             "commands_dry_rate": sum(not r.get("facts") for r in cmd) / len(cmd),
             "defender_malformed_rate": (ds.get("console_malformed", 0) / calls) if calls else None,
-            "defender_story_break_rate": (ds.get("console_story_break", 0) / calls) if calls else None}
+            "defender_story_break_rate": (ds.get("console_story_break", 0) / calls) if calls else None,
+            # mean text similarity of written replies to the emulator's answer (1 = copied)
+            "defender_copy_rate": (ds.get("console_copy_milli", 0) / 1000.0 / calls) if calls else None}
 
 
 def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:

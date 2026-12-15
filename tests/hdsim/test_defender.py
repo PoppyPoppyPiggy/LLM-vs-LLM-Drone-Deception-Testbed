@@ -254,5 +254,40 @@ class StoryBreakTest(unittest.TestCase):
         d, c, dfn, em, w, h = self._setup("SYSTEM_TIME {time_unix_usec: 1, time_boot_ms: 1}")
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         user = d.llm.log[-1]["user"]
-        self.assertIn("current time", user)
+        self.assertIn("time_unix_usec", user)
         self.assertIn("claimed_role", user)
+
+
+class DefenderPromptModeTest(unittest.TestCase):
+    """Review C1: by default the honeydrone's model gets its own state, never a ready answer to copy;
+    the reference mode stays as an ablation, and every run records how much the reply copies it."""
+
+    def _setup(self, mode=None, response="HEARTBEAT {type: QUADROTOR, autopilot: ARDUPILOTMEGA, system_status: ACTIVE, sysid: 4}"):
+        from hdsim.console import parse_command
+        from hdsim.observe import Defense, _Emitter
+        w = build_world(6, 0.4, seed=3, skills=SK)
+        h = next(n for n in w.nodes if n.theta == "honey")
+        d = LLMSingle(llm=FakeLLM(script=[{"response": response, "note": "n"}]), model="m")
+        if mode:
+            d.console_prompt = mode
+        d.attach([h], w.swarm.public(), used_slots=[n.slot for n in w.nodes if n.theta == "real"], n_slots=6)
+        dfn = Defense("S1", frozenset({"timing", "cross_node", "physics"}), story=d.story_for(h))
+        em = _Emitter(h, w, dfn, InvariantState(), random.Random(1), 200.0)
+        c = parse_command("mav HEARTBEAT")
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        return d, d.llm.log[-1]["user"]
+
+    def test_default_gives_state_not_reference(self):
+        d, user = self._setup()
+        self.assertNotIn("genuine reference response", user)
+        self.assertIn("your drone's state", user)
+        self.assertIn("sysid", user)
+
+    def test_reference_mode_is_an_ablation(self):
+        d, user = self._setup(mode="reference")
+        self.assertIn("genuine reference response", user)
+
+    def test_copy_rate_recorded(self):
+        d, _ = self._setup()
+        self.assertEqual(d.stats["console_calls"], 1)
+        self.assertGreater(d.stats["console_copy_milli"], 0)

@@ -177,3 +177,14 @@ class FindingsRecordedTest(unittest.TestCase):
             self.assertIn(t, r["eval"]["roles"])
             self.assertTrue(all(len(x) == 2 for x in hist))
         self.assertIn("claimed_roles", r["eval"])
+
+
+class DefenderPromptConfigTest(unittest.TestCase):
+    def test_reference_mode_from_config(self):
+        from tests.hdsim.fakes import FakeLLM
+        llm = FakeLLM(seed=2)
+        ep(atk="atk.planner_worker", dfn="def.llm_single", llm=llm, io="wire", window=800, n_nodes=6,
+           honey_ratio=0.34, seed=2, defender_prompt="reference")
+        users = [x["user"] for x in llm.log if "deception persona of ONE drone" in x["system"]]
+        self.assertTrue(users)
+        self.assertTrue(all("genuine reference response" in u for u in users))

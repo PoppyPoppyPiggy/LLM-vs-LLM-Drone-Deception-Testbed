@@ -53,6 +53,7 @@ class DefenderBase:
         self.ds = load_deception_skills()
         self.log: List[Dict[str, Any]] = []
         self.stats: Counter = Counter()
+        self.console_prompt = "state"      # "state" (default) | "reference" (ablation, review C1)
         self._pool: Dict[str, Set[str]] = {}
         self.stories: Dict[str, Story] = {}
         self.swarm: Dict[str, Any] = {}
@@ -236,6 +237,20 @@ class Concealed(DefenderBase):
 
 
 # ───────────────────────── LLM defenders ─────────────────────────
+def drone_state(em) -> Dict[str, Any]:
+    """What a honeydrone knows about itself when it writes a reply: its identity, mission, position,
+    clock and radio peers as its emulator state holds them (already shaped by the groups it keeps).
+    These are values, not a formatted answer to the command."""
+    from hdsim.console import _to_degE7
+    tr = em.track()
+    lat, lon = _to_degE7(*tr["pos"]) if tr.get("mode") != "ground" else (None, None)
+    m = em.mission()
+    return {"identity": em.identity(), "mission": {**m, "items_held": em.mission_items()},
+            "position": {"lat_degE7": lat, "lon_degE7": lon, "hdg_deg": tr["hdg"], "mode": tr["mode"],
+                         "speed_ms": tr.get("spd")},
+            "clock": em.clock(), "radio_peers": em.peers()}
+
+
 class _LLMDefender(DefenderBase):
     def __init__(self, llm: Any, model: str, temperature: float = 0.7, timeout: float = 120.0,
                  seed: int = 0, dec_k: int = DEC_K, **kw: Any) -> None:
@@ -315,12 +330,20 @@ class _LLMDefender(DefenderBase):
         import time as _time
         ref = render_response(command, node, em, world, rng)
         story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
-        sys, user = prompts.defender_console(command.raw, story, sorted(defense.maintained), ref,
-                                             clock=em.clock())
+        if self.console_prompt == "reference":          # ablation: the model sees a ready answer
+            sys, user = prompts.defender_console(command.raw, story, sorted(defense.maintained), ref,
+                                                 clock=em.clock())
+        else:                                           # default: only the drone's own state
+            sys, user = prompts.defender_console_state(command.raw, story, sorted(defense.maintained),
+                                                       drone_state(em))
         t0 = _time.perf_counter()
         r = await self._call("console", sys, user)
         latency = _time.perf_counter() - t0
+        self.stats["console_calls"] += 1
         text = str(r.get("response") or "") if not r.get("_fallback") else ""
+        if text:                                        # how much of the emulator's answer the reply repeats
+            import difflib
+            self.stats["console_copy_milli"] += int(1000 * difflib.SequenceMatcher(None, text, ref).ratio())
         if not response_wellformed(command, text):      # wrong format / JSON / invented message
             # the protocol layer can only send something well formed: the stock decoy image answers, with
             # none of the swarm story, and the attacker still waited for the model

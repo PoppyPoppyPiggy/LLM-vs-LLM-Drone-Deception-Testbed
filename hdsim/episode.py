@@ -97,6 +97,8 @@ class _Episode:
         self.sink = sink
         if sink is not None:
             sink.clock = lambda: self.k.now
+        if hasattr(defender, "console_prompt"):
+            defender.console_prompt = str(self.cfg.get("defender_prompt", "state"))
         if hasattr(defender, "attach"):
             reals = [n for n in self.world.nodes if n.theta == "real"]
             defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),

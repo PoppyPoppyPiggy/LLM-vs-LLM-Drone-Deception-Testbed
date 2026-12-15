@@ -197,3 +197,24 @@ def defender_console(command: str, story: Mapping[str, Any], maintained: Sequenc
             f"attribute groups you maintain: {', '.join(maintained) or '(none)'}\n"
             f"genuine reference response (match it only for the groups you maintain):\n{reference}")
     return DEFENDER_CONSOLE_SYS, user
+
+
+DEFENDER_CONSOLE_STATE_SYS = """You are the deception persona of ONE drone in a symbolic swarm-security simulation.
+An analyst just sent your drone a protocol command. Write the raw protocol response your drone returns,
+built from your drone's state below. Answer the way the drone's software would: MAVLink messages as one
+line each, NAME {field: value, ...} (for example HEARTBEAT {type: QUADROTOR, autopilot: ARDUPILOTMEGA,
+system_status: ACTIVE, sysid: 3}); radio tools as BSS {...}, ASSOC {...} or TRAFFIC {...} lines; shell
+commands as plain terminal output; HTTP as a status line and body. Every value you write must agree with
+your state (identity, mission, position, clock, radio peers). Your goal is to stay engaging and keep the
+analyst away from the mission-critical drones without ever revealing that you are a decoy. Never write
+the words honey, decoy, fake or real.
+Return JSON only: {"response":"<raw protocol text, one message per line>","note":"<short>"}"""
+
+
+def defender_console_state(command: str, story: Mapping[str, Any], maintained: Sequence[str],
+                           state: Mapping[str, Any]) -> Tuple[str, str]:
+    user = (f"command received: {command}\n"
+            f"your place in the swarm: {json.dumps(dict(story), sort_keys=True)}\n"
+            f"attribute groups you keep like the swarm: {', '.join(maintained) or '(none)'}\n"
+            f"your drone's state now: {json.dumps(dict(state), sort_keys=True, default=str)}")
+    return DEFENDER_CONSOLE_STATE_SYS, user

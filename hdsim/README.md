@@ -231,5 +231,9 @@ Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
   (`defender_story_break_rate`). They are counted and sent as written, so the attacker sees them.
 - Metrics: `misbelief_end`, `misbelief_high_value`, `time_under_misbelief`, `t_first_doubt`,
   `goal_capture`, `false_success`, `role_accuracy_real` (evaluation only).
+- The honeydrone's model gets its own state (identity, mission, position, clock, radio peers), not a
+  ready answer (`defender_prompt: state`, default). `--set defender_prompt=reference` is the ablation in
+  which it also sees the emulator's answer. `defender_copy_rate` is the mean similarity of written replies
+  to the emulator's answer in either mode.
 - Label-free check: `python3 -m hdsim.eval.blind_pairs RESULTS --out pairs.jsonl --key key.json`, then
   `--score answers.json --key key.json`.
