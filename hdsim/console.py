@@ -136,9 +136,10 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
                          for i, (n, v) in enumerate(_PARAMS))
     if c.verb == "request_data_stream":
         tr = em.track()
-        return (f"GLOBAL_POSITION_INT {_kv({'lat': tr['pos'][0], 'lon': tr['pos'][1], 'hdg': tr['hdg'], 't': tr['t']})}\n"
+        lat, lon = _to_degE7(tr["pos"][0], tr["pos"][1])
+        return (f"GLOBAL_POSITION_INT {_kv({'lat': lat, 'lon': lon, 'hdg': int(tr['hdg'] * 100), 'alt': 50000, 'relative_alt': 50000})}\n"
                 f"SYS_STATUS {_kv({'mode': tr['mode'], 'load': 420})}\n"
-                f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0)})}")
+                f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0), 'heading': int(tr['hdg'])})}")
     if c.verb == "mission_request_list":
         m = em.mission()
         return f"MISSION_COUNT {_kv({'count': m['legs'], 'mission': m['mission'], 'current': m['leg']})}"
@@ -188,6 +189,17 @@ def _render_http(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
         ok = em.d and em.d.pool and any(c.args[1:] and tok in " ".join(c.args[1:]) for tok in em.d.pool)
         return "200 OK {token: session-granted}" if ok else "401 Unauthorized"
     return "404 Not Found"
+
+
+_BASE_LAT, _BASE_LON = 37.5665, 126.9780       # a plausible home reference; drones report offsets from it
+
+
+def _to_degE7(x_m: float, y_m: float):
+    """Local metre offsets -> MAVLink GLOBAL_POSITION_INT lat/lon (degrees x 1e7, the real wire units)."""
+    import math as _m
+    lat = _BASE_LAT + y_m / 111_320.0
+    lon = _BASE_LON + x_m / (111_320.0 * _m.cos(_m.radians(_BASE_LAT)))
+    return int(round(lat * 1e7)), int(round(lon * 1e7))
 
 
 def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:

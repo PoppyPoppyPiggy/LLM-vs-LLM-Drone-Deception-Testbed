@@ -167,3 +167,15 @@ class GroundStationCoherenceTest(unittest.TestCase):
         outs = [render_response(parse_command("mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"),
                                 self.gcs, self._em(), self.w, random.Random(i)) for i in range(40)]
         self.assertTrue(all("MAV_RESULT_FAILED" in o for o in outs))
+
+
+class MavlinkFidelityTest(unittest.TestCase):
+    def test_global_position_is_in_degrees_times_1e7(self):
+        w = build_world(6, 0.4, 3, SK)
+        real = next(n for n in w.nodes if n.theta == "real" and n.role != "relay")
+        em = _Emitter(real, w, None, InvariantState(), random.Random(1), 300.0)
+        txt = render_response(parse_command("mav REQUEST_DATA_STREAM"), real, em, w, random.Random(5))
+        import re
+        m = re.search(r"lat: (-?\d+)", txt)
+        self.assertIsNotNone(m)
+        self.assertGreater(abs(int(m.group(1))), 1_000_000)      # degE7, not a raw metre value
