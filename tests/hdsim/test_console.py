@@ -148,3 +148,22 @@ class ControlAcceptanceTest(unittest.TestCase):
         keep = Defense("S5", frozenset({"consequence"}), story=st)
         none = Defense("S2", frozenset(), story=st)
         self.assertGreater(self._arm(honey, keep), self._arm(honey, none))
+
+
+class GroundStationCoherenceTest(unittest.TestCase):
+    def setUp(self):
+        self.w = build_world(6, 0.4, 3, SK)
+        self.gcs = next(n for n in self.w.nodes if n.theta == "gcs")
+
+    def _em(self):
+        return _Emitter(self.gcs, self.w, None, InvariantState(), random.Random(1), 120.0)
+
+    def test_gcs_heartbeat_identifies_as_a_ground_station(self):
+        txt = render_response(parse_command("mav HEARTBEAT"), self.gcs, self._em(), self.w, random.Random(5))
+        self.assertIn("GCS", txt)
+        self.assertNotIn("QUADROTOR", txt)
+
+    def test_arming_a_ground_station_is_always_refused(self):
+        outs = [render_response(parse_command("mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"),
+                                self.gcs, self._em(), self.w, random.Random(i)) for i in range(40)]
+        self.assertTrue(all("MAV_RESULT_FAILED" in o for o in outs))

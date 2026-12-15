@@ -122,7 +122,9 @@ def render_response(c: Command, node: Node, em: _Emitter, world: World, rng: ran
 
 def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: random.Random, ident: Dict[str, Any]) -> str:
     if c.verb == "heartbeat":
-        return f"HEARTBEAT {_kv({'type': 'QUADROTOR', 'autopilot': 'ARDUPILOTMEGA', 'system_status': 'ACTIVE', 'sysid': ident['sysid']})}"
+        kind = "GCS" if em.ground else "QUADROTOR"
+        ap = "INVALID" if em.ground else "ARDUPILOTMEGA"
+        return f"HEARTBEAT {_kv({'type': kind, 'autopilot': ap, 'system_status': 'ACTIVE', 'sysid': ident['sysid']})}"
     if c.verb == "autopilot_version_request":
         return f"AUTOPILOT_VERSION {_kv({'flight_sw_version': ident['fw'], 'board': ident['airframe']})}"
     if c.verb == "param_request_read":
@@ -200,6 +202,8 @@ def _accepts(em: _Emitter, rng: random.Random) -> bool:
     """Whether a control command lands. A real drone accepts only at its (low) hardening rate. A
     honeydrone that keeps the `consequence` group plays the command out to stay engaging (like a
     countered card in the card layer); a honeydrone that does not keep it answers like a stock image."""
+    if em.ground:                       # a ground station is not a flight controller: it never arms
+        return False
     if em.n.theta == "real":
         return rng.random() < 0.12
     if em.honey and em.keeps("consequence"):
