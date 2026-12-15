@@ -91,6 +91,15 @@ class LiveStreamTest(unittest.TestCase):
         for e in reached:
             self.assertIn(e["by"], yielded, "a goal must be proved by a yielded fact")
 
+    def test_world_event_flies_every_drone_including_storyless_honeydrones(self):
+        """The map must place a honeydrone where its telemetry says it is, even without a story slot."""
+        sink = live.Sink(keep=True)
+        _run("atk.scripted", "def.rule", sink=sink)
+        w = next(e for e in sink.events if e["kind"] == "world")
+        for n in w["nodes"]:
+            moved = len({tuple(p[:2]) for p in n["path"]}) > 1
+            self.assertEqual(moved, n["role"] != "gcs", n)
+
     def test_file_sink_writes_lines(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "s0.jsonl"
