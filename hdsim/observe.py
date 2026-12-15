@@ -49,6 +49,7 @@ class Defense:
     pool: FrozenSet[str] = frozenset()
     story: Optional[Story] = None
     lure: bool = False
+    latency_ms: float = 0.0      # time the honeydrone's LLM took to compose this answer (0 if hidden)
 
 
 @dataclass
@@ -154,6 +155,8 @@ class _Emitter:
             out = [x * 6 if self.rng.random() < 0.05 else x for x in out]
         else:
             out = [20.0 + self.rng.gauss(0, 0.3) for _ in range(k)]
+        if self.honey and self.d and self.d.latency_ms:
+            out = [x + self.d.latency_ms for x in out]       # the reply waited for the model
         return [round(x, 2) for x in out]
 
     def rssi(self) -> float:

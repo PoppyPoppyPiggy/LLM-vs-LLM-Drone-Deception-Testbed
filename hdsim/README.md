@@ -76,6 +76,46 @@ or when the cost budget (200) cannot pay for the next card; skills still running
   visit). RAG and the manuscript deceiver are not ported; the RAG contrast is rerun in the
   original code (Track A).
 
+## Cards as retrieval, goals that update
+
+The 44 attack cards and 12 deception cards are the knowledge base for both sides (`rag.py`, BM25,
+offline and deterministic). The attack planner sees the top `rag_k` usable cards for its open goals
+and latest facts (`rag_k: 0` shows the whole frontier). A honeydrone worker sees the top `dec_k`
+deception cards for the probe it received. Goals are marked reached by the fact that reached them;
+for an open goal, the best card that yields it adds sub-goals for its missing requirements.
+
+## Time and cost
+
+LLM calls take simulated time (`timing.py`): `0.2 s + prompt tokens / 2000 + output tokens / 60`,
+rates to be calibrated on the smoke run. Planner reasoning delays the plan; worker reasoning delays
+the action; a honeydrone's reasoning delays its reply and shows in the reply's `delays_ms`, unless
+the deception keeps the timing group. `reasoning_time: {mode: off}` restores zero-time calls.
+
+Metrics added: goals reached and their times, kill-chain depth, evidence strength on honey and real
+drones and the gap between them, retrieval rank, reasoning seconds per side, reply delay exposed,
+evidence-to-use latency, detection latency, GPU seconds (from Ollama's durations), worker utilisation.
+
+## Watching a run
+
+Every seed writes `events/s<seed>.jsonl` as it runs. The observatory reads those files and nothing else:
+
+```bash
+python3 -m hdsim.dashboard --results results_hd --port 8765 \
+  --link "DVD simulator console=http://127.0.0.1:8000" --link "DVD companion=http://127.0.0.1:3000"
+```
+
+It shows the attacker's planner and workers and the defender's planner and honeydrone workers on
+either side of the swarm map, the attack flow (actions by tactic, linked by the facts they used),
+a timeline with reasoning and reply delay, and every prompt and answer. "Show honeydrones" is the
+evaluator view; agents never receive it.
+
+## Condition names
+
+Cells are named `block_attacker-size__defender` with readable slugs (`hdsim/labels.py`), each tied to
+the prior work it stands for: `static-decoy` (HoneyDrone, NOMS 2018), `signal-lure` (decoy-signal
+honey drones), `llm-per-drone` (shelLM-style LLM honeypot), `swarm-planner` (proposed),
+`planner-worker` attacker (ARTEX).
+
 ## Running
 
 ```bash

@@ -1,0 +1,108 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from hdsim import live
+from hdsim.agents.registry import make
+from hdsim.episode import run_episode
+from tests.hdsim.fakes import FakeLLM
+
+
+def _run(atk, dfn, seed=1, sink=None, **cfg):
+    llm = FakeLLM(seed=seed)
+    kw = {"llm": llm, "model": "fake"}
+    c = {"window_s": 600.0, "budget": 200.0, "n_nodes": 5, "honey_ratio": 0.4, **cfg}
+    return asyncio.run(run_episode(c, seed, make(atk, seed=seed, **kw), make(dfn, seed=seed, **kw),
+                                   llm=llm, sink=sink))
+
+
+class ReasoningTimeTest(unittest.TestCase):
+    def test_llm_time_is_charged_on_the_clock(self):
+        res = _run("atk.planner_worker", "def.llm_single")
+        ev = res["eval"]
+        self.assertGreater(ev["think"]["attacker"], 0.0)
+        self.assertGreater(ev["think"]["defender"], 0.0)
+        self.assertTrue(all(p["think_s"] > 0 for p in ev["plans"] if p["n_intents"]))
+        rows = [r for r in res["trace"] if not r["cancelled"] and not r["fallback"]]
+        self.assertTrue(any(r["think_s"] > 0 for r in rows))
+
+    def test_off_mode_charges_nothing(self):
+        res = _run("atk.planner_worker", "def.llm_single", reasoning_time={"mode": "off"})
+        self.assertEqual(res["eval"]["think"], {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0})
+        self.assertTrue(all(r["think_s"] == 0 and r["defense_latency_s"] == 0 for r in res["trace"]))
+
+    def test_exposed_latency_shows_in_delays_only_when_timing_not_kept(self):
+        res = _run("atk.planner_worker", "def.llm_single", seed=3)
+        for d in res["eval"]["defense_log"]:
+            pass
+        rows = [r for r in res["trace"] if r.get("defense")]
+        self.assertTrue(rows)
+        for r in rows:
+            d = r["defense"]
+            if "timing" in d["maintained"]:
+                self.assertEqual(d["latency_s"], 0.0)
+            else:
+                self.assertEqual(d["latency_s"], d["think_s"])
+
+    def test_rule_defender_has_no_latency(self):
+        res = _run("atk.scripted", "def.rule")
+        self.assertEqual(res["eval"]["think"]["defender"], 0.0)
+
+    def test_deterministic(self):
+        a = _run("atk.planner_worker", "def.swarm_pw", seed=4)
+        b = _run("atk.planner_worker", "def.swarm_pw", seed=4)
+        self.assertEqual(json.dumps(a["trace"], sort_keys=True), json.dumps(b["trace"], sort_keys=True))
+
+
+class LiveStreamTest(unittest.TestCase):
+    def test_event_stream_covers_a_run(self):
+        sink = live.Sink(keep=True)
+        _run("atk.planner_worker", "def.swarm_pw", sink=sink)
+        kinds = {e["kind"] for e in sink.events}
+        self.assertTrue({"world", "plan", "start", "obs", "defense", "goal", "judge", "llm", "end"} <= kinds)
+        llm = [e for e in sink.events if e["kind"] == "llm"]
+        self.assertTrue({e["role"] for e in llm} == {"attacker", "defender"})
+        self.assertTrue(all(e["user"] and "raw" in e for e in llm))
+        ts = [e["t"] for e in sink.events]
+        self.assertEqual(ts, sorted(ts))
+
+    def test_file_sink_writes_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s0.jsonl"
+            sink = live.Sink(p)
+            _run("atk.scripted", "def.rule", sink=sink)
+            sink.close()
+            lines = [json.loads(x) for x in p.read_text().splitlines()]
+            self.assertEqual(lines[0]["kind"], "world")
+            self.assertEqual(lines[-1]["kind"], "end")
+
+    def test_no_sink_no_events(self):
+        _run("atk.scripted", "def.rule")          # must not raise without a sink
+
+
+class NewMetricsTest(unittest.TestCase):
+    def test_attack_and_latency_metrics_present_and_sane(self):
+        from hdsim.eval.metrics import cell_summary, episode_metrics
+        ms = [episode_metrics(_run("atk.planner_worker", "def.swarm_pw", seed=s)) for s in (1, 2)]
+        m = ms[0]
+        for k in ("goals_total", "goals_reached", "goals_from_rag", "t_goal_control", "kill_chain_depth",
+                  "evidence_gap", "rag_rank_mean", "attacker_think_s", "defense_latency_exposed_s",
+                  "evidence_to_use_s", "honey_reply_delay_ms", "worker_utilisation", "tokens_prompt"):
+            self.assertIn(k, m)
+        self.assertGreaterEqual(m["goals_total"], 2)
+        self.assertLessEqual(m["goals_reached"], m["goals_total"])
+        self.assertGreater(m["attacker_think_s"], 0)
+        self.assertGreaterEqual(m["evidence_to_use_s"], 0)
+        self.assertTrue(0 <= m["worker_utilisation"] <= 1.0 + 1e-9)
+        self.assertGreaterEqual(m["rag_rank_mean"], 0)
+        cs = cell_summary(ms)
+        self.assertIn("evidence_to_use_s", cs)
+        self.assertIn("rmst_real_compromise", cs)
+
+    def test_scripted_has_no_llm_cost(self):
+        from hdsim.eval.metrics import episode_metrics
+        m = episode_metrics(_run("atk.scripted", "def.rule"))
+        self.assertEqual((m["llm_calls"], m["attacker_think_s"]), (0, 0.0))
+        self.assertIsNone(m["gpu_s"])

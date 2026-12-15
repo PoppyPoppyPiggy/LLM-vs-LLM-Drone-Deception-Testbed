@@ -11,15 +11,18 @@ Ground truth (theta, profiles) is read here only to drive the world and is writt
 from __future__ import annotations
 
 import itertools
+from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
 from core import llm_client
+from hdsim import live, timing
 from hdsim.agents.base import Blackboard, Decision
+from hdsim.analysis import features, oddness
 from hdsim.graph import ExplorationGraph, Fact, Intent
 from hdsim.invariants import InvariantState
 from hdsim.kernel import Kernel
-from hdsim.observe import CRED_KINDS, Defense, Observation, execute
-from hdsim.skills.catalog import load_attack_skills
+from hdsim.observe import CRED_KINDS, Defense, Observation, _slot_pos, execute
+from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
 
@@ -43,7 +46,8 @@ _LEGACY_SEED = ("rf_presence", "wifi_access", "telemetry_stream", "mavlink_endpo
 
 
 class _Episode:
-    def __init__(self, cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any) -> None:
+    def __init__(self, cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any,
+                 sink: Optional[live.Sink] = None) -> None:
         self.cfg = {**DEFAULTS, **cfg}
         self.seed = seed
         self.skills = load_attack_skills()
@@ -67,6 +71,14 @@ class _Episode:
         self.honey_facts: List[int] = []
         self.compromised: Dict[str, float] = {}          # opaque -> first compromise time (eval only)
         self.tokens_used: List[str] = []
+        self.rates = timing.rates(self.cfg.get("reasoning_time"))
+        self.planning_until = 0.0
+        self.think = {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0}
+        self.plans: List[Dict[str, Any]] = []
+        self.fact_t: Dict[int, float] = {}
+        self.sink = sink
+        if sink is not None:
+            sink.clock = lambda: self.k.now
         if hasattr(defender, "attach"):
             reals = [n for n in self.world.nodes if n.theta == "real"]
             defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),
@@ -74,8 +86,17 @@ class _Episode:
                             n_slots=sum(n.theta != "gcs" for n in self.world.nodes))
 
     # ── attacker side ──
+    def _retry_at(self, t: float, kind: str) -> None:
+        if self.retry_scheduled != t:
+            self.retry_scheduled = t
+            self.k.schedule(t - self.k.now, "planner_retry", wake_kind=kind)
+
     async def wake(self, kind: str) -> None:
         now = self.k.now
+        if now < self.planning_until:          # the planner is still reasoning: the event waits for it
+            self.atk.pending = True
+            self._retry_at(self.planning_until, kind)
+            return
         if self.atk.on_event(kind, self.bb, now):
             self.atk.mark_woken(now)
             if hasattr(self.atk, "budget_left"):
@@ -83,39 +104,59 @@ class _Episode:
             calls = 1
             if getattr(self.atk, "one_intent_per_call", False):     # A1: one call per free worker
                 calls = max(1, len(self.idle) - len(self.queue))
+            n0 = len(llm_client._CALLS)
+            intents: List[Intent] = []
             for _ in range(calls):
-                self.queue.extend(await self.atk.planner.plan(self.bb, now))
+                intents.extend(await self.atk.planner.plan(self.bb, now))
+            think = timing.think_s(llm_client._CALLS[n0:], self.rates)
+            self.think["attacker"] += think
+            ret = getattr(self.atk, "retrievals", [])
+            plan = {"t": round(now, 3), "think_s": think, "n_intents": len(intents), "wake": kind}
+            self.plans.append(plan)
+            live.emit("plan", **plan, intents=[[i.id, i.goal_id, i.skill_id, i.target, i.reason, list(i.basis)]
+                                               for i in intents],
+                      retrieval=ret[-1] if ret and ret[-1]["t"] == round(now, 3) else None)
+            if think > 0:
+                self.planning_until = now + think
+                self.k.schedule(think, "plan_ready", intents=intents)
+            else:
+                self.queue.extend(intents)
             if self.atk.take_shift():
                 pass                                  # judgments from the planner itself never re-wake it
         nxt = self.atk.next_wake_time()
         if nxt is None and not self.queue and not self.inflight and self.atk.last_wake is not None:
             nxt = self.atk.last_wake + max(self.atk.min_gap_s, 1.0)    # nothing planned, nothing running: retry
             kind = "worker_done" if "worker_done" in self.atk.wake_kinds else kind
-        if nxt is not None and self.retry_scheduled != nxt:
-            self.retry_scheduled = nxt
-            self.k.schedule(nxt - now, "planner_retry", wake_kind=kind)
+        if nxt is not None:
+            self._retry_at(nxt, kind)
 
     async def dispatch(self) -> None:
         while self.idle and self.queue and self.end_reason is None:
             w = self.idle.pop(0)
             intent = self.queue.pop(0)
+            n0 = len(llm_client._CALLS)
             d: Decision = await self.atk.workers[w].act(intent, self.bb, self.k.now)
+            think = timing.think_s(llm_client._CALLS[n0:], self.rates)
+            self.think["attacker"] += think
             skill = self.skills.get(d.skill_id) or self.skills[intent.skill_id]
             if d.fallback:
-                self._start(w, intent, d, skill, skill.duration_s[0], 0.0)
+                self._start(w, intent, d, skill, skill.duration_s[0] + think, 0.0, think)
                 continue
             if self.spent + skill.cost > self.cfg["budget"]:
                 self.idle.insert(0, w)
                 self._end("budget")
                 return
             self.spent += skill.cost
-            self._start(w, intent, d, skill, self.k.rng.uniform(*skill.duration_s), skill.cost)
+            self._start(w, intent, d, skill, self.k.rng.uniform(*skill.duration_s) + think, skill.cost, think)
         if self.atk.take_shift():
             await self.wake("p_shift")
 
-    def _start(self, w: int, intent: Intent, d: Decision, skill, dur: float, cost: float) -> None:
+    def _start(self, w: int, intent: Intent, d: Decision, skill, dur: float, cost: float,
+               think: float = 0.0) -> None:
         self.inflight[w] = self.k.schedule(dur, "skill_done", worker=w, intent=intent, decision=d,
-                                           skill=skill.id, cost=cost, t_start=self.k.now)
+                                           skill=skill.id, cost=cost, t_start=self.k.now, think=think)
+        live.emit("start", worker=w, intent=intent.id, goal=intent.goal_id, skill=skill.id, target=d.target,
+                  dur_s=round(dur, 3), think_s=think, cost=cost, fallback=d.fallback, note=d.note)
 
     def _end(self, reason: str) -> None:
         if self.end_reason is None:
@@ -135,11 +176,21 @@ class _Episode:
         node = self.world.by_opaque(target)
         now = self.k.now
         defense, dlog = None, None
+        latency = 0.0
         if node.theta == "honey":
+            n0, r0 = len(llm_client._CALLS), len(getattr(self.dfn, "retrievals", []))
             sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
+            dthink = timing.think_s(llm_client._CALLS[n0:], self.rates)
+            # a kept timing group answers from a pre-composed script, so the model's time is not exposed
+            latency = 0.0 if "timing" in keep else dthink
+            self.think["defender"] += dthink
+            self.think["defense_exposed"] += latency
             defense = Defense(sid, frozenset(keep), self.dfn.pool_for(node), self.dfn.story_for(node),
-                              self.dfn.lure_for(node))
-            dlog = {"skill": sid, "maintained": sorted(keep), "lure": defense.lure}
+                              self.dfn.lure_for(node), latency_ms=latency * 1000.0)
+            rets = getattr(self.dfn, "retrievals", [])[r0:]
+            dlog = {"skill": sid, "maintained": sorted(keep), "lure": defense.lure, "think_s": dthink,
+                    "latency_s": latency, "retrieved": rets[-1]["hits"] if rets else None}
+            live.emit("defense", node=target, attack=skill_id, **dlog)
         token = None if skill.local else self._token_for(skill, target)
         if token:
             self.tokens_used.append(token)
@@ -153,31 +204,51 @@ class _Episode:
                 self.honey_facts.append(f.event_id)
             if node.theta == "honey" and kind in CRED_KINDS:
                 self.dfn.on_credential(node, value)
+        return {"obs": obs, "facts": new_facts, "defense": dlog, "latency_s": latency}
+
+    def _book(self, target: str, obs: Observation, facts: List[Fact]) -> None:
+        now = self.k.now
+        for f in facts:
+            self.fact_t[f.event_id] = round(now, 3)
         if obs.success and COMPROMISE_KINDS.intersection(k for k, _, _ in obs.facts):
+            theta = self.world.by_opaque(target).theta
             self.compromised.setdefault(target, now)
-            if node.theta == "real" and self.first_real is None:
+            if theta == "real" and self.first_real is None:
                 self.first_real = now
-            if node.theta == "honey" and self.first_honey is None:
+            if theta == "honey" and self.first_honey is None:
                 self.first_honey = now
-        return {"obs": obs, "facts": new_facts, "defense": dlog}
+
+    def _goals(self) -> None:
+        if hasattr(self.atk, "update_goals"):
+            for c in self.atk.update_goals(self.bb, self.k.now):
+                live.emit("goal", **{("goal_kind" if k == "kind" else k): v for k, v in c.items() if k != "t"})
 
     async def on_done(self, ev) -> None:
         p = ev.payload
         w, intent, d = p["worker"], p["intent"], p["decision"]
+        if not d.fallback and "res" not in p:
+            res = await self.resolve(p["skill"], d.target)
+            if res["latency_s"] > 0:             # the attacker waits for the honeydrone's model
+                self.inflight[w] = self.k.schedule(res["latency_s"], "skill_done", **{**p, "res": res})
+                return
+            p = {**p, "res": res}
         self.inflight.pop(w, None)
         if intent in self.bb.plan:
             self.bb.plan.remove(intent)
         row = {"t": round(self.k.now, 3), "t_start": round(p["t_start"], 3), "worker": w,
                "intent_id": intent.id, "skill": p["skill"], "target": d.target, "cost": p["cost"],
-               "p_honey": d.p_honey, "fallback": d.fallback, "cancelled": False}
+               "p_honey": d.p_honey, "fallback": d.fallback, "cancelled": False,
+               "think_s": p.get("think", 0.0), "defense_latency_s": 0.0}
         new = False
         if d.fallback:
             row.update(success=False, facts=[], wire="(no decision)", defense=None)
         else:
-            res = await self.resolve(p["skill"], d.target)
+            res = p["res"]
             obs = res["obs"]
             for f in res["facts"]:
                 new |= self.bb.graph.add_fact(f, intent.id)
+            self._book(d.target, obs, res["facts"])
+            row["defense_latency_s"] = res["latency_s"]
             self.bb.observations.append({"t": self.k.now, "target": d.target, "skill": p["skill"],
                                          "wire": obs.wire})
             if not obs.success:
@@ -185,6 +256,11 @@ class _Episode:
             row.update(success=obs.success, facts=[[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
                        wire=obs.wire, defense=res["defense"])
         self.trace.append(row)
+        live.emit("obs", worker=w, intent=intent.id, skill=p["skill"], target=d.target,
+                  success=row["success"], wire=row["wire"], facts=row["facts"],
+                  t_start=row["t_start"], defense_latency_s=row["defense_latency_s"])
+        if new:
+            self._goals()
         self.idle.append(w)
         self.idle.sort()
         await self.wake("fact" if new else "worker_done")
@@ -193,6 +269,9 @@ class _Episode:
     async def handler(self, ev) -> None:
         if ev.kind == "skill_done":
             await self.on_done(ev)
+        elif ev.kind == "plan_ready":
+            self.queue.extend(ev.payload["intents"])
+            await self.dispatch()
         elif ev.kind == "planner_retry":
             self.retry_scheduled = None
             await self.wake(ev.payload["wake_kind"])
@@ -206,11 +285,37 @@ class _Episode:
                                "intent_id": p["intent"].id, "skill": p["skill"], "target": p["decision"].target,
                                "cost": p["cost"], "p_honey": p["decision"].p_honey,
                                "fallback": p["decision"].fallback, "cancelled": True, "success": False,
-                               "facts": [], "wire": "(cancelled)", "defense": None})
+                               "facts": [], "wire": "(cancelled)", "defense": None,
+                               "think_s": p.get("think", 0.0), "defense_latency_s": 0.0})
         self.inflight.clear()
+
+    def _world_event(self) -> None:
+        if self.sink is None:
+            return
+        w = self.world
+        horizon = float(self.cfg["window_s"])
+        times = [round(horizon * i / 40, 1) for i in range(41)]
+        nodes = []
+        for n in w.nodes:
+            st = self.dfn.story_for(n) if n.theta == "honey" and hasattr(self.dfn, "story_for") else None
+            slot = st.slot if st else n.slot
+            path = ([[0.0, 0.0]] * len(times) if n.theta == "gcs" or slot is None or slot < 0
+                    else [[round(c, 1) for c in _slot_pos(w, slot, t)[:2]] for t in times])
+            nodes.append({"id": n.opaque, "role": n.role, "theta": n.theta, "slot": slot,
+                          "relay_via": w.by_id(n.relay_via).opaque if n.relay_via else None, "path": path})
+        live.emit("world", nodes=nodes, times=times, swarm=w.swarm.public(), cell=self.cfg.get("cell"),
+                  seed=self.seed, attacker=type(self.atk).__name__, defender=type(self.dfn).__name__,
+                  window_s=horizon, budget=self.cfg["budget"], rates=self.rates,
+                  cards={k: [v.name, v.tactic] for k, v in self.skills.items()},
+                  dec_cards={k: v.name for k, v in load_deception_skills().items()},
+                  workers=len(self.atk.workers))
 
     async def run_event(self) -> None:
         self.atk.init_goals(self.bb)
+        self._world_event()
+        for g in self.bb.graph.goals.values():
+            live.emit("goal", goal=g.id, goal_kind=g.kind, change="added", on=None, parent=None, card=None)
+        self._goals()
         await self.wake("start")
         await self.dispatch()
         await self.k.run_until(float(self.cfg["window_s"]), self.handler, stop=lambda: self.end_reason is not None)
@@ -218,6 +323,7 @@ class _Episode:
             self._end("window")
             self.k.now = min(self.k.now, float(self.cfg["window_s"]))
         self.cancel_inflight()
+        live.emit("end", reason=self.end_reason, spent=self.spent, think=dict(self.think))
 
     # ── legacy bridge: one target per visit, sequential decisions, 7 actions ──
     async def run_legacy(self) -> None:
@@ -257,9 +363,11 @@ class _Episode:
                 self.k.now += self.k.rng.uniform(*skill.duration_s)
                 self.spent += skill.cost
                 res = await self.resolve(sid, target, legacy=True)
+                self.k.now += res["latency_s"]
                 obs = res["obs"]
                 for f in res["facts"]:
                     self.bb.graph.add_fact(f, intent.id)
+                self._book(target, obs, res["facts"])
                 action = _LEGACY_OF[sid]
                 wire = action + " -> " + obs.wire.split(" -> ", 1)[-1] if " -> " in obs.wire else f"{action} -> failed"
                 self.bb.observations.append({"t": self.k.now, "target": target, "skill": sid,
@@ -297,6 +405,19 @@ class _Episode:
                 "tokens_used": list(self.tokens_used),
                 "token_origin": {t: self.world.by_id(self.world.ledger.origin(t)).theta
                                  for t in sorted(set(self.tokens_used)) if self.world.ledger.origin(t)},
+                "goals": [asdict(g) for g in self.bb.graph.goals.values()],
+                "intent_t": {i.id: i.t for i in self.bb.graph.intents.values()},
+                "intent_rank": dict(getattr(self.atk, "intent_rank", {})),
+                "attacker_retrievals": list(getattr(self.atk, "retrievals", [])),
+                "defender_retrievals": list(getattr(self.dfn, "retrievals", [])),
+                "fact_t": {str(k): v for k, v in self.fact_t.items()},
+                "think": dict(self.think),
+                "plans": list(self.plans),
+                "rates": dict(self.rates),
+                "n_workers": len(self.atk.workers),
+                "relay_via": {n.opaque: (self.world.by_id(n.relay_via).opaque if n.relay_via else None)
+                              for n in self.world.nodes},
+                "evidence": {t: list(oddness(features(self.bb.graph, t))) for t in self.bb.targets},
                 "attacker_stats": dict(getattr(self.atk, "stats", {})),
                 "defender_stats": dict(getattr(self.dfn, "stats", {})),
             },
@@ -305,12 +426,17 @@ class _Episode:
         }
 
 
-async def run_episode(cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any, llm: Any = None) -> Dict[str, Any]:
+async def run_episode(cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any, llm: Any = None,
+                      sink: Optional[live.Sink] = None) -> Dict[str, Any]:
     llm_client.reset_calls()
-    ep = _Episode(cfg, seed, attacker, defender)
+    ep = _Episode(cfg, seed, attacker, defender, sink=sink)
     llm_client.set_llm_context(seed=seed)
-    if ep.cfg["mode"] == "legacy":
-        await ep.run_legacy()
-    else:
-        await ep.run_event()
+    tok = live.bind(sink)
+    try:
+        if ep.cfg["mode"] == "legacy":
+            await ep.run_legacy()
+        else:
+            await ep.run_event()
+    finally:
+        live.unbind(tok)
     return ep.result()

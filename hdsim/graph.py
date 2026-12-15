@@ -27,6 +27,12 @@ class Goal:
     kind: str
     target: Optional[str]
     parent: Optional[str]
+    source: str = "start"              # start | rag (sub-goal from a retrieved card's requirement)
+    t_created: float = 0.0
+    status: str = "open"               # open | reached
+    t_reached: Optional[float] = None
+    reached_by: Optional[int] = None   # event id of the fact that reached it
+    reached_on: Optional[str] = None   # drone the fact came from (None for swarm-wide kinds)
 
 
 @dataclass
@@ -37,6 +43,7 @@ class Intent:
     target: str
     reason: str
     basis: Tuple[int, ...]
+    t: float = 0.0                     # simulated time the intent was formed
 
 
 class ExplorationGraph:
@@ -93,7 +100,7 @@ class ExplorationGraph:
         return list(found.values())
 
     def summary(self, max_facts: int = 40) -> str:
-        goals = "; ".join(f"{g.id}:{g.kind}" + (f"@{g.target}" if g.target else "")
+        goals = "; ".join(f"{g.id}:{g.kind}" + (f"@{g.target}" if g.target else "") + f" [{g.status}]"
                           for g in self.goals.values()) or "(none)"
         facts = self.facts[-max_facts:]
         ftxt = "; ".join(f"{f.kind}@{f.target}" if f.target else f.kind for f in facts) or "(none)"

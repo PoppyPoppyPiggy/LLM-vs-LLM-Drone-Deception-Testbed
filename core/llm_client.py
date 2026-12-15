@@ -75,6 +75,8 @@ def _record_call(model, ms, data, fallback: bool = False, error: str = "") -> No
     _CALLS.append({"model": model, "role": ctx.get("role"), "subrole": ctx.get("subrole"),
                    "turn": ctx.get("turn"), "latency_ms": round(ms, 1),
                    "prompt_tokens": d.get("prompt_eval_count"), "completion_tokens": d.get("eval_count"),
+                   "total_ns": d.get("total_duration"), "load_ns": d.get("load_duration"),
+                   "prompt_ns": d.get("prompt_eval_duration"), "eval_ns": d.get("eval_duration"),
                    # revision (audit C07): every call carries its own success flag + error class,
                    # so auxiliary-call failures (analyst, reviewer, estimator) are countable.
                    "fallback": bool(fallback), "error": error})

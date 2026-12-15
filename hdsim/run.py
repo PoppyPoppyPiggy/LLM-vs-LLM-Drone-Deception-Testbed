@@ -3,7 +3,8 @@
   python3 -m hdsim.run experiments/hd_main.yaml --cells '^b1_' --seeds 0-15 --out results_hd \
       --ollama-url http://127.0.0.1:11435 --think off [--dry-run] [--after-gate]
 
-Writes results_hd/<cell>/traces/s<seed>.json, metrics.csv, config_used.yaml, llm_io.jsonl.
+Writes results_hd/<cell>/traces/s<seed>.json, events/s<seed>.jsonl (live stream for the dashboard),
+metrics.csv, config_used.yaml, llm_io.jsonl.
 Finished seeds are skipped (results are never overwritten). The sha256 of the spec file is stored
 in every trace; --set overrides are written to config_used.yaml and must be reported as deviations.
 """
@@ -24,6 +25,7 @@ import yaml
 
 from core import llm_client
 from core.llm_client import LLMClient  # replaced by a fake in tests
+from hdsim import live
 from hdsim.agents.registry import make
 from hdsim.episode import run_episode
 from hdsim.eval.metrics import episode_metrics
@@ -68,7 +70,8 @@ def cell_config(spec: Dict[str, Any], cell: Dict[str, Any], overrides: Dict[str,
 def _policy_kwargs(cfg: Dict[str, Any], llm: Any, model: str, seed: int) -> Dict[str, Any]:
     return {"seed": seed, "llm": llm, "model": model, "n_workers": int(cfg["n_workers"]),
             "min_gap_s": float(cfg["min_gap_s"]), "temperature": float(cfg["temperature"]),
-            "timeout": float(cfg["timeout"])}
+            "timeout": float(cfg["timeout"]), "rag_k": int(cfg.get("rag_k", 8)),
+            "dec_k": int(cfg.get("dec_k", 4))}
 
 
 async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -> None:
@@ -89,7 +92,15 @@ async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -
             atk = make(cfg["attacker"], cards_off=list(cfg.get("cards_off", [])),
                        **_policy_kwargs(cfg, llm, cfg["attacker_model"], seed))
             dfn = make(cfg["defender"], **_policy_kwargs(cfg, llm, cfg["defender_model"], seed))
-            res = await run_episode(cfg, seed, atk, dfn, llm=llm)
+            (cdir / "events").mkdir(exist_ok=True)
+            ep_path = cdir / "events" / f"s{seed}.jsonl"
+            if ep_path.exists():
+                ep_path.unlink()                      # a half-written stream from an interrupted seed
+            sink = live.Sink(ep_path)
+            try:
+                res = await run_episode(cfg, seed, atk, dfn, llm=llm, sink=sink)
+            finally:
+                sink.close()
             res["cell"], res["seed"] = cfg["cell"], seed
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(res, sort_keys=True, default=str))

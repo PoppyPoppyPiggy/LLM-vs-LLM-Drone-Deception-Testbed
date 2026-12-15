@@ -2,6 +2,8 @@
 workers turn one intent into one decision. Agents only ever see opaque node ids."""
 from __future__ import annotations
 
+from hdsim import live
+
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
@@ -31,7 +33,9 @@ class Blackboard:
     def judge(self, target: str, now: float, p: Optional[float]) -> None:
         if p is None or target not in self.targets:
             return
-        self.judgments.setdefault(target, []).append((now, min(1.0, max(0.0, float(p)))))
+        v = min(1.0, max(0.0, float(p)))
+        self.judgments.setdefault(target, []).append((now, v))
+        live.emit("judge", target=target, p=round(v, 4))
 
     def latest_p(self, target: str) -> Optional[float]:
         js = self.judgments.get(target)

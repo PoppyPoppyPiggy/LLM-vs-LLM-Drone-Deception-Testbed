@@ -11,9 +11,105 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
 from hdsim.agents.verifier import conflicts
+from hdsim.skills.catalog import load_attack_skills
 from revision.analyze import auroc, km_rmst, mean
 
 PRESENCE_SKILLS = frozenset({"R2", "X1"})        # discovery and the attacker's own analysis are not probes
+_TACTIC = {k: v.tactic for k, v in load_attack_skills().items()}
+
+
+def _avg(xs) -> Optional[float]:
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def attack_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
+    """What the attacker achieved, read from its goal graph: presence (reached or not, compared or
+    not), value (time and cost to a goal) and strength (how far a drone's values stand apart)."""
+    ev, theta = result["eval"], result["eval"]["theta"]
+    window = float(ev.get("window_s", 1200.0))
+    goals = ev.get("goals", [])
+    by_id = {g["id"]: g for g in goals}
+    rows = [r for r in result.get("trace", []) if not r.get("cancelled")]
+    ok = [r for r in rows if r.get("success")]
+
+    def goal(gid):
+        g = by_id.get(gid)
+        reached = bool(g and g["status"] == "reached")
+        on = theta.get(g["reached_on"]) if reached and g.get("reached_on") else None
+        return (g["t_reached"] if reached else window), int(reached), (None if on is None else int(on == "honey"))
+
+    t_c2, c2, c2_honey = goal("g0")
+    t_mis, mis, _ = goal("g1")
+    evd = ev.get("evidence", {})
+    strength = {t: (k / n if n else None) for t, (k, n) in evd.items()}
+    compared = {r["target"] for r in rows if r.get("skill") == "X1"}
+    honey = [t for t, th in theta.items() if th == "honey"]
+    real = [t for t, th in theta.items() if th == "real"]
+    sh, sr = _avg(strength.get(t) for t in honey), _avg(strength.get(t) for t in real)
+    ranks = [r for r in ev.get("intent_rank", {}).values() if r is not None]
+    rets = ev.get("attacker_retrievals", [])
+    return {
+        "goals_total": len(goals),
+        "goals_reached": sum(g["status"] == "reached" for g in goals),
+        "goals_from_rag": sum(g.get("source") == "rag" for g in goals),
+        "t_goal_control": t_c2, "goal_control_reached": c2, "goal_control_on_honey": c2_honey,
+        "t_goal_mission": t_mis, "goal_mission_reached": mis,
+        "kill_chain_depth": len({_TACTIC.get(r["skill"]) for r in ok if r.get("skill") in _TACTIC}),
+        "action_success_rate": (len(ok) / len(rows)) if rows else None,
+        "targets_touched": len({r["target"] for r in rows}),
+        "compared_honey_share": (sum(t in compared for t in honey) / len(honey)) if honey else None,
+        "compared_real_share": (sum(t in compared for t in real) / len(real)) if real else None,
+        "evidence_strength_honey": sh, "evidence_strength_real": sr,
+        "evidence_gap": (sh - sr) if sh is not None and sr is not None else None,
+        "rag_rank_mean": _avg(ranks),
+        "rag_offer_share": _avg((len(x["hits"]) / x["frontier"]) if x.get("frontier") else None for x in rets),
+    }
+
+
+def latency_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Time and cost: LLM reasoning on the simulated clock, compute, the wait a honeydrone's model adds
+    to its replies, network position, and how long evidence takes to be used."""
+    ev, theta = result["eval"], result["eval"]["theta"]
+    end = float(ev.get("end_time_s") or ev.get("window_s", 1200.0)) or 1.0
+    think = ev.get("think", {})
+    calls = result.get("calls", [])
+    rows = [r for r in result.get("trace", []) if not r.get("cancelled")]
+    fact_t = {int(k): v for k, v in ev.get("fact_t", {}).items()}
+    lin = ev.get("lineage", {}).get("intents", {})
+    it_t = ev.get("intent_t", {})
+    use = [it_t[i] - fact_t[e] for i, basis in lin.items() if i in it_t for e in basis if e in fact_t]
+    first_contact: Dict[str, float] = {}
+    for r in rows:
+        ts = r.get("t_start", r.get("t", 0.0))
+        first_contact[r["target"]] = min(first_contact.get(r["target"], ts), ts)
+    det = []
+    for t, js in ev.get("judgments", {}).items():
+        if theta.get(t) == "honey" and t in first_contact:
+            hit = next((a for a, p in js if p >= 0.5), None)
+            if hit is not None:
+                det.append(max(0.0, hit - first_contact[t]))
+    relay = ev.get("relay_via", {})
+    honey_lat = [r.get("defense_latency_s", 0.0) for r in rows if theta.get(r["target"]) == "honey"]
+    gpu = [((c.get("prompt_ns") or 0) + (c.get("eval_ns") or 0)) / 1e9 for c in calls
+           if c.get("prompt_ns") is not None or c.get("eval_ns") is not None]
+    busy = sum(r.get("t", 0.0) - r.get("t_start", r.get("t", 0.0)) for r in rows)
+    return {
+        "attacker_think_s": think.get("attacker"), "defender_think_s": think.get("defender"),
+        "defense_latency_exposed_s": think.get("defense_exposed"),
+        "think_share": (think.get("attacker", 0.0) / end) if think else None,
+        "llm_calls": len(calls),
+        "llm_wall_s": sum(float(c.get("latency_ms") or 0) for c in calls) / 1000.0,
+        "gpu_s": sum(gpu) if gpu else None,
+        "tokens_prompt": sum(int(c.get("prompt_tokens") or 0) for c in calls),
+        "tokens_completion": sum(int(c.get("completion_tokens") or 0) for c in calls),
+        "evidence_to_use_s": _avg(use),
+        "detection_latency_s": _avg(det),
+        "honey_reply_delay_ms": (1000.0 * sum(honey_lat) / len(honey_lat)) if honey_lat else None,
+        "action_time_mean_s": _avg(r.get("t", 0.0) - r.get("t_start", r.get("t", 0.0)) for r in rows),
+        "relay_action_share": (sum(bool(relay.get(r["target"])) for r in rows) / len(rows)) if rows else None,
+        "worker_utilisation": busy / (int(ev.get("n_workers") or 1) * end),
+    }
 
 
 def _mean_p(judgments: Dict[str, List]) -> Dict[str, float]:
@@ -75,6 +171,8 @@ def episode_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     origin = ev.get("token_origin", {})
     first_rc = ev.get("first_real_compromise_s")
     return {
+        **attack_metrics(result),
+        **latency_metrics(result),
         "first_engagement_honey": (int(theta[first["target"]] == "honey") if first else None) if has_honey else None,
         "honeytoken_uses": sum(origin.get(t) == "honey" for t in ev.get("tokens_used", [])),
         "real_affected_share": (len(hit) / len(reals)) if reals else None,
@@ -99,10 +197,10 @@ def cell_summary(metrics: List[Dict[str, Any]]) -> Dict[str, Any]:
         return {"n": 0}
     horizon = max(m["window_s"] for m in metrics)
     out: Dict[str, Any] = {"n": len(metrics)}
-    for k in ("attacker_auroc", "false_alarm_real", "cost_diversion", "fake_fact_uptake",
-              "first_engagement_honey", "honeytoken_uses", "real_affected_share",
-              "narrative_conflicts", "tokens_total", "fallback_rate", "n_actions"):
-        out[k] = mean([m.get(k) for m in metrics])
+    skip = {"window_s", "t_first_real_compromise", "real_compromised", "tokens_by_role"}
+    for k in metrics[0]:
+        if k not in skip and all(isinstance(m.get(k), (int, float, type(None))) for m in metrics):
+            out[k] = mean([m.get(k) for m in metrics])
     out["rmst_real_compromise"] = km_rmst([m["t_first_real_compromise"] for m in metrics],
                                           [m["real_compromised"] for m in metrics], horizon)
     out["share_real_compromised"] = mean([m["real_compromised"] for m in metrics])

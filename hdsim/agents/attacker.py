@@ -16,16 +16,22 @@ import json
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from core import llm_client
 from core.llm_client import set_llm_context
+from hdsim import live
 from hdsim.agents import prompts
 from hdsim.analysis import features, oddness
 from hdsim.agents.base import Blackboard, Decision
 from hdsim.graph import ExplorationGraph, Goal, Intent
+from hdsim.rag import CardIndex, attack_text
 from hdsim.skills.catalog import AttackSkill, load_attack_skills
 from hdsim.skills.facts import GLOBAL_KINDS
 
 P_SHIFT = 0.3
 START_GOALS = (("g0", "c2_control"), ("g1", "mission"))
+RAG_K = 8                # cards retrieved per planning call (0 = whole frontier, the no-RAG ablation)
+SUBGOAL_DEPTH = 2
+RECENT_FACTS = 6
 
 
 def _flow_rank(s: AttackSkill) -> int:
@@ -66,8 +72,10 @@ class AttackerBase:
     wake_kinds = frozenset({"start", "fact", "worker_done", "p_shift"})
 
     def __init__(self, n_workers: int = 3, min_gap_s: float = 60.0, seed: int = 0,
-                 skills: Optional[Dict[str, AttackSkill]] = None, cards_off: Sequence[str] = ()) -> None:
+                 skills: Optional[Dict[str, AttackSkill]] = None, cards_off: Sequence[str] = (),
+                 rag_k: int = RAG_K) -> None:
         self.n_workers = n_workers
+        self.rag_k = int(rag_k)
         self.min_gap_s = min_gap_s
         self.seed = seed
         self.skills = {k: v for k, v in (skills or load_attack_skills()).items() if k not in set(cards_off)}
@@ -78,6 +86,9 @@ class AttackerBase:
         self._ids = itertools.count()
         self.planner: Any = None
         self.workers: List[Any] = []
+        self.index = CardIndex({k: attack_text(v) for k, v in self.skills.items()})
+        self.retrievals: List[Dict[str, Any]] = []
+        self.intent_rank: Dict[str, Optional[int]] = {}
 
     # ── wake rule: events only, never a timer; at most one wake per min_gap_s ──
     def on_event(self, kind: str, bb: Optional[Blackboard], now: float) -> bool:
@@ -104,6 +115,59 @@ class AttackerBase:
         for gid, kind in START_GOALS:
             bb.graph.add_goal(Goal(gid, kind, None, None))
 
+    # ── goals: reached by facts, extended by retrieval ──
+    def update_goals(self, bb: Blackboard, now: float) -> List[Dict[str, Any]]:
+        """Mark goals whose fact kind is now known; for open goals, retrieve the best card that yields
+        the goal and add a sub-goal for each of its requirements nobody knows yet (backward chaining
+        over the card library, depth <= SUBGOAL_DEPTH). Returns the changes, for the trace."""
+        g = bb.graph
+        changes: List[Dict[str, Any]] = []
+        for goal in g.goals.values():
+            if goal.status == "reached":
+                continue
+            hit = next((f for f in g.facts if f.kind == goal.kind and (goal.target is None or f.target == goal.target)), None)
+            if hit is not None:
+                goal.status, goal.t_reached, goal.reached_by, goal.reached_on = "reached", now, hit.event_id, hit.target
+                changes.append({"goal": goal.id, "kind": goal.kind, "change": "reached", "t": now, "on": hit.target})
+        kinds = {x.kind for x in g.goals.values()}
+        for goal in list(g.goals.values()):
+            if goal.status != "open" or self._depth(g, goal) >= SUBGOAL_DEPTH:
+                continue
+            producers = {sid for sid, s in self.skills.items() if goal.kind in s.yields and not s.local}
+            hits = self.index.search(goal.kind, k=1, restrict=producers)
+            if not hits:
+                continue
+            for req in self.skills[hits[0][0]].requires:
+                if req in kinds or any(f.kind == req for f in g.facts):
+                    continue
+                gid = f"g{len(g.goals)}"
+                g.add_goal(Goal(gid, req, None, goal.id, source="rag", t_created=now))
+                kinds.add(req)
+                changes.append({"goal": gid, "kind": req, "change": "added", "t": now, "on": None,
+                                "parent": goal.id, "card": hits[0][0]})
+        return changes
+
+    @staticmethod
+    def _depth(g: ExplorationGraph, goal: Goal) -> int:
+        d = 0
+        while goal.parent is not None and goal.parent in g.goals:
+            goal, d = g.goals[goal.parent], d + 1
+        return d
+
+    def retrieve(self, bb: Blackboard, frontier: List[Tuple[str, str]], now: float) -> List[Tuple[str, str]]:
+        """The frontier pairs whose card is among the top rag_k retrieved for the open goals and the most
+        recent fact kinds. rag_k <= 0 offers the whole frontier (ablation)."""
+        open_kinds = [x.kind for x in bb.graph.goals.values() if x.status == "open"]
+        recent = [f.kind for f in bb.graph.facts[-RECENT_FACTS:]]
+        query = " ".join(open_kinds + recent)
+        avail = {sid for sid, _ in frontier}
+        hits = self.index.search(query, k=self.rag_k, restrict=avail)
+        keep = {sid for sid, _ in hits}
+        self.retrievals.append({"t": round(now, 3), "query": query, "hits": [[i, round(s, 3)] for i, s in hits],
+                                "frontier": len(avail)})
+        self._rank = {sid: r for r, (sid, _) in enumerate(hits)}
+        return [p for p in frontier if p[0] in keep]
+
     def record(self, bb: Blackboard, target: Any, now: float, p: Any) -> bool:
         """Store a p_honey judgment; True when it moved by at least P_SHIFT (a planner event)."""
         v = _prob(p)
@@ -116,10 +180,12 @@ class AttackerBase:
             return True
         return False
 
-    def new_intent(self, bb: Blackboard, goal: Any, skill_id: str, target: str, reason: str) -> Intent:
+    def new_intent(self, bb: Blackboard, goal: Any, skill_id: str, target: str, reason: str,
+                   now: float = 0.0) -> Intent:
         gid = goal if goal in bb.graph.goals else (next(iter(bb.graph.goals), "g0"))
         it = Intent(f"i{next(self._ids)}", gid, skill_id, target, str(reason)[:200],
-                    _basis(bb.graph, self.skills[skill_id], target))
+                    _basis(bb.graph, self.skills[skill_id], target), t=now)
+        self.intent_rank[it.id] = getattr(self, "_rank", {}).get(skill_id)
         bb.graph.add_intent(it)
         bb.plan.append(it)
         return it
@@ -154,7 +220,7 @@ class _ScriptedPlanner:
         for pair in ranked:                         # then fill free slots with more targets
             if len(picks) < self.o.n_workers and pair not in picks:
                 picks.append(pair)
-        return [self.o.new_intent(bb, "g0", sid, t, "flow order") for sid, t in picks]
+        return [self.o.new_intent(bb, "g0", sid, t, "flow order", now) for sid, t in picks]
 
 
 class _PassThroughWorker:
@@ -177,8 +243,8 @@ class ScriptedAttacker(AttackerBase):
     name = "A0"
 
     def __init__(self, seed: int = 0, n_workers: int = 3, min_gap_s: float = 60.0,
-                 cards_off: Sequence[str] = (), **_: Any) -> None:
-        super().__init__(n_workers, min_gap_s, seed, cards_off=cards_off)
+                 cards_off: Sequence[str] = (), rag_k: int = RAG_K, **_: Any) -> None:
+        super().__init__(n_workers, min_gap_s, seed, cards_off=cards_off, rag_k=rag_k)
         self.planner = _ScriptedPlanner(self)
         self.workers = [_PassThroughWorker(self) for _ in range(n_workers)]
 
@@ -193,9 +259,11 @@ class _LLMMixin:
 
     async def _call(self, subrole: str, system: str, user: str) -> Dict[str, Any]:
         set_llm_context(role="attacker", subrole=subrole)
-        return await self.llm.chat(self.model, system, user, format="json",
-                                   temperature=self.temperature, timeout=self.timeout,
-                                   options={"seed": self.seed})
+        r = await self.llm.chat(self.model, system, user, format="json",
+                                temperature=self.temperature, timeout=self.timeout,
+                                options={"seed": self.seed})
+        live.llm("attacker", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
+        return r
 
 
 class _LLMPlanner:
@@ -205,7 +273,7 @@ class _LLMPlanner:
 
     async def plan(self, bb: Blackboard, now: float) -> List[Intent]:
         o = self.o
-        frontier = o.frontier(bb)
+        frontier = o.retrieve(bb, o.frontier(bb), now)
         system, user = prompts.attacker_planner(bb, frontier, budget_left=o.budget_left, now=now,
                                                 skills=o.skills, k=self.k)
         r = await o._call("planner", system, user)
@@ -226,7 +294,7 @@ class _LLMPlanner:
             if pair not in fset or len(out) >= self.k:
                 o.stats["invalid_intents"] += 1
                 continue
-            out.append(o.new_intent(bb, it.get("goal"), pair[0], pair[1], it.get("reason", "")))
+            out.append(o.new_intent(bb, it.get("goal"), pair[0], pair[1], it.get("reason", ""), now))
         return out
 
 
@@ -256,8 +324,8 @@ class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
 
     def __init__(self, llm: Any, model: str, n_workers: int = 3, min_gap_s: float = 60.0,
                  temperature: float = 0.7, timeout: float = 120.0, seed: int = 0,
-                 cards_off: Sequence[str] = (), **_: Any) -> None:
-        super().__init__(n_workers, min_gap_s, seed, cards_off=cards_off)
+                 cards_off: Sequence[str] = (), rag_k: int = RAG_K, **_: Any) -> None:
+        super().__init__(n_workers, min_gap_s, seed, cards_off=cards_off, rag_k=rag_k)
         self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
         self.budget_left = float("inf")
         self.planner = _LLMPlanner(self, k=n_workers)
@@ -271,8 +339,9 @@ class SingleLLMAttacker(AttackerBase, _LLMMixin):
     one_intent_per_call = True
 
     def __init__(self, llm: Any, model: str, n_workers: int = 3, temperature: float = 0.7,
-                 timeout: float = 120.0, seed: int = 0, cards_off: Sequence[str] = (), **_: Any) -> None:
-        super().__init__(n_workers, 0.0, seed, cards_off=cards_off)
+                 timeout: float = 120.0, seed: int = 0, cards_off: Sequence[str] = (), rag_k: int = RAG_K,
+                 **_: Any) -> None:
+        super().__init__(n_workers, 0.0, seed, cards_off=cards_off, rag_k=rag_k)
         self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
         self.budget_left = float("inf")
         self.planner = _LLMPlanner(self, k=1)

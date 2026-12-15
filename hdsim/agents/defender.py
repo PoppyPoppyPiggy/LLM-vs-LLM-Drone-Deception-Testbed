@@ -23,15 +23,19 @@ import random
 from collections import Counter
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
+from core import llm_client
 from core.llm_client import set_llm_context
+from hdsim import live
 from hdsim.agents import prompts
 from hdsim.invariants import AFTER_INJECTION, PROBES, InvariantState
 from hdsim.observe import Story
+from hdsim.rag import CardIndex, attack_text, deception_text
 from hdsim.skills.catalog import INVARIANTS, AttackSkill, load_deception_skills
 from hdsim.world import Node
 
 MAX_EXTRA = 1
 WORKER_SKILLS = tuple(f"S{i}" for i in range(1, 13))      # S13 is the swarm planner's role
+DEC_K = 4                # deception cards retrieved per probe (0 = all twelve, the no-RAG ablation)
 LURE_SKILLS = frozenset({"S4", "S11", "S12"})              # Engage lures / decoy network / decoy persona
 Response = Tuple[Optional[str], Set[str]]
 
@@ -221,12 +225,21 @@ class Concealed(DefenderBase):
 # ───────────────────────── LLM defenders ─────────────────────────
 class _LLMDefender(DefenderBase):
     def __init__(self, llm: Any, model: str, temperature: float = 0.7, timeout: float = 120.0,
-                 seed: int = 0, **kw: Any) -> None:
+                 seed: int = 0, dec_k: int = DEC_K, **kw: Any) -> None:
         super().__init__(seed)
         self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
         self.history: Dict[str, List[str]] = {}
         self.cards = {k: self.ds[k] for k in WORKER_SKILLS}     # workers are offered S1–S12 only
         self.focus: Optional[str] = None
+        self.dec_k = int(dec_k)
+        self.dindex = CardIndex({k: deception_text(v) for k, v in self.cards.items()})
+        self.retrievals: List[Dict[str, Any]] = []
+
+    def offered(self, skill: AttackSkill, now: float) -> Dict[str, Any]:
+        """Deception cards retrieved for what the attacker just did (all twelve when dec_k <= 0)."""
+        hits = self.dindex.search(attack_text(skill), k=self.dec_k)
+        self.retrievals.append({"t": round(now, 3), "attack": skill.id, "hits": [[i, round(s, 3)] for i, s in hits]})
+        return {i: self.cards[i] for i, _ in hits}
 
     def story_view(self, node: Node) -> Dict[str, Any]:
         st = self.story_for(node)
@@ -242,9 +255,11 @@ class _LLMDefender(DefenderBase):
     async def _call(self, subrole: str, system: str, user: str) -> Dict[str, Any]:
         set_llm_context(role="defender", subrole=subrole)
         self.stats["calls"] += 1
-        return await self.llm.chat(self.model, system, user, format="json",
-                                   temperature=self.temperature, timeout=self.timeout,
-                                   options={"seed": self.seed})
+        r = await self.llm.chat(self.model, system, user, format="json",
+                                temperature=self.temperature, timeout=self.timeout,
+                                options={"seed": self.seed})
+        live.llm("defender", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
+        return r
 
     def _parse(self, r: Dict[str, Any]) -> Optional[Tuple[str, Set[str], Optional[bool]]]:
         if r.get("_fallback") or r.get("skill") not in WORKER_SKILLS:
@@ -272,10 +287,12 @@ class _LLMDefender(DefenderBase):
             return
         if r.get("focus") in INVARIANTS:
             self.focus = r["focus"]
+        live.emit("defense_plan", focus=self.focus, note=str(r.get("note", ""))[:200])
 
     async def _worker(self, node, skill, now) -> Response:
         ev = self._event(node, skill, now)
-        res = self._parse(await self._call("worker", *prompts.defender_worker(ev, self.story_view(node), self.cards)))
+        res = self._parse(await self._call("worker", *prompts.defender_worker(ev, self.story_view(node),
+                                                                               self.offered(skill, now))))
         return self._done(node, skill, now, *res) if res else self._fallback(node, skill, now)
 
 
@@ -311,8 +328,9 @@ class LLMSelfReview(_LLMDefender):
     async def respond(self, node, skill, now, inv=None) -> Response:
         ev = self._event(node, skill, now)
         view = self.story_view(node)
-        r1 = await self._call("worker", *prompts.defender_worker(ev, view, self.cards))
-        r2 = await self._call("review", *prompts.defender_review(ev, view, self.cards, r1))
+        cards = self.offered(skill, now)
+        r1 = await self._call("worker", *prompts.defender_worker(ev, view, cards))
+        r2 = await self._call("review", *prompts.defender_review(ev, view, cards, r1))
         res = self._parse(r2) or self._parse(r1)
         return self._done(node, skill, now, *res) if res else self._fallback(node, skill, now)
 

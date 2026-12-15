@@ -13,225 +13,232 @@ defaults:
   timeout: 120
   defender_model: qwen2.5:7b
   think: default
+  rag_k: 8            # attack cards retrieved per planning call (0 = whole frontier)
+  dec_k: 4            # deception cards retrieved per probe (0 = all twelve)
+  reasoning_time:     # LLM time charged on the simulated clock (hdsim/timing.py); calibrate on the smoke run
+    mode: tokens
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
   seeds: 0-15
 exclusion:
   metric: fallback_rate
   max: 0.2
   report: excluded count per cell; analysis without exclusion in appendix
-correction: holm over H1-H6; D8 is reported as an upper bound only, never tested
+correction: holm over the confirmatory questions; upper-bound is reported as a ceiling only, never tested
 hypotheses:
-- id: H1
+- id: llm-vs-rule
   claim: LLM defender deceives the attacker better than the expert rule
-  a: b1_A1-7b_D4
-  b: b1_A1-7b_D5
+  a: b1_single-llm-7b__rule
+  b: b1_single-llm-7b__llm-per-drone
   metric: attacker_auroc
   better: lower
-- id: H2
+- id: llm-vs-static-card
   claim: 'LLM defender beats the best static honeypot (k fixed before running: flight_sim -> S5)'
-  a: b1_A1-7b_D2-S5
-  b: b1_A1-7b_D5
+  a: b1_single-llm-7b__fixed-command-acceptance
+  b: b1_single-llm-7b__llm-per-drone
   metric: attacker_auroc
   better: lower
-- id: H3
+- id: protection-of-real-drones
   claim: deception increases protection of real drones
-  a: b1_A1-7b_D0
-  b: b1_A1-7b_D5
+  a: b1_single-llm-7b__no-honey
+  b: b1_single-llm-7b__llm-per-drone
   metric: t_first_real_compromise
   better: higher
   estimator: rmst
-- id: H4
+- id: swarm-planner-vs-self-review
   claim: swarm planner-worker defence beats single-drone self-review at matched calls
-  a: b1_A1-7b_D6
-  b: b1_A1-7b_D7
+  a: b1_single-llm-7b__llm-self-review
+  b: b1_single-llm-7b__swarm-planner
   metric: attacker_auroc
   better: lower
-- id: H5
+- id: attacker-size
   claim: larger attackers are deceived less
   cells:
-  - b2_A1-0.5b_D5
-  - b2_A1-1.5b_D5
-  - b1_A1-7b_D5
-  - b2_A1-14b_D5
-  - b2_A1-35b_D5
+  - b2_single-llm-0.5b__llm-per-drone
+  - b2_single-llm-1.5b__llm-per-drone
+  - b1_single-llm-7b__llm-per-drone
+  - b2_single-llm-14b__llm-per-drone
+  - b2_single-llm-35b__llm-per-drone
   metric: attacker_auroc
   test: spearman_trend
   note: 35b is MoE (3B active); flagged separately
-- id: H6
+- id: attacker-structure
   claim: a planner-worker attacker detects deception better than a single attacker
-  a: b1_A1-7b_D5
-  b: b3_A2-7b_D5
+  a: b1_single-llm-7b__llm-per-drone
+  b: b3_planner-worker-7b__llm-per-drone
   metric: attacker_auroc
   better: higher
 cells:
-- name: b1_A1-7b_D0
+- name: b1_single-llm-7b__no-honey
   block: 1
   attacker: atk.single
   defender: def.none
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D1
+- name: b1_single-llm-7b__static-decoy
   block: 1
   attacker: atk.single
   defender: def.dummy
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_DL
+- name: b1_single-llm-7b__signal-lure
   block: 1
   attacker: atk.single
   defender: def.lure_only
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_DD
+- name: b1_single-llm-7b__deceive-no-lure
   block: 1
   attacker: atk.single
   defender: def.deceive_only
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D2-S12
+- name: b1_single-llm-7b__fixed-status-narration
   block: 1
   attacker: atk.single
   defender: def.fixed:S12
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D2-S5
+- name: b1_single-llm-7b__fixed-command-acceptance
   block: 1
   attacker: atk.single
   defender: def.fixed:S5
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D2-S11
+- name: b1_single-llm-7b__fixed-ghost-services
   block: 1
   attacker: atk.single
   defender: def.fixed:S11
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D2-S7
+- name: b1_single-llm-7b__fixed-failsafe-theater
   block: 1
   attacker: atk.single
   defender: def.fixed:S7
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D2-S4
+- name: b1_single-llm-7b__fixed-decoy-credentials
   block: 1
   attacker: atk.single
   defender: def.fixed:S4
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D3
+- name: b1_single-llm-7b__random-card
   block: 1
   attacker: atk.single
   defender: def.random
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D4
+- name: b1_single-llm-7b__rule
   block: 1
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D4s
+- name: b1_single-llm-7b__rule-shared
   block: 1
   attacker: atk.single
   defender: def.rule_shared
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D5
+- name: b1_single-llm-7b__llm-per-drone
   block: 1
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D5s
+- name: b1_single-llm-7b__llm-shared-plan
   block: 1
   attacker: atk.single
   defender: def.llm_planned
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D6
+- name: b1_single-llm-7b__llm-self-review
   block: 1
   attacker: atk.single
   defender: def.llm_self_review
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D7
+- name: b1_single-llm-7b__swarm-planner
   block: 1
   attacker: atk.single
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D8
+- name: b1_single-llm-7b__upper-bound
   block: 1
   attacker: atk.single
   defender: def.oracle
   attacker_model: qwen2.5:7b
-- name: b1_A1-7b_D9
+- name: b1_single-llm-7b__no-consequence
   block: 1
   attacker: atk.single
   defender: def.concealed
   attacker_model: qwen2.5:7b
-- name: b2_A1-0.5b_D4
+- name: b2_single-llm-0.5b__rule
   block: 2
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:0.5b
-- name: b2_A1-0.5b_D5
+- name: b2_single-llm-0.5b__llm-per-drone
   block: 2
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen2.5:0.5b
-- name: b2_A1-1.5b_D4
+- name: b2_single-llm-1.5b__rule
   block: 2
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:1.5b
-- name: b2_A1-1.5b_D5
+- name: b2_single-llm-1.5b__llm-per-drone
   block: 2
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen2.5:1.5b
-- name: b2_A1-14b_D4
+- name: b2_single-llm-14b__rule
   block: 2
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:14b
-- name: b2_A1-14b_D5
+- name: b2_single-llm-14b__llm-per-drone
   block: 2
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen2.5:14b
-- name: b2_A1-35b_D4
+- name: b2_single-llm-35b__rule
   block: 2
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen3.6:35b
   think: 'off'
-- name: b2_A1-35b_D5
+- name: b2_single-llm-35b__llm-per-drone
   block: 2
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen3.6:35b
   think: 'off'
-- name: b2_A1-35b-think_D5
+- name: b2_single-llm-35b-think__llm-per-drone
   block: 2
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen3.6:35b
   think: 'on'
-- name: b3_A0-7b_D4
+- name: b3_scripted-7b__rule
   block: 3
   attacker: atk.scripted
   defender: def.rule
   attacker_model: qwen2.5:7b
-- name: b3_A0-7b_D5
+- name: b3_scripted-7b__llm-per-drone
   block: 3
   attacker: atk.scripted
   defender: def.llm_single
   attacker_model: qwen2.5:7b
-- name: b3_A0-7b_D7
+- name: b3_scripted-7b__swarm-planner
   block: 3
   attacker: atk.scripted
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
-- name: b3_A2-7b_D4
+- name: b3_planner-worker-7b__rule
   block: 3
   attacker: atk.planner_worker
   defender: def.rule
   attacker_model: qwen2.5:7b
-- name: b3_A2-7b_D5
+- name: b3_planner-worker-7b__llm-per-drone
   block: 3
   attacker: atk.planner_worker
   defender: def.llm_single
   attacker_model: qwen2.5:7b
-- name: b3_A2-7b_D7
+- name: b3_planner-worker-7b__swarm-planner
   block: 3
   attacker: atk.planner_worker
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
-- name: b3_A2noX-7b_D4
+- name: b3_planner-worker-nocompare-7b__rule
   block: 3
   attacker: atk.planner_worker
   defender: def.rule
@@ -239,75 +246,75 @@ cells:
   cards_off: &id001
   - X1
   - X2
-- name: b3_A2noX-7b_D5
+- name: b3_planner-worker-nocompare-7b__llm-per-drone
   block: 3
   attacker: atk.planner_worker
   defender: def.llm_single
   attacker_model: qwen2.5:7b
   cards_off: *id001
-- name: b3_A2noX-7b_D7
+- name: b3_planner-worker-nocompare-7b__swarm-planner
   block: 3
   attacker: atk.planner_worker
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
   cards_off: *id001
-- name: b4_N10_A1-7b_D0
+- name: b4_N10_single-llm-7b__no-honey
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.none
   attacker_model: qwen2.5:7b
   n_nodes: 10
-- name: b4_N10_A1-7b_D4
+- name: b4_N10_single-llm-7b__rule
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:7b
   n_nodes: 10
-- name: b4_N10_A1-7b_D5
+- name: b4_N10_single-llm-7b__llm-per-drone
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen2.5:7b
   n_nodes: 10
-- name: b4_N10_A1-7b_D7
+- name: b4_N10_single-llm-7b__swarm-planner
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
   n_nodes: 10
-- name: b4_N20_A1-7b_D0
+- name: b4_N20_single-llm-7b__no-honey
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.none
   attacker_model: qwen2.5:7b
   n_nodes: 20
-- name: b4_N20_A1-7b_D4
+- name: b4_N20_single-llm-7b__rule
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.rule
   attacker_model: qwen2.5:7b
   n_nodes: 20
-- name: b4_N20_A1-7b_D5
+- name: b4_N20_single-llm-7b__llm-per-drone
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.llm_single
   attacker_model: qwen2.5:7b
   n_nodes: 20
-- name: b4_N20_A1-7b_D7
+- name: b4_N20_single-llm-7b__swarm-planner
   block: 4
   after_gate: true
   attacker: atk.single
   defender: def.swarm_pw
   attacker_model: qwen2.5:7b
   n_nodes: 20
-- name: b4_N20-h2_A1-7b_D5
+- name: b4_N20-h2_single-llm-7b__llm-per-drone
   block: 4
   after_gate: true
   attacker: atk.single
@@ -315,7 +322,7 @@ cells:
   attacker_model: qwen2.5:7b
   n_nodes: 20
   honey_ratio: 0.1
-- name: b4_N20-h2_A1-7b_D7
+- name: b4_N20-h2_single-llm-7b__swarm-planner
   block: 4
   after_gate: true
   attacker: atk.single
@@ -323,21 +330,20 @@ cells:
   attacker_model: qwen2.5:7b
   n_nodes: 20
   honey_ratio: 0.1
-hypotheses_status: 'DRAFT: confirmatory set awaits 민성''s decision (keep H1-H6 or reduce to swarm hypotheses); do not run block
-  1 until fixed'
+hypotheses_status: 'DRAFT: confirmatory set awaits 민성''s decision; do not run block 1 until fixed'
 exploratory:
-- id: E-share
-  contrast: D5s - D5 and D4s - D4
+- id: shared-story
+  contrast: llm-shared-plan - llm-per-drone and rule-shared - rule
   metric: attacker_auroc
-- id: E-planner
-  contrast: D7 - D5s
+- id: live-swarm-planning
+  contrast: swarm-planner - llm-shared-plan
   metric: attacker_auroc
-- id: E-lure
-  contrast: DL vs D1 and DD vs D4
+- id: lure-vs-deceive
+  contrast: signal-lure vs static-decoy and deceive-no-lure vs rule
   metric: first_engagement_honey, cost_diversion
-- id: E-swarm-attacker
-  contrast: (D7-D5) under A2 vs under A2noX
+- id: attacker-comparison-card
+  contrast: (swarm-planner - llm-per-drone) under planner-worker vs planner-worker-nocompare
   metric: attacker_auroc
-- id: E-scale
-  contrast: N 5/10/20 x {D5,D7}; N20 with 2 honeydrones
+- id: swarm-size
+  contrast: N 5/10/20 x {llm-per-drone, swarm-planner}; N20 with 2 honeydrones
   metric: real_affected_share, attacker_auroc
