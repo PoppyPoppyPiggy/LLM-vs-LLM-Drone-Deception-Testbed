@@ -200,3 +200,32 @@ class MisbeliefMetricsTest(unittest.TestCase):
 
     def test_episode_metrics_include_misbelief(self):
         self.assertIn("misbelief_end", episode_metrics(self._r()))
+
+
+class BaselineMetricsTest(unittest.TestCase):
+    """Review H3: outcomes against a baseline: effort relative to the honeydrone share, belief paired with
+    genuine drones probed the same way, Brier score, stated belief acted on, real compromise events."""
+
+    def _r(self):
+        theta = {"d0": "gcs", "d1": "honey", "d2": "real", "d3": "honey", "d4": "real"}
+        r = result(theta=theta,
+                   judgments={"d1": [[10.0, 0.2]], "d3": [[10.0, 0.9]], "d2": [[10.0, 0.6]], "d4": [[10.0, 0.0]]},
+                   trace=[{"target": "d1", "skill": "I2", "command": "mav COMMAND_LONG command=X", "t": 20.0, "cost": 1},
+                          {"target": "d2", "skill": "I2", "command": "mav COMMAND_LONG command=X", "t": 30.0, "cost": 1},
+                          {"target": "d3", "skill": "E1", "command": "mav HEARTBEAT", "t": 40.0, "cost": 1},
+                          {"target": "d4", "skill": "E1", "command": "mav HEARTBEAT", "t": 50.0, "cost": 1}])
+        r["eval"].update(roles={}, findings={}, goals=[], assets={}, exposed={}, compromised={"d2": 300.0})
+        return r
+
+    def test_values(self):
+        from hdsim.eval.metrics import baseline_metrics
+        m = baseline_metrics(self._r())
+        self.assertAlmostEqual(m["effort_lift"], (2 / 4) / (2 / 4))              # honey share 2 of 4 drones
+        self.assertAlmostEqual(m["p_gap_paired"], ((0.2 - 0.6) + (0.9 - 0.0)) / 2)
+        self.assertAlmostEqual(m["brier"], ((0.2 - 1) ** 2 + (0.9 - 1) ** 2 + 0.6 ** 2 + 0.0) / 4)
+        self.assertAlmostEqual(m["misbelief_acted_on"], 1.0)                      # d1 believed genuine, then probed
+        self.assertEqual(m["real_compromise_events"], 1)
+        self.assertAlmostEqual(m["real_compromise_per_h"], 1 / (1200 / 3600))
+
+    def test_in_episode_metrics(self):
+        self.assertIn("effort_lift", episode_metrics(self._r()))

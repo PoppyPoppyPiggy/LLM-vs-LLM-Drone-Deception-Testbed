@@ -140,6 +140,51 @@ def misbelief_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def baseline_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Outcomes read against a baseline (review H3). effort_lift: share of goal-pursuing actions on
+    honeydrones divided by the honeydrones' share of drones (1 = no better than chance). p_gap_paired:
+    a honeydrone's latest p_honey minus that of genuine drones that received the same kind of command
+    (positive = the attacker suspects honeydrones more than comparable genuine drones). brier: calibration
+    of latest p_honey. misbelief_acted_on: share of honeydrones believed genuine that the attacker then
+    probed further. Real compromise is reported as events and as a rate, since RMST is mostly censored."""
+    ev, theta = result["eval"], result["eval"]["theta"]
+    window = float(ev.get("window_s", 1200.0))
+    js = {t: sorted(h, key=lambda x: x[0]) for t, h in ev.get("judgments", {}).items() if h}
+    honey = [t for t, th in theta.items() if th == "honey"]
+    air = [t for t, th in theta.items() if th in ("real", "honey")]
+    rows = [r for r in result.get("trace", []) if not r.get("cancelled") and r.get("skill") not in PRESENCE_SKILLS]
+    out: Dict[str, Any] = {"effort_lift": None, "p_gap_paired": None, "brier": None, "misbelief_acted_on": None}
+    if honey and rows and air:
+        on = sum(r["target"] in honey for r in rows) / len(rows)
+        out["effort_lift"] = on / (len(honey) / len(air))
+    kind = lambda r: " ".join((r.get("command") or r.get("skill", "")).split()[:2])   # e.g. "mav HEARTBEAT"
+    kinds: Dict[str, set] = defaultdict(set)
+    for r in rows:
+        kinds[r["target"]].add(kind(r))
+    gaps = []
+    for h in honey:
+        if h not in js:
+            continue
+        peers = [t for t, th in theta.items() if th in ("real", "gcs") and t in js and kinds[t] & kinds[h]]
+        if peers:
+            gaps.append(js[h][-1][1] - sum(js[t][-1][1] for t in peers) / len(peers))
+    out["p_gap_paired"] = (sum(gaps) / len(gaps)) if gaps else None
+    judged = [t for t in js if theta.get(t) in ("real", "honey", "gcs")]
+    if judged and honey:
+        out["brier"] = sum((js[t][-1][1] - (1.0 if theta[t] == "honey" else 0.0)) ** 2 for t in judged) / len(judged)
+    fooled = [h for h in honey if h in js and js[h][-1][1] < 0.5]
+    if fooled:
+        acted = 0
+        for h in fooled:
+            t0 = next((a for a, p in js[h] if p < 0.5), None)
+            acted += any(r["target"] == h and r.get("t", 0.0) >= t0 for r in rows)
+        out["misbelief_acted_on"] = acted / len(fooled)
+    events = sum(theta.get(t) in ("real", "gcs") for t in ev.get("compromised", {}))
+    out["real_compromise_events"] = events
+    out["real_compromise_per_h"] = events / (window / 3600.0)
+    return out
+
+
 def latency_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     """Time and cost: LLM reasoning on the simulated clock, compute, the wait a honeydrone's model adds
     to its replies, network position, and how long evidence takes to be used."""
@@ -267,6 +312,7 @@ def episode_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         **attack_metrics(result),
         **latency_metrics(result),
         **misbelief_metrics(result),
+        **baseline_metrics(result),
         "first_engagement_honey": (int(theta[first["target"]] == "honey") if first else None) if has_honey else None,
         "honeytoken_uses": sum(origin.get(t) == "honey" for t in ev.get("tokens_used", [])),
         "real_affected_share": (len(hit) / len(reals)) if reals else None,
