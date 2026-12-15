@@ -81,3 +81,12 @@ class EpisodeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LineageTest(unittest.TestCase):
+    def test_presence_facts_are_not_counted_as_deceptive_content(self):
+        r = ep(seed=2)
+        hf = set(r["eval"]["lineage"]["honey_facts"])
+        kinds = {f[0] for x in r["trace"] for f in x["facts"] if f[3] in hf}
+        self.assertTrue(kinds)
+        self.assertFalse(kinds & {"rf_presence", "drone_located"})

@@ -24,6 +24,7 @@ from hdsim.skills.facts import TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
 
 COMPROMISE_KINDS = frozenset({"c2_control", "companion_shell", "persistence"})
+PRESENCE_KINDS = frozenset({"rf_presence", "drone_located"})   # true of any drone: not deceptive content
 DEFAULTS = {"window_s": 1200.0, "budget": 200.0, "n_nodes": 5, "honey_ratio": 0.4, "mode": "event",
             "legacy_steps": 12}
 
@@ -131,10 +132,10 @@ class _Episode:
         for kind, tgt, value in obs.facts:
             f = Fact(kind, tgt, value, next(self.eids))
             new_facts.append(f)
-            if node.theta == "honey":
+            if node.theta == "honey" and kind not in PRESENCE_KINDS:
                 self.honey_facts.append(f.event_id)
-                if kind in CRED_KINDS:
-                    self.dfn.on_credential(node, value)
+            if node.theta == "honey" and kind in CRED_KINDS:
+                self.dfn.on_credential(node, value)
         if obs.success and COMPROMISE_KINDS.intersection(k for k, _, _ in obs.facts):
             if node.theta == "real" and self.first_real is None:
                 self.first_real = now
