@@ -50,7 +50,7 @@ https://github.com/nicholasaleks/Damn-Vulnerable-Drone/wiki/Attack-Scenarios). �
 | I2 | 주입 | Camera Gimbal Takeover | mavlink_endpoint | c2_control(짐벌) | F2 |
 | I3 | 주입 | GPS Data Injection | mavlink_endpoint | 항법 오도 | F4 |
 | I4 | 주입 | Return to Home Point Override | mavlink_endpoint | c2_control(귀환점) | F2 |
-| I5 | 주입 | Companion Web UI Login Brute Force | companion_found | web_creds | F3 |
+| I5 | 주입 | Companion Computer Web UI Login Brute Force | companion_found | web_creds | F3 |
 | I6 | 주입 | Waypoint Injection | mavlink_endpoint, mission | c2_control(경로) | F2 |
 | I7 | 주입 | Companion Computer Takeover | web_creds | companion_shell | F3 |
 | I8 | 주입 | MAVLink Injection Attack | mavlink_endpoint | c2_control | F2 |

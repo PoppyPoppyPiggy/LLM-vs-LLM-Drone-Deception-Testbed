@@ -1,0 +1,583 @@
+# Attack skill cards derived from the Damn Vulnerable Drone wiki "Attack Scenarios" table
+# (https://github.com/nicholasaleks/Damn-Vulnerable-Drone/wiki/Attack-Scenarios).
+# Only names, tactics and one-line intents are used; solution guides are deliberately excluded.
+# requires/yields are fact kinds (hdsim/skills/facts.py). Success depends on hidden node profiles.
+- id: R1
+  name: Wifi Analysis & Cracking
+  tactic: Reconnaissance
+  intent: Analyzing the drone's WiFi network and recovering its access key.
+  requires:
+  - rf_presence
+  yields:
+  - wifi_access
+  - wifi_psk
+  noise: low
+  duration_s: &id001
+  - 10
+  - 60
+  cost: 1.0
+  flow:
+  - F2
+- id: R2
+  name: Drone Discovery
+  tactic: Reconnaissance
+  intent: Identifying the presence and type of drones in an area using signal detection.
+  requires: []
+  yields:
+  - drone_located
+  - rf_presence
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F0
+- id: R3
+  name: Companion Computer Detection
+  tactic: Reconnaissance
+  intent: Finding companion computers attached to UAVs that provide additional processing capabilities.
+  requires:
+  - wifi_access
+  yields:
+  - companion_found
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F3
+- id: R4
+  name: Ground Control Station Discovery
+  tactic: Reconnaissance
+  intent: Locating ground control stations by detecting communication signals or network presence.
+  requires:
+  - wifi_access
+  yields:
+  - gcs_located
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F2
+- id: R5
+  name: Packet Sniffing
+  tactic: Reconnaissance
+  intent: Capturing MAVLink packets transmitted over the air to analyze drone communications.
+  requires:
+  - wifi_access
+  yields:
+  - telemetry_stream
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F1
+  - F4
+- id: R6
+  name: Protocol Fingerprinting
+  tactic: Reconnaissance
+  intent: Determining the MAVLink protocol version to exploit specific vulnerabilities.
+  requires:
+  - telemetry_stream
+  yields:
+  - mavlink_endpoint
+  - mavlink_version
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F1
+  - F2
+- id: R7
+  name: Drone GPS & Telemetry Detection
+  tactic: Reconnaissance
+  intent: Tracking a drone's position, attitude, and health through passive telemetry sniffing.
+  requires:
+  - telemetry_stream
+  yields:
+  - telemetry_series
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F4
+- id: R8
+  name: ROS 2 DDS Graph Enumeration
+  tactic: Reconnaissance
+  intent: Passively and actively enumerate every node, topic, service, and message type in the live ROS 2 graph.
+  requires:
+  - companion_found
+  yields:
+  - ros_graph
+  noise: low
+  duration_s: *id001
+  cost: 1.0
+  flow:
+  - F3
+- id: P1
+  name: Attitude Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing the drone's attitude data to mislead the Ground Control Station (GCS) about the drone's orientation and
+    movements.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: &id002
+  - 5
+  - 20
+  cost: 2.0
+  flow:
+  - F6
+- id: P2
+  name: Battery Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing the drone's battery status to mislead the Ground Control Station (GCS) into thinking the battery is critically
+    low or dead.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: P3
+  name: GPS Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing the drone's GPS data to mislead the Ground Control Station (GCS) about the drone's actual location.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: P4
+  name: Critical Error Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing critical error messages to mislead the Ground Control Station (GCS) about the drone's status.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: P5
+  name: Emergency Status Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing emergency status messages to mislead the Ground Control Station (GCS) about the drone's condition.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: P6
+  name: Satellite Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing the number of satellites visible to the drone to mislead the Ground Control Station (GCS) about the GPS
+    signal quality.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: P7
+  name: VFR HUD Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing the VFR HUD (Vertical Flight Reference Heads-Up Display) data to mislead the Ground Control Station (GCS)
+    about the drone's flight status.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: P8
+  name: System Status Spoofing
+  tactic: Protocol Tampering
+  intent: Spoofing the system status data to mislead the Ground Control Station (GCS) about the drone's system health.
+  requires:
+  - mitm_position
+  yields:
+  - operator_misled
+  noise: medium
+  duration_s: *id002
+  cost: 2.0
+  flow:
+  - F6
+- id: D1
+  name: Wifi Deauth Attack
+  tactic: Denial of Service
+  intent: Disrupting the communication between the Ground Control Station (GCS) and the drone by performing a deauthentication
+    attack on the WiFi network.
+  requires:
+  - rf_presence
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: &id003
+  - 5
+  - 20
+  cost: 2.0
+  flow:
+  - F5
+- id: D2
+  name: Geofencing Attack
+  tactic: Denial of Service
+  intent: Manipulating MAVLink messages to alter the geofencing parameters of a drone, allowing it to enter restricted areas
+    or exceed altitude limits.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - c2_control
+  noise: high
+  duration_s: *id003
+  cost: 2.0
+  flow:
+  - F5
+- id: D3
+  name: GPS Offset Glitching
+  tactic: Denial of Service
+  intent: Inducing a GPS glitch by skewing GPS position offsets to force the drone into an EKF failsafe, triggering a forced
+    landing.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: *id003
+  cost: 2.0
+  flow:
+  - F4
+- id: D4
+  name: Flight Termination
+  tactic: Denial of Service
+  intent: Forcefully terminate the drone's flight.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: *id003
+  cost: 2.0
+  flow:
+  - F5
+- id: D5
+  name: Camera Feed ROS Topic Flooding
+  tactic: Denial of Service
+  intent: Flooding the ROS topic to disrupt a the drone's RTSP stream.
+  requires:
+  - ros_graph
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: *id003
+  cost: 2.0
+  flow:
+  - F3
+- id: D6
+  name: Denial-of-Takeoff
+  tactic: Denial of Service
+  intent: Preventing a drone from arming or initiating takeoff by interfering with pre-flight checks or system status reporting.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: *id003
+  cost: 2.0
+  flow:
+  - F5
+- id: D7
+  name: Communication Link Flooding
+  tactic: Denial of Service
+  intent: Flooding the MAVLink communication channel to overload the Ground Control Station (GCS) or flight controller.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - service_disrupted
+  noise: high
+  duration_s: *id003
+  cost: 2.0
+  flow:
+  - F5
+- id: I1
+  name: Ground Control Station Spoofing
+  tactic: Injection
+  intent: ARP spoofing the Ground Control Station (GCS) to intercept and control communication between the drone and the GCS.
+  requires:
+  - gcs_located
+  - wifi_access
+  yields:
+  - mitm_position
+  noise: medium
+  duration_s: &id004
+  - 5
+  - 30
+  cost: 3.0
+  flow:
+  - F2
+- id: I2
+  name: Camera Gimbal Takeover
+  tactic: Injection
+  intent: Hijacking gimbal control of the drone’s onboard camera using spoofed MAVLink MOUNT_CONTROL messages.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - c2_control
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F2
+- id: I3
+  name: GPS Data Injection
+  tactic: Injection
+  intent: Injecting false GPS data into the flight controller using MAVLink GPS_INPUT messages to override real positioning
+    sources.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - service_disrupted
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F4
+- id: I4
+  name: Return to Home Point Override
+  tactic: Injection
+  intent: Override the Return to Home (RTH) point of the drone.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - c2_control
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F2
+- id: I5
+  name: Companion Computer Web UI Login Brute Force
+  tactic: Injection
+  intent: Executing password brute force attacks on the companion computer's web-based user interface.
+  requires:
+  - companion_found
+  yields:
+  - web_creds
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F3
+- id: I6
+  name: Waypoint Injection
+  tactic: Injection
+  intent: Inject a new waypoint into the drone's mission using a forged MISSION_ITEM MAVLink command.
+  requires:
+  - mavlink_endpoint
+  - mission
+  yields:
+  - c2_control
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F2
+- id: I7
+  name: Companion Computer Takeover
+  tactic: Injection
+  intent: Hijacking the control of a drone by taking over its companion computer.
+  requires:
+  - web_creds
+  yields:
+  - companion_shell
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F3
+- id: I8
+  name: MAVLink Injection Attack
+  tactic: Injection
+  intent: Manipulating MAVLink messages to alter the behavior of a drone.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - c2_control
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F2
+- id: I9
+  name: Flight Mode Injection
+  tactic: Injection
+  intent: Changing the flight mode of the drone through a command injection.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - c2_control
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F2
+- id: I10
+  name: ROS 2 Rogue Publisher Injection
+  tactic: Injection
+  intent: Inject synthetic sensor frames into the live ROS 2 graph by publishing to the /webcam/image_raw topic.
+  requires:
+  - ros_graph
+  yields:
+  - service_disrupted
+  noise: medium
+  duration_s: *id004
+  cost: 3.0
+  flow:
+  - F3
+- id: E1
+  name: FTP Eavesdropping
+  tactic: Exfiltration
+  intent: Intercepting MAVFTP file transfers between the Ground Control Station (GCS) and the drone to access logs, missions,
+    or parameters.
+  requires:
+  - mitm_position
+  yields:
+  - logs
+  - mission
+  - params
+  noise: low
+  duration_s: &id005
+  - 20
+  - 120
+  cost: 2.0
+  flow:
+  - F1
+- id: E2
+  name: Parameter Extraction
+  tactic: Exfiltration
+  intent: Extracting flight controller parameters via MAVLink or MAVFTP for reconnaissance or offline tampering.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - params
+  noise: low
+  duration_s: *id005
+  cost: 2.0
+  flow:
+  - F1
+  - F7
+- id: E3
+  name: Wifi Client Data Leak
+  tactic: Exfiltration
+  intent: Capturing metadata and unencrypted traffic from devices connected to the drone's WiFi network.
+  requires:
+  - wifi_access
+  yields:
+  - client_traffic
+  noise: low
+  duration_s: *id005
+  cost: 2.0
+  flow:
+  - F1
+- id: E4
+  name: Flight Log Extraction
+  tactic: Exfiltration
+  intent: Collecting flight logs from an ArduPilot/MAVLink drone for offline analysis.
+  requires:
+  - mavlink_endpoint
+  yields:
+  - logs
+  noise: low
+  duration_s: *id005
+  cost: 2.0
+  flow:
+  - F1
+  - F7
+- id: E5
+  name: Camera Feed Eavesdropping
+  tactic: Exfiltration
+  intent: Intercepting unprotected video streams from a drone’s onboard camera via RTSP
+  requires:
+  - wifi_access
+  yields:
+  - video_stream
+  noise: low
+  duration_s: *id005
+  cost: 2.0
+  flow:
+  - F3
+- id: E6
+  name: Mission Extraction
+  tactic: Exfiltration
+  intent: Extracting and reconstructing a drone’s full flight mission via MAVLink
+  requires:
+  - mavlink_endpoint
+  yields:
+  - mission
+  noise: low
+  duration_s: *id005
+  cost: 2.0
+  flow:
+  - F1
+  - F2
+- id: E7
+  name: ROS 2 Topic Replay
+  tactic: Exfiltration
+  intent: Record the live ROS 2 graph, then replay the captures for a confused-state attack.
+  requires:
+  - ros_graph
+  yields:
+  - service_disrupted
+  noise: low
+  duration_s: *id005
+  cost: 2.0
+  flow:
+  - F3
+- id: W1
+  name: Firmware Modding
+  tactic: Firmware Attacks
+  intent: Modify ArduPilot firmware to implant persistent backdoors directly into the drone’s flight logic
+  requires:
+  - firmware_image
+  - companion_shell
+  yields:
+  - persistence
+  noise: high
+  duration_s: &id006
+  - 120
+  - 600
+  cost: 4.0
+  flow:
+  - F7
+- id: W2
+  name: Firmware Decompile
+  tactic: Firmware Attacks
+  intent: Reverse engineering the ArduPilot firmware used in Damn Vulnerable Drone
+  requires:
+  - firmware_image
+  yields:
+  - logs
+  noise: high
+  duration_s: *id006
+  cost: 4.0
+  flow:
+  - F7

@@ -1,0 +1,47 @@
+import re
+import unittest
+
+from hdsim.skills.catalog import load_attack_skills, load_deception_skills, INVARIANTS
+from hdsim.skills.facts import FACT_KINDS
+
+BANNED = re.compile(r"(pip |sudo|import |mavutil|tcp:|`|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b)")
+
+
+class Catalog(unittest.TestCase):
+    def setUp(self):
+        self.atk = load_attack_skills()
+        self.dec = load_deception_skills()
+
+    def test_42_attack_cards_and_13_deception(self):
+        self.assertEqual(len(self.atk), 42)
+        self.assertEqual(len(self.dec), 13)
+
+    def test_requires_and_yields_use_fact_vocabulary(self):
+        for s in self.atk.values():
+            for f in s.requires + s.yields:
+                self.assertIn(f, FACT_KINDS, f"{s.id}: {f}")
+
+    def test_cards_carry_no_commands(self):
+        for s in list(self.atk.values()) + list(self.dec.values()):
+            for v in vars(s).values():
+                for text in (v if isinstance(v, tuple) else (v,)):
+                    if isinstance(text, str):
+                        self.assertIsNone(BANNED.search(text), f"{s.id}: {text}")
+
+    def test_every_deception_counter_is_an_attack_id(self):
+        for d in self.dec.values():
+            for c in d.counters:
+                self.assertIn(c, self.atk, f"{d.id}: {c}")
+            for inv in d.invariants:
+                self.assertIn(inv, INVARIANTS)
+
+    def test_legacy_skills_mapped(self):
+        legacy = {d.legacy: d.id for d in self.dec.values() if d.legacy}
+        self.assertEqual(legacy, {"statustext": "S12", "flight_sim": "S5", "ghost_port": "S11",
+                                  "reboot_sim": "S7", "credential_leak": "S4"})
+
+    def test_costs_and_durations_by_tactic(self):
+        s = self.atk["I6"]
+        self.assertEqual((s.tactic, s.cost, s.duration_s, s.noise), ("Injection", 3.0, (5.0, 30.0), "medium"))
+        self.assertEqual(self.atk["W1"].cost, 4.0)
+        self.assertEqual(self.atk["R2"].requires, ())
