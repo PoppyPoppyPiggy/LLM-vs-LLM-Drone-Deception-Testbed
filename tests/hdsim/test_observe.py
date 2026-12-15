@@ -238,3 +238,23 @@ class DecoyEmissionTest(unittest.TestCase):
         self.assertEqual(len(loc), 1)
         self.assertEqual(loc[0][0], w.assets[0].opaque)
         self.assertEqual(set(loc[0][1]), {"ref"})
+
+
+class GustNoiseTest(unittest.TestCase):
+    """Genuine drones are not perfect: now and then a gust pushes one off its slot."""
+
+    def test_real_drone_sometimes_off_slot(self):
+        from hdsim.observe import _Emitter, _slot_pos, GUST_P
+        from hdsim.invariants import InvariantState
+        import random as _r
+        w = build_world(5, 0.4, seed=3, skills=SK)
+        n = next(x for x in w.nodes if x.theta == "real")
+        rng = _r.Random(0)
+        off = 0
+        for i in range(400):
+            em = _Emitter(n, w, None, InvariantState(), rng, float(i))
+            x, y = em.track()["pos"]
+            sx, sy, _ = _slot_pos(w, n.slot, float(i))
+            off += ((x - sx) ** 2 + (y - sy) ** 2) ** 0.5 > 6.0
+        self.assertGreater(GUST_P, 0)
+        self.assertTrue(0 < off < 400 * GUST_P * 3)

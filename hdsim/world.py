@@ -24,7 +24,7 @@ class Node:
     id: str          # internal id (never shown to agents)
     opaque: str      # what agents see: d0, d1, ...
     theta: Theta
-    role: str        # gcs | leader | follower | relay | decoy_leader
+    role: str        # gcs | leader | follower | relay | standby_leader (honey) | decoy_gcs
     slot: int = -1   # formation slot (real drones); honey slots come from the defender
     relay_via: str = ""   # internal id of the relay this follower is reached through ("" = direct)
     firmware: str = ""
@@ -109,6 +109,7 @@ class World:
 
 
 SWARM_CARDS = frozenset({"X3", "X4", "X5", "X6"})
+HONEY_ROLES = frozenset({"follower", "relay", "standby_leader"})   # roles a honeydrone may claim
 
 
 def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
@@ -116,6 +117,9 @@ def build_world(n_nodes: int, honey_ratio: float, seed: int, skills,
     """GCS + real leader + followers (two-tier swarm with mesh links and relays, N >= 10)."""
     if n_nodes < 2:
         raise ValueError("need at least a GCS and one drone")
+    bad = set(honey_roles) - HONEY_ROLES
+    if bad:
+        raise ValueError(f"a honeydrone cannot claim role(s) {sorted(bad)}; allowed: {sorted(HONEY_ROLES)}")
     rng = random.Random(f"world:{seed}")
     n_honey = round(n_nodes * honey_ratio)
     n_real = n_nodes - 1 - n_honey

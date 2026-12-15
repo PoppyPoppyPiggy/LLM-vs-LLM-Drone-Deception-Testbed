@@ -55,7 +55,7 @@ class SwarmTest(unittest.TestCase):
         roles = sorted((n.theta, n.role) for n in w.nodes)
         self.assertIn(("gcs", "gcs"), roles)
         self.assertIn(("real", "leader"), roles)
-        self.assertTrue(all(r in ("follower", "relay", "decoy_leader") for t, r in roles if t == "honey"))
+        self.assertTrue(all(r in ("follower", "relay", "standby_leader") for t, r in roles if t == "honey"))
         slots = [n.slot for n in w.nodes if n.theta == "real"]
         self.assertEqual(len(slots), len(set(slots)))
 
@@ -67,8 +67,8 @@ class SwarmTest(unittest.TestCase):
         self.assertTrue(all(n.relay_via in relays for n in behind))
 
     def test_honey_roles_placement(self):
-        w = build_world(5, 0.4, seed=3, skills=SK, honey_roles=("decoy_leader", "relay"))
-        self.assertEqual(sorted(n.role for n in w.nodes if n.theta == "honey"), ["decoy_leader", "relay"])
+        w = build_world(5, 0.4, seed=3, skills=SK, honey_roles=("standby_leader", "relay"))
+        self.assertEqual(sorted(n.role for n in w.nodes if n.theta == "honey"), ["relay", "standby_leader"])
 
     def test_swarm_profile_public_and_theta_free(self):
         w = build_world(5, 0.4, seed=3, skills=SK)
@@ -122,3 +122,13 @@ class ProfileStabilityTest(unittest.TestCase):
         a, b = build_world(10, 0.3, 5, SK), build_world(10, 0.3, 5, old)
         common = {k: v for k, v in b.profile.items()}
         self.assertEqual({k: a.profile[k] for k in common}, common)
+
+
+class HoneyRolesTest(unittest.TestCase):
+    def test_default_honey_role_is_follower(self):
+        w = build_world(10, 0.4, seed=1, skills=SK)
+        self.assertEqual({n.role for n in w.nodes if n.theta == "honey"}, {"follower"})
+
+    def test_unknown_honey_role_rejected(self):
+        with self.assertRaises(ValueError):
+            build_world(10, 0.4, seed=1, skills=SK, honey_roles=("leader",))

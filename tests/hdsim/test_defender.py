@@ -185,3 +185,21 @@ class BaselineCardSetTest(unittest.TestCase):
         from hdsim.agents.defender import BASELINE_SKILLS, _rule_choice
         self.assertNotIn("S14", BASELINE_SKILLS)
         self.assertIsNone(_rule_choice(load_deception_skills(), "X2"))
+
+
+class HoneyRoleTest(unittest.TestCase):
+    """A honeydrone may claim a role; a standby leader sits on the spare slot behind the formation."""
+
+    def test_story_carries_claimed_role_and_standby_slot(self):
+        w = build_world(10, 0.4, seed=2, skills=SK, honey_roles=("follower", "standby_leader"))
+        honey = [n for n in w.nodes if n.theta == "honey"]
+        self.assertEqual({n.role for n in honey}, {"follower", "standby_leader"})
+        n_slots = sum(n.theta != "gcs" for n in w.nodes)
+        for d in (RuleDef(seed=2), RuleShared(seed=2)):
+            d.attach(honey, w.swarm.public(), used_slots=[n.slot for n in w.nodes if n.theta == "real"],
+                     n_slots=n_slots)
+            for n in honey:
+                st = d.story_for(n)
+                self.assertEqual(st.role, n.role)
+                if n.role == "standby_leader":
+                    self.assertGreaterEqual(st.slot, n_slots)    # spare slot, never a real one

@@ -72,14 +72,18 @@ class DefenderBase:
         used = set(used_slots)
         n_slots = max(n_slots, len(used) + len(honey))
         free = [s for s in range(n_slots) if s not in used]
+        spare = n_slots                                # behind the formation: where a hot-spare leader flies
         for k, n in enumerate(honey):
-            if self.coordination == "none":
+            if n.role == "standby_leader":
+                slot, spare = spare, spare + 1
+            elif self.coordination == "none":
                 slot = rng.randrange(n_slots)          # nobody tells this drone which slots are taken
             else:
                 slot = free[k % len(free)] if free else rng.randrange(n_slots)
             self.stories[n.opaque] = Story(slot=slot, mission_id=str(self.swarm.get("mission_id", "")),
                                            firmware=str(self.swarm.get("firmware", "")),
-                                           airframe=str(self.swarm.get("airframe", "")))
+                                           airframe=str(self.swarm.get("airframe", "")),
+                                           role=n.role if n.role in ("relay", "standby_leader") else "follower")
             if self.lure_mode is not None:
                 self._lure[n.opaque] = self.lure_mode
 

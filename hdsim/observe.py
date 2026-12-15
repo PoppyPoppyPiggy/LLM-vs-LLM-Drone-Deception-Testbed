@@ -31,6 +31,8 @@ UNCOUNTERED_P = 0.5     # honey node whose deception does not counter the card
 AUTH_P = 0.9            # an accepted credential almost always opens the service
 DEFAULT_IDENTITY = {"fw": "4.3.7", "airframe": "quad"}    # stock decoy image
 LURE_DB = 9.0
+GUST_P = 0.05           # a gust pushes a drone that flies its slot off it for one reading
+GUST_M = (8.0, 15.0)    # size of that push in metres
 BREADCRUMB = "S14"      # path-shaping card: the reply also points one stage ahead into the decoy network
 
 
@@ -41,6 +43,7 @@ class Story:
     mission_id: str
     firmware: str
     airframe: str
+    role: str = "follower"     # claimed role: follower | relay | standby_leader
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,9 @@ class _Emitter:
             return {"t": round(self.t, 1), "pos": [0.0, 0.0], "hdg": 0.0, "mode": "ground"}
         if self.keeps("physics"):
             x, y, h = _slot_pos(self.w, self.slot(), self.t)
+            if self.rng.random() < GUST_P:        # genuine fleets are not perfect formations
+                a = self.rng.uniform(0, 2 * math.pi); r = self.rng.uniform(*GUST_M)
+                x += r * math.cos(a); y += r * math.sin(a)
         else:
             x, y, h = _stock_track(self.n, self.t)
         mode = "auto"
