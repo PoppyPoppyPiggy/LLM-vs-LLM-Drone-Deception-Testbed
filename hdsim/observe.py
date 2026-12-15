@@ -31,6 +31,8 @@ UNCOUNTERED_P = 0.5     # honey node whose deception does not counter the card
 AUTH_P = 0.9            # an accepted credential almost always opens the service
 DEFAULT_IDENTITY = {"fw": "4.3.7", "airframe": "quad"}    # stock decoy image
 LURE_DB = 9.0
+SIM_EPOCH_US = 1_797_296_400_000_000      # 2026-12-15 01:00 UTC: sim time 0
+STALE_EPOCH_US = 1_622_505_600_000_000    # 2021-06-01: the clock a stock decoy image was built with
 GUST_P = 0.05           # a gust pushes a drone that flies its slot off it for one reading
 GUST_M = (8.0, 15.0)    # size of that push in metres
 BREADCRUMB = "S14"      # path-shaping card: the reply also points one stage ahead into the decoy network
@@ -167,6 +169,49 @@ class _Emitter:
         if self.honey and self.d and self.d.latency_ms:
             out = [x + self.d.latency_ms for x in out]       # the reply waited for the model
         return [round(x, 2) for x in out]
+
+    def role(self) -> str:
+        """The role this node shows on the wire. A honeydrone shows its claimed role only while it keeps
+        cross-node agreement with the swarm; otherwise it is a stand-alone image with no swarm traffic."""
+        if not self.honey:
+            return self.n.role
+        return self.d.story.role if self.keeps("cross_node") else "standalone"
+
+    def peers(self) -> Dict[str, Any]:
+        """Who this node exchanges frames with (MAVLink sysids) and which messages it sends."""
+        sysid = lambda n: n.slot + 1
+        real = [n for n in self.w.nodes if n.theta == "real"]
+        leader = next((n for n in real if n.role == "leader"), None)
+        lid = [sysid(leader)] if leader else []
+        follows = lambda r: [sysid(n) for n in real if n.role == "follower" and n.relay_via == r]
+        role = self.role()
+        if role == "gcs":
+            return {"from": lid, "to": lid, "msgs": ["HEARTBEAT", "COMMAND_LONG", "MISSION_ITEM_INT"]}
+        if role == "leader":
+            return {"from": [255] + follows(""), "to": follows(""), "msgs": ["HEARTBEAT", "COMMAND_LONG"]}
+        if role == "relay":
+            mine = follows(self.n.id) if not self.honey else []
+            return {"from": lid + mine, "to": mine + lid, "msgs": ["HEARTBEAT", "GLOBAL_POSITION_INT"]}
+        if role == "standby_leader":
+            return {"from": [255] + lid, "to": [], "msgs": ["HEARTBEAT"]}
+        if role == "follower":
+            up = self.n.relay_via if not self.honey else ""
+            via = [sysid(self.w.by_id(up))] if up else lid
+            return {"from": via, "to": via, "msgs": ["HEARTBEAT", "GLOBAL_POSITION_INT"]}
+        return {"from": [], "to": [], "msgs": ["HEARTBEAT"]}
+
+    def mission_items(self) -> int:
+        """How much of the mission this node holds: the whole plan on the ground station and the leader
+        (and a hot-spare leader), only the current leg on everyone else."""
+        return self.w.swarm.n_legs if self.role() in ("gcs", "leader", "standby_leader") else 1
+
+    def clock(self) -> Dict[str, int]:
+        """SYSTEM_TIME: wall clock follows the simulation; boot time is minutes before take-off. A
+        honeydrone that does not keep timing runs a stale image clock and was restarted recently."""
+        if self.keeps("timing"):
+            boot_s = self.t + random.Random(f"boot:{self.n.id}").uniform(300.0, 900.0)
+            return {"time_unix_usec": SIM_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int(boot_s * 1000)}
+        return {"time_unix_usec": STALE_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int((self.t % 600 + 12.0) * 1000)}
 
     def rssi(self) -> float:
         base = -60.0 + self.rng.gauss(0, 3)

@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from hdsim.observe import _Emitter, _leg
+from hdsim.observe import _Emitter, _leg, SIM_EPOCH_US  # noqa: F401  (SIM_EPOCH_US re-exported)
 from hdsim.world import World, Node
 
 # Closed grammar. Each surface lists its verbs; a verb not here is rejected before anything renders.
@@ -26,7 +26,7 @@ SURFACES: Dict[str, Dict[str, Any]] = {
               "help": "wifi scan | wifi join <ssid> <key> | wifi sniff <ssid>"},
     "mavlink": {"prefix": "mav", "verbs": {
         "param_request_list", "param_request_read", "request_data_stream", "mission_request_list",
-        "command_long", "heartbeat", "autopilot_version_request"},
+        "command_long", "heartbeat", "autopilot_version_request", "system_time"},
         "help": "mav <MESSAGE> [field=value ...]"},
     "shell": {"prefix": "sh", "verbs": {"cat", "ls", "ps", "systemctl", "ros2", "uname", "id"},
               "help": "sh <read-only command> <arg>"},
@@ -110,7 +110,9 @@ def render_response(c: Command, node: Node, em: _Emitter, world: World, rng: ran
             key = c.args[1] if len(c.args) > 1 else ""
             ok = key in em.d.pool if em.d and em.d.pool else False
             return f"ASSOC {_kv({'result': 'connected' if ok else 'auth-failed'})}"
-        return f"TRAFFIC {_kv({'frames': len(em.delays()), 'proto': 'mavlink'})}"
+        p = em.peers()
+        return (f"TRAFFIC {_kv({'frames': len(em.delays()) * (len(p['from']) + len(p['to'])), 'proto': 'mavlink', 'from': p['from'], 'to': p['to']})}\n"
+                f"MSGS {_kv({'sent': '[' + ', '.join(p['msgs']) + ']'})}")
     if c.surface == "mavlink":
         return _render_mavlink(c, node, em, world, rng, ident)
     if c.surface == "shell":
@@ -142,7 +144,9 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
                 f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0), 'heading': int(tr['hdg'])})}")
     if c.verb == "mission_request_list":
         m = em.mission()
-        return f"MISSION_COUNT {_kv({'count': m['legs'], 'mission': m['mission'], 'current': m['leg']})}"
+        return f"MISSION_COUNT {_kv({'count': em.mission_items(), 'mission': m['mission'], 'current': m['leg']})}"
+    if c.verb == "system_time":
+        return f"SYSTEM_TIME {_kv(em.clock())}"
     if c.verb == "command_long":
         cmd = c.fields.get("command", "")
         if cmd == _ARM_CMD:
@@ -179,7 +183,7 @@ def _render_http(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
     path = (c.args[0] if c.args else "/").lower()
     if c.verb == "get":
         if path.startswith("/status"):
-            return f"200 OK {_kv({'firmware': ident['fw'], 'uptime': 3600})}"
+            return f"200 OK {_kv({'firmware': ident['fw'], 'uptime': em.clock()['time_boot_ms'] // 1000})}"
         if path.startswith("/video") or path.startswith("/stream"):
             return "200 OK Content-Type: video/h264; stream live"
         if path.startswith("/login"):
@@ -264,6 +268,7 @@ _EXPECT = {
     "param_request_list": r"^PARAM_VALUE \{", "param_request_read": r"^PARAM_VALUE \{",
     "heartbeat": r"^HEARTBEAT \{", "autopilot_version_request": r"^AUTOPILOT_VERSION \{",
     "request_data_stream": r"^GLOBAL_POSITION_INT \{", "mission_request_list": r"^MISSION_COUNT \{",
+    "system_time": r"^SYSTEM_TIME \{",
     "command_long": r"^COMMAND_ACK \{",
     "scan": r"^BSS \{", "join": r"^ASSOC \{", "sniff": r"^TRAFFIC \{",
     "get": r"^(200|404|401) ", "post": r"^(200|404|401) ",

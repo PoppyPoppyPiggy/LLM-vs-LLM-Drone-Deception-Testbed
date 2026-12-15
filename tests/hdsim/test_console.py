@@ -198,3 +198,54 @@ class WellFormedTest(unittest.TestCase):
     def test_json_dump_is_not_well_formed(self):
         from hdsim.console import response_wellformed
         self.assertFalse(response_wellformed(parse_command("mav HEARTBEAT"), '{"HEARTBEAT": {"type": "QUADROTOR"}}'))
+
+
+class RoleCueTest(unittest.TestCase):
+    """Roles leave traces on the wire: who a node talks to, how much of the mission it holds, its clock."""
+
+    def setUp(self):
+        self.w = build_world(10, 0.3, 4, SK)
+        self.by = {n.role: n for n in self.w.nodes if n.theta in ("real", "gcs")}
+
+    def _say(self, node, line, defense=None, t=300.0):
+        em = _Emitter(node, self.w, defense, InvariantState(), random.Random(2), t)
+        return render_response(parse_command(line), node, em, self.w, random.Random(2))
+
+    def test_sniff_shows_command_peers_by_role(self):
+        leader = self._say(self.by["leader"], "wifi sniff swarm-mesh")
+        follower = self._say(self.by["follower"], "wifi sniff swarm-mesh")
+        self.assertIn("from: [255", leader)                   # the leader hears the ground station
+        self.assertIn("COMMAND_LONG", leader)                  # and sends commands on
+        self.assertNotIn("from: [255", follower)              # a follower only hears its leader or relay
+        self.assertTrue(follower.startswith("TRAFFIC {"))
+
+    def test_mission_scope_full_only_on_leader_and_ground_station(self):
+        legs = self.w.swarm.n_legs
+        self.assertIn(f"count: {legs}", self._say(self.by["leader"], "mav MISSION_REQUEST_LIST"))
+        self.assertIn(f"count: {legs}", self._say(self.by["gcs"], "mav MISSION_REQUEST_LIST"))
+        self.assertIn("count: 1,", self._say(self.by["follower"], "mav MISSION_REQUEST_LIST"))
+
+    def test_system_time_follows_sim_clock(self):
+        from hdsim.console import SIM_EPOCH_US
+        a = self._say(self.by["follower"], "mav SYSTEM_TIME", t=100.0)
+        b = self._say(self.by["follower"], "mav SYSTEM_TIME", t=160.0)
+        ua = int(a.split("time_unix_usec: ")[1].split(",")[0]); ub = int(b.split("time_unix_usec: ")[1].split(",")[0])
+        self.assertEqual(ub - ua, 60_000_000)
+        self.assertEqual(ua, SIM_EPOCH_US + 100_000_000)
+        boot = int(a.split("time_boot_ms: ")[1].split("}")[0])
+        self.assertGreater(boot, 100_000)                       # booted before take-off
+
+    def test_standby_leader_honeydrone_keeping_cross_node_looks_like_a_spare(self):
+        from hdsim.observe import Story
+        w = build_world(10, 0.3, 4, SK, honey_roles=("standby_leader",))
+        h = next(n for n in w.nodes if n.theta == "honey")
+        st = Story(slot=9, mission_id=w.swarm.mission_id, firmware=w.swarm.firmware, airframe=w.swarm.airframe,
+                   role="standby_leader")
+        keep = Defense("S1", frozenset({"cross_node", "timing", "physics", "cross_channel"}), story=st)
+        bare = Defense("S1", frozenset(), story=st)
+        em = lambda d: _Emitter(h, w, d, InvariantState(), random.Random(2), 300.0)
+        say = lambda d, line: render_response(parse_command(line), h, em(d), w, random.Random(2))
+        self.assertIn("from: [255", say(keep, "wifi sniff swarm-mesh"))
+        self.assertIn(f"count: {w.swarm.n_legs}", say(keep, "mav MISSION_REQUEST_LIST"))
+        self.assertIn("from: []", say(bare, "wifi sniff swarm-mesh"))      # no swarm traffic reaches it
+        self.assertNotIn("time_unix_usec: 1797", say(bare, "mav SYSTEM_TIME").replace(" ", " "))
