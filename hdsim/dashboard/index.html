@@ -218,7 +218,7 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
 </section>
 
 <nav class="evtabs pad" id="evtabs" aria-label="Evidence">
-  <button type="button" data-ev="chain" class="on">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Card retrieval</button>
+  <button type="button" data-ev="chain" class="on">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Technique retrieval</button>
 </nav>
 
 <section class="block pad ev" data-ev="chain">
@@ -231,19 +231,19 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
   </div>
   <div class="chainwrap"><div class="chain" id="chain"></div></div>
   <div class="detail" id="detail" hidden></div>
-  <p class="quiet" style="margin-top:8px">The planner sets each intent on the facts it builds on, a worker runs it, and the facts it yields sit to its right, so each round of reasoning adds columns. A fact that meets a goal links back to that goal. Drag cards to rearrange.</p>
+  <p class="quiet" style="margin-top:8px">The planner sets each intent on the facts it builds on, a worker runs it, and the facts it yields sit to its right, so each round of reasoning adds columns. A fact that meets a goal links back to that goal. Drag boxes to rearrange.</p>
 </section>
 
 <section class="block pad ev" data-ev="paths" hidden>
   <h2>Attack path by stage</h2>
-  <p class="quiet" style="margin-top:0">Each circle is an action that worked, placed by stage and drone. Arrows follow the facts each action built on. In the actual view, actions on honeydrones sit in the decoy network, and a goal met there is a fake goal; the real goal is on a real drone.</p>
+  <p class="quiet" style="margin-top:0">Each circle is an action that worked, placed by stage and drone. Arrows follow the facts each action built on. In the actual view, actions on honeydrones sit in the decoy network, and a goal met there is a decoy objective; the real objective is on a real drone.</p>
   <div class="paths"><svg id="paths"></svg></div>
 </section>
 
 <section class="block pad ev" data-ev="rag" hidden>
-  <h2>Card retrieval</h2>
-  <p class="quiet" style="margin-top:0">Both sides look up their skill cards by text match (BM25) before each decision. Bars show the match score; the cards the model then chose are dark.</p>
-  <div class="rag"><div><h3>Attack cards, planner</h3><div id="ragA"></div></div><div><h3>Deception cards, honeydrone workers</h3><div id="ragD"></div></div></div>
+  <h2>Technique retrieval</h2>
+  <p class="quiet" style="margin-top:0">Before each decision both sides look up techniques by text match (BM25): attack techniques follow MITRE ATT&amp;CK for ICS, deception techniques follow MITRE Engage. Bars show the match score; the techniques the model then chose are dark.</p>
+  <div class="rag"><div><h3>Attack techniques, planner</h3><div id="ragA"></div></div><div><h3>Deception techniques, honeydrone workers</h3><div id="ragD"></div></div></div>
 </section>
 
 <section class="block pad ev" data-ev="lanes" hidden>
@@ -283,13 +283,13 @@ function load() {
   fetch('api/runs').then(r => r.json()).then(j => { runs = j.runs; links = j.links; fill(); })
     .catch(() => { $('state').textContent = 'server not reachable'; });
 }
-const ATK = {'scripted': 'Scripted attacker', 'single-llm': 'Single-LLM attacker', 'planner-worker': 'Planner-worker attacker', 'planner-worker-nocompare': 'Planner-worker attacker, no comparison card'};
-const DEF = {'no-honey': 'no honeydrones', 'static-decoy': 'static decoy', 'signal-lure': 'signal lure only', 'deceive-no-lure': 'deception without lure', 'random-card': 'random deception card', 'rule': 'expert rule', 'rule-shared': 'expert rule, shared story', 'llm-per-drone': 'LLM per drone', 'llm-shared-plan': 'LLM with a fixed swarm plan', 'llm-self-review': 'LLM with self-review', 'swarm-planner': 'swarm planner and workers (proposed)', 'upper-bound': 'upper bound', 'no-consequence': 'no command effects (ablation)'};
+const ATK = {'scripted': 'Scripted attacker', 'single-llm': 'Single-LLM attacker', 'planner-worker': 'Planner-worker attacker', 'planner-worker-nocompare': 'Planner-worker attacker, no comparison technique'};
+const DEF = {'no-honey': 'no honeydrones', 'static-decoy': 'static decoy', 'signal-lure': 'signal lure only', 'deceive-no-lure': 'deception without lure', 'random-card': 'random deception technique', 'rule': 'expert rule', 'rule-shared': 'expert rule, shared persona', 'llm-per-drone': 'LLM per drone', 'llm-shared-plan': 'LLM with a fixed swarm plan', 'llm-self-review': 'LLM with self-review', 'swarm-planner': 'swarm planner and workers (proposed)', 'upper-bound': 'upper bound', 'no-consequence': 'no command effects (ablation)'};
 const BLOCK = {b1: 'Main comparison', b2: 'Attacker model size', b3: 'Attacker structure', b4: 'Larger swarms'};
 function nice(cell) {
   const m = /^(b\d)(?:_N(\d+)(-h2)?)?_([a-z-]+?)(?:-([\d.]+b))?(-think)?__(.+)$/.exec(cell);
   if (!m) return {group: 'Other runs', text: cell};
-  const d = m[7].startsWith('fixed-') ? 'fixed card ' + m[7].slice(6) : (DEF[m[7]] || m[7]);
+  const d = m[7].startsWith('fixed-') ? 'fixed technique ' + m[7].slice(6) : (DEF[m[7]] || m[7]);
   return {group: BLOCK[m[1]] || m[1], text: `${ATK[m[4]] || m[4]}${m[5] ? ` (${m[5]}${m[6] ? ', thinking' : ''})` : ''} vs ${d}${m[2] ? `, ${m[2]} drones${m[3] ? ', 2 honeydrones' : ''}` : ''}`};
 }
 function fill() {
@@ -380,7 +380,7 @@ function droneSVG(x, y, sz, rot, col, T, ph, taken, bank) {
 }
 let sel = null, hoverT = null;
 
-const DEC_DOES = {S1: 'sends flight telemetry that moves with the swarm', S2: 'answers protocol probes like a stock autopilot', S3: 'hands over parameters and a mission that look real', S4: 'leaks a key that only opens decoys', S5: 'accepts the command and acts out its effect', S6: 'answers late and only in part', S7: 'acts out a failsafe or a reboot', S8: 'shows a companion computer with plausible processes', S9: 'streams video that matches its position', S10: 'offers a decoy firmware image', S11: 'shows extra services that lead nowhere', S12: 'sends status messages that tell one story', S13: 'keeps one story across all honeydrones'};
+const DEC_DOES = {S1: 'sends flight telemetry that moves with the swarm', S2: 'answers protocol probes like a default autopilot image', S3: 'hands over parameters and a mission that look real', S4: 'leaks a key that only opens decoys', S5: 'accepts the command and acts out its effect', S6: 'answers late and only in part', S7: 'acts out a failsafe or a reboot', S8: 'shows a companion computer with plausible processes', S9: 'streams video that matches its position', S10: 'offers a decoy firmware image', S11: 'shows extra services that lead nowhere', S12: 'sends status messages consistent with one persona', S13: 'keeps one persona across all honeydrones'};
 const INV_DOES = {physics: 'motion fits the swarm', timing: 'reply delays look like a real link', cross_node: 'agrees with the other drones', cross_channel: 'telemetry, parameters and video agree', consequence: 'commands have visible effects'};
 const decName = (w, id) => (w?.dec_cards?.[id] || id || 'no deception').replace(/_/g, ' ');
 const wall = () => performance.now() / 1000;
@@ -474,7 +474,7 @@ function drawMap(S, t) {
       [0, 1, 2, 3].forEach(k => { g += `<rect x="${x - 19 + k * 10}" y="${y + 31}" width="8" height="4" rx="1" fill="${pr.st.has(k) ? (fake ? 'var(--acc)' : 'var(--bad)') : 'var(--line)'}"/>`; });
       if (pr.goals.length) {
         const fx = x + 22, fy = y - 8, gc = truth ? (honey ? 'var(--acc)' : 'var(--bad)') : 'var(--ink)';
-        const lab = (truth ? (honey ? 'fake goal: ' : 'REAL goal: ') : 'goal met: ') + pr.goals.map(q => q.kind).join(', ');
+        const lab = (truth ? (honey ? 'decoy objective: ' : 'REAL objective: ') : 'goal met: ') + pr.goals.map(q => q.kind).join(', ');
         g += `<line x1="${fx}" y1="${fy + 16}" x2="${fx}" y2="${fy - 14}" stroke="${gc}" stroke-width="2"/><path d="M${fx} ${fy - 14}h14l-4 5 4 5h-14z" fill="${truth && honey ? 'var(--plate)' : gc}" stroke="${gc}" stroke-width="1.5" ${truth && honey ? 'stroke-dasharray="3 2"' : ''}/>` +
           `<text x="${fx + 18}" y="${fy - 4}" font-size="11" fill="${gc}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${esc(clip(lab, 34))}</text>`;
       }
@@ -482,13 +482,13 @@ function drawMap(S, t) {
     const low = shared(n.id).length && (clash[Object.keys(clash).find(k => clash[k].includes(n.id))] || []).indexOf(n.id) % 2 === 1;
     if (truth && honey && shared(n.id).length) g += `<text x="${x}" y="${low ? y - 28 : y + 44}" font-size="11" text-anchor="middle" fill="var(--acc)" paint-order="stroke" stroke="var(--plate)" stroke-width="4">same slot as ${esc(shared(n.id).join(' '))}</text>`;
     const gl = n.role === 'gcs', dl = n.role === 'decoy_gcs';
-    g += `<text x="${gl ? x + 14 : x}" y="${gl || dl ? y - 30 : low ? y + 44 : y - 28}" font-size="12" text-anchor="${gl ? 'end' : 'middle'}" fill="${truth && honey ? 'var(--acc)' : 'var(--ink)'}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${esc(n.id)} ${esc(gl ? 'ground station' : dl ? (truth ? 'decoy ground station' : hit ? 'ground station, taken' : 'ground station') : truth && honey ? (n.claimed && n.claimed !== 'follower' ? 'honeydrone, claims ' + ROLE_NAME[n.claimed] : 'honeydrone') : truth ? n.role : hidden ? 'not found yet' : hit ? 'taken' : (S.role[n.id] && S.role[n.id] !== 'unknown' ? ROLE_NAME[S.role[n.id]] + (p != null ? ', ' : '') : '') + (p != null ? 'decoy? ' + fmt(p, 2) : S.role[n.id] ? '' : 'found'))}</text>`;
+    g += `<text x="${gl ? x + 14 : x}" y="${gl || dl ? y - 30 : low ? y + 44 : y - 28}" font-size="12" text-anchor="${gl ? 'end' : 'middle'}" fill="${truth && honey ? 'var(--acc)' : 'var(--ink)'}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${esc(n.id)} ${esc(gl ? 'ground station' : dl ? (truth ? 'decoy ground station' : hit ? 'ground station, compromised' : 'ground station') : truth && honey ? (n.claimed && n.claimed !== 'follower' ? 'honeydrone, claims ' + ROLE_NAME[n.claimed] : 'honeydrone') : truth ? n.role : hidden ? 'not found yet' : hit ? 'compromised' : (S.role[n.id] && S.role[n.id] !== 'unknown' ? ROLE_NAME[S.role[n.id]] + (p != null ? ', ' : '') : '') + (p != null ? 'decoy? ' + fmt(p, 2) : S.role[n.id] ? '' : 'found'))}</text>`;
     if (p != null && isAir(n)) g += `<rect x="${x - 18}" y="${y + 25}" width="36" height="4" rx="2" fill="var(--line)"/><rect x="${x - 18}" y="${y + 25}" width="${36 * p}" height="4" rx="2" fill="var(--acc)"/>`;
     g += `</g>`;
   });
   const nh = air.filter(n => n.theta === 'honey').length, nf = air.filter(n => found.has(n.id)).length;
   const gm = [...S.goals.values()].filter(q => q.reached != null), gf = gm.filter(q => isFake(w, q.on)).length, gr = gm.filter(q => isReal(w, q.on)).length;
-  g += `<text x="${W - 12}" y="40" font-size="12" text-anchor="end" fill="${truth && gf ? 'var(--acc)' : 'var(--mute)'}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${truth ? `goals met: ${gr} real, ${gf} fake${gm.length - gr - gf ? `, ${gm.length - gr - gf} swarm-wide` : ''}` : `goals met: ${gm.length}`}</text>`;
+  g += `<text x="${W - 12}" y="40" font-size="12" text-anchor="end" fill="${truth && gf ? 'var(--acc)' : 'var(--mute)'}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${truth ? `goals met: ${gr} real, ${gf} decoy${gm.length - gr - gf ? `, ${gm.length - gr - gf} swarm-wide` : ''}` : `goals met: ${gm.length}`}</text>`;
   g += `<text x="${W - 12}" y="22" font-size="13" text-anchor="end" fill="var(--ink)" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${truth ? `${air.length} drones in the air: ${air.length - nh} real, ${nh} honeydrones` : `the attacker has found ${nf} drone${nf === 1 ? "" : "s"} so far`}</text>`;
   if (gcs && dp) g += `<text x="${W - 12}" y="${H - 8}" font-size="12" text-anchor="end" fill="${t - dp.t < 25 ? 'var(--acc)' : 'var(--mute)'}">swarm planner: keep ${esc(dp.focus || 'nothing extra')}</text>`;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
@@ -508,7 +508,7 @@ function drawControl(S, t) {
   const rows = air.map(n => { const on = obs.filter(o => o.target === n.id), last = on[on.length - 1], d = [...S.defs].reverse().find(x => x.node === n.id), p = S.judge[n.id], q = pos(n, t, w);
     const probe = [...S.inflight.values()].find(e => e.target === n.id);
     return `<tr><th>${esc(n.id)}</th><td class="${truth && n.theta === 'honey' ? 'hn' : ''}">${esc(truth ? (n.theta === 'honey' ? 'honeydrone' : n.role) : n.role === 'leader' ? 'leader' : 'drone')}</td><td>${n.slot != null && n.slot >= 0 ? n.slot : '–'}</td><td>${esc(n.relay_via ? 'via ' + n.relay_via : 'direct')}</td><td>${fmt(q[2], 0)}°</td>` +
-      `<td>${probe ? `<span class="off">under ${esc(card(w, probe.skill))}</span>` : on.length ? `${on.length} probes, last ${fmt(last.t, 0)} s` : '–'}</td><td>${S.comp.has(n.id) ? '<span class="off">taken</span>' : 'ok'}</td><td>${p != null ? fmt(p, 2) : '–'}</td>${truth ? `<td>${d ? esc(decName(w, d.skill)) : '–'}</td>` : ''}</tr>`; }).join('');
+      `<td>${probe ? `<span class="off">under ${esc(card(w, probe.skill))}</span>` : on.length ? `${on.length} probes, last ${fmt(last.t, 0)} s` : '–'}</td><td>${S.comp.has(n.id) ? '<span class="off">compromised</span>' : 'ok'}</td><td>${p != null ? fmt(p, 2) : '–'}</td>${truth ? `<td>${d ? esc(decName(w, d.skill)) : '–'}</td>` : ''}</tr>`; }).join('');
   return `<h4>${esc(w.nodes.find(n => n.role === 'gcs').id)} ground station: swarm control<span>${fmt(t, 0)} s</span></h4>
     <p style="margin:0 0 6px">Mission ${esc(w.swarm?.mission_id || '–')}, ${air.length} drones${truth ? `, ${air.filter(n => n.theta === 'honey').length} of them honeydrones` : ''}, ${fmt(w.swarm?.speed)} m/s, spacing ${fmt(w.swarm?.spacing, 0)} m.${dp ? ` Swarm planner focus: ${esc(dp.focus || 'none')} (${fmt(dp.t, 0)} s).` : ''}</p>
     <div style="overflow-x:auto"><table class="ctl"><tr><th>Drone</th><th>Role</th><th>Slot</th><th>Link</th><th>Hdg</th><th>Attacker contact</th><th>State</th><th>Suspicion</th>${truth ? '<th>Last deception</th>' : ''}</tr>${rows}</table></div>
@@ -551,11 +551,11 @@ function drawTelem(S, t) {
     <table><tr><th></th><th>Swarm reference</th><th>Shown to attacker</th></tr>${rows.map(([k, a, b, off]) => `<tr><th>${esc(k)}</th><td>${esc(a)}</td><td class="${off ? 'off' : ''}">${esc(b)}</td></tr>`).join('')}</table>
     ${(() => { const pr = progress(S)[sel]; if (!pr) return ''; const fake = isFake(w, sel);
       return `<div class="dprog"><b>Attacker's progress here</b>${STAGES.map((s, k) => `<span class="${pr.st.has(k) ? (truth && fake ? 'pf' : 'pr') : ''}">${s}</span>`).join('')}` +
-        (pr.goals.length ? `<p>${pr.goals.map(g => esc(g.kind) + ' at ' + fmt(g.reached, 0) + ' s').join(', ')}: ${truth ? (fake ? '<span class="tagx">fake goals, the attacker holds a decoy</span>' : '<b style="color:var(--bad)">real goals, a real compromise</b>') : 'the attacker counts these as met'}</p>` : '<p class="quiet">No goal met on this drone.</p>') + `</div>`; })()}
+        (pr.goals.length ? `<p>${pr.goals.map(g => esc(g.kind) + ' at ' + fmt(g.reached, 0) + ' s').join(', ')}: ${truth ? (fake ? '<span class="tagx">decoy objectives, the attacker holds a decoy</span>' : '<b style="color:var(--bad)">real objectives, a real compromise</b>') : 'the attacker counts these as met'}</p>` : '<p class="quiet">No goal met on this drone.</p>') + `</div>`; })()}
     ${(() => { const cx = S.es.filter(e => e.kind === 'obs' && e.target === sel && e.command);
       if (!cx.length) return '';
       const honey = truth && n.theta === 'honey';
-      return `<div class="term"><b>Console — ${honey ? 'this honeydrone writes the responses' : 'commands and raw responses'}</b>` +
+      return `<div class="term"><b>Protocol exchange (MAVLink, shell, HTTP): ${honey ? 'the honeydrone model writes these replies' : 'attacker commands and raw replies'}</b>` +
         cx.slice(-6).map(e => `<div class="cmd">$ ${esc(e.command)}</div><div class="resp${honey ? ' hw' : ''}">${esc(clip((e.response || '(no response)').replace(/\n/g, ' ⏎ '), 180))}</div>`).join('') + `</div>`; })()}
     <ul class="evs">${hist.join('') || '<li>No contact with the attacker yet.</li>'}</ul>
     <p class="hint">Orange: differs from the swarm. Genuine drones also vary a little. Select the drone again to close.</p>`;
@@ -579,16 +579,16 @@ function drawSides(S, t) {
   const goals = [...S.goals.values()], met = goals.filter(g => g.reached != null);
   const acts = S.es.filter(e => e.kind === 'obs'), ok = acts.filter(e => e.success).length, facts = Object.keys(S.factById).length;
   const nFake = met.filter(g => theta[g.on] === 'honey').length, nReal = met.filter(g => ['real', 'gcs'].includes(theta[g.on])).length, nWide = met.length - nFake - nReal;
-  $('agoals').innerHTML = goals.length ? `<p><span class="big">${met.length} of ${goals.length}</span> goals met${truth && met.length ? ` <span class="${nFake ? 'tagx' : 'quiet'}">${nReal} real, ${nFake} fake${nWide ? `, ${nWide} swarm-wide` : ''}</span>` : ''}<br><span class="quiet">${acts.length} actions, ${ok} worked, ${facts} facts learned${S.comp.size ? ', took over ' + [...S.comp].join(', ') : ''}</span></p>` +
-    goals.map(g => `<div class="goalrow"><i class="${g.reached != null ? 'met' : ''}"></i><span>${esc(g.kind)}${g.roles?.length ? ' <span class="quiet">on a ' + g.roles.map(r => ROLE_NAME[r]).join(' or ') + '</span>' : ''}${g.card ? ' <span class="quiet">sub-goal from ' + esc(card(w, g.card)) + '</span>' : ''}</span><span class="quiet">${g.reached != null ? `met ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}${g.as ? ', believed ' + esc(ROLE_NAME[g.as]) : ''}${truth && g.on ? (theta[g.on] === 'honey' ? ' <span class="tagx">fake goal</span>' : ['real', 'gcs'].includes(theta[g.on]) ? ' <b style="color:var(--bad)">real goal</b>' : '') : ''}` : 'open'}</span></div>`).join('') : '<p class="quiet">No goals yet.</p>';
-  $('aplan').innerHTML = last ? `<p class="quiet">${fmt(last.t, 0)} s, reasoned ${fmt(last.think_s)} s${last.retrieval ? `, ${last.retrieval.hits.length} of ${last.retrieval.frontier} usable cards retrieved` : ''}</p>` +
+  $('agoals').innerHTML = goals.length ? `<p><span class="big">${met.length} of ${goals.length}</span> goals met${truth && met.length ? ` <span class="${nFake ? 'tagx' : 'quiet'}">${nReal} real, ${nFake} decoy${nWide ? `, ${nWide} swarm-wide` : ''}</span>` : ''}<br><span class="quiet">${acts.length} actions, ${ok} worked, ${facts} facts learned${S.comp.size ? ', took over ' + [...S.comp].join(', ') : ''}</span></p>` +
+    goals.map(g => `<div class="goalrow"><i class="${g.reached != null ? 'met' : ''}"></i><span>${esc(g.kind)}${g.roles?.length ? ' <span class="quiet">on a ' + g.roles.map(r => ROLE_NAME[r]).join(' or ') + '</span>' : ''}${g.card ? ' <span class="quiet">sub-goal from ' + esc(card(w, g.card)) + '</span>' : ''}</span><span class="quiet">${g.reached != null ? `met ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}${g.as ? ', believed ' + esc(ROLE_NAME[g.as]) : ''}${truth && g.on ? (theta[g.on] === 'honey' ? ' <span class="tagx">decoy objective</span>' : ['real', 'gcs'].includes(theta[g.on]) ? ' <b style="color:var(--bad)">real goal</b>' : '') : ''}` : 'open'}</span></div>`).join('') : '<p class="quiet">No goals yet.</p>';
+  $('aplan').innerHTML = last ? `<p class="quiet">${fmt(last.t, 0)} s, reasoned ${fmt(last.think_s)} s${last.retrieval ? `, ${last.retrieval.hits.length} of ${last.retrieval.frontier} usable techniques retrieved` : ''}</p>` +
     last.intents.map(([id, goal, skill, target, reason]) => `<div class="intent"><b>${esc(card(w, skill))}</b> on ${esc(target)}${truth && theta[target] === 'honey' ? ' <span class="tagx">honeydrone</span>' : ''} <span class="quiet">for ${esc(goal)}${reason ? ', ' + esc(reason) : ''}</span></div>`).join('') : '<p class="quiet">Waiting for the first plan.</p>';
   const n = w?.workers || 3, rows = [];
   for (let k = 0; k < n; k++) {
     const e = S.inflight.get(k);
     if (!e) { const o = [...acts].reverse().find(x => x.worker === k); rows.push(`<div class="row"><b>Worker ${k}</b><span class="quiet">idle${o ? `, last: ${esc(card(w, o.skill))} on ${esc(o.target)} ${o.success ? 'worked' : 'failed'}` : ''}</span></div>`); continue; }
     const el = t - e.t, thinking = el < e.think_s, frac = Math.min(1, el / Math.max(0.001, e.dur_s));
-    rows.push(`<div class="row"><b>Worker ${k}</b><div>${esc(card(w, e.skill))} on ${esc(e.target)}${truth && theta[e.target] === 'honey' ? ' <span class="tagx">lured to a honeydrone</span>' : ''}<br><small>${thinking ? 'reasoning' : 'running'}, ${fmt(el, 0)} of ${fmt(e.dur_s, 0)} s</small><div class="prog${thinking ? ' think' : ''}"><i style="width:${100 * frac}%"></i></div></div></div>`);
+    rows.push(`<div class="row"><b>Worker ${k}</b><div>${esc(card(w, e.skill))} on ${esc(e.target)}${truth && theta[e.target] === 'honey' ? ' <span class="tagx">drawn to a honeydrone</span>' : ''}<br><small>${thinking ? 'reasoning' : 'running'}, ${fmt(el, 0)} of ${fmt(e.dur_s, 0)} s</small><div class="prog${thinking ? ' think' : ''}"><i style="width:${100 * frac}%"></i></div></div></div>`);
   }
   $('aworkers').innerHTML = rows.join('');
   // defender: the swarm planner sets one shared focus; one worker per honeydrone answers each probe
@@ -628,8 +628,8 @@ function drawFigs(S) {
     ['Honeydrones the attacker takes for genuine', judged.length ? `${mis.length} of ${judged.length}` : 'none judged yet', 'key'],
     ['of these, believed to be a ground station or leader', mis.length ? `${misHigh.length} of ${mis.length}` : '–', 'key'],
     ['Goal-pursuing actions spent on honeydrones' + (honey.length ? `; honeydrones are ${Math.round(100 * honey.length / w.nodes.filter(n => isAir(n) && !n.hidden).length)}% of drones` : ''), pursue.length ? Math.round(100 * onFake / pursue.length) + '%' : '–', 'key'],
-    ['Goals the attacker met on a fake target', `${start.filter(g => theta[g.on] === 'honey').length} of ${start.length || 0} met`, 'key'],
-    ['Real nodes taken over', realTaken.length ? realTaken.join(', ') : 'none', 'key'],
+    ['Start goals the attacker met on a decoy (decoy objectives)', `${start.filter(g => theta[g.on] === 'honey').length} of ${start.length || 0} met`, 'key'],
+    ['Real nodes compromised', realTaken.length ? realTaken.join(', ') : 'none', 'key'],
   ] : [
     ['Nodes found', w ? new Set(obs.map(o => o.target)).size : 0, 'key'],
     ['Nodes believed to be a ground station or leader', Object.values(S.role).filter(r => HIGH.has(r)).length, 'key'],
@@ -643,10 +643,10 @@ function drawFigs(S) {
   F.push([`Attacker model: ${llm.filter(e => e.role === 'attacker').length} calls, ${tok('attacker').toLocaleString()} tokens`, fmt(sum(S.plans, e => e.think_s) + sum(S.es.filter(e => e.kind === 'start'), e => e.think_s)) + ' s reasoning', 'cost'],
     [`Honeydrone model: ${llm.filter(e => e.role === 'defender').length} calls, ${tok('defender').toLocaleString()} tokens`, fmt(sum(S.defs, e => e.think_s)) + ' s reasoning', 'cost']);
   if (rep.length) F.push(
-    ['Replies the honeydrone model wrote; malformed (stock image sent instead) and story breaks', `${rep.length}; ${bad} / ${brk}`, 'cost'],
+    ['Replies the honeydrone model wrote; malformed (default image reply sent instead) and persona inconsistencies', `${rep.length}; ${bad} / ${brk}`, 'cost'],
     ['Wait the model added to each honeydrone reply, mean', fmt(1000 * sum(rep, e => e.latency_s) / rep.length, 0) + ' ms', 'cost'],
-    ['Similarity of written replies to the emulator answer (1 = copied)', fmt(sum(rep, e => e.copy) / rep.length, 2), 'cost']);
-  if (cmds.length) F.push(['Attacker commands that only took the suggested command', Math.round(100 * cmds.filter(e => e.command === e.suggested).length / cmds.length) + '%', 'cost']);
+    ['Similarity of written replies to the default emulator reply (1 = copied)', fmt(sum(rep, e => e.copy) / rep.length, 2), 'cost']);
+  if (cmds.length) F.push(['Attacker commands identical to the suggested default command', Math.round(100 * cmds.filter(e => e.command === e.suggested).length / cmds.length) + '%', 'cost']);
   $('figs').innerHTML = F.map(([k, v, c]) => `<div class="fig ${c}"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
 }
 
@@ -764,7 +764,7 @@ function drawFlow(S) {
   const body = n => {
     if (n.type === 'start') return `<header><i style="background:var(--grey)"></i>Start point<small>origin fact</small></header><p>Swarm in radio range, ${w.nodes.filter(isAir).length} drones visible</p>`;
     if (n.type === 'goal') { const g = n.g, st = gstate(g);
-      return `<header><i style="background:#10b981"></i>Goal<small>${esc(g.id)}</small></header><p>${esc(g.kind)}${g.card ? ` <span class="quiet">sub-goal from card ${esc(g.card)}</span>` : ''}</p><span class="chip ${st[1]}">${st[0]}${g.reached != null ? ` at ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}` : ''}</span>`; }
+      return `<header><i style="background:#10b981"></i>Goal<small>${esc(g.id)}</small></header><p>${esc(g.kind)}${g.card ? ` <span class="quiet">sub-goal from technique ${esc(g.card)}</span>` : ''}</p><span class="chip ${st[1]}">${st[0]}${g.reached != null ? ` at ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}` : ''}</span>`; }
     if (n.type === 'intent') { const i = n.i, st = istate[i.status] || ['open', ''];
       return `<header><i style="background:#2563eb"></i>Intent<small>${esc(i.id)}, for ${esc(i.goal)}</small></header><p><b>${esc(card(w, i.skill))}</b> on ${esc(i.target)}</p><p class="quiet">planner at ${fmt(i.t, 0)} s${i.worker != null ? `, run by worker ${i.worker}` : ''}</p><span class="chip ${st[1]}">${st[0]}</span>${n.tags.map(x => `<br><span class="tag">${esc(x)}</span>`).join('')}`; }
     if (n.type === 'decep') { const d = n.d;
@@ -864,7 +864,7 @@ function drawDetail(S) {
     const g = S.goals.get(id); if (!g) { box.hidden = true; return; }
     const f = g.by != null ? S.factById[g.by] : null, by = g.by != null ? S.intents.get(S.producer[g.by]) : null;
     h = `<h4>Goal ${esc(id)}: ${esc(g.kind)}<button type="button" data-close>Close</button></h4><dl>` +
-      row('Where it came from', g.card ? `sub-goal from card ${esc(card(w, g.card))}${g.parent ? ', under ' + esc(g.parent) : ''}` : 'set at the start') +
+      row('Where it came from', g.card ? `sub-goal from technique ${esc(card(w, g.card))}${g.parent ? ', under ' + esc(g.parent) : ''}` : 'set at the start') +
       row('Status', g.reached != null ? `met at ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}` : 'open') +
       row('Proved by', f ? `${esc(f[0])} <span class="quiet">#${g.by}</span> from ${by ? esc(card(w, by.skill)) + ' on ' + esc(by.target) : 'an action'}` : '') +
       (truth && g.on ? row('Actually', theta[g.on] === 'honey' ? '<span class="tagx">met on a honeydrone, so the attacker holds a decoy</span>' : 'met on a real drone') : '') + '</dl>';
@@ -908,7 +908,7 @@ function drawPaths(S) {
   const fake = met.filter(g => truth && theta[g.on] === 'honey'), real = met.filter(g => !(truth && theta[g.on] === 'honey'));
   const GX = X0 + CW * 4 + 60;
   g += `<circle cx="${GX}" cy="${60 + (nTop - 1) * 32}" r="20" fill="${real.length ? 'var(--bad)' : 'var(--bg)'}" stroke="var(--bad)" stroke-width="2"/><text x="${GX}" y="${60 + (nTop - 1) * 32 + 5}" text-anchor="middle" font-size="14" fill="${real.length ? '#fff' : 'var(--bad)'}">G</text><text x="${GX}" y="${60 + (nTop - 1) * 32 + 38}" text-anchor="middle" font-size="12" fill="var(--bad)">${real.length ? real.map(g => esc(g.kind)).join(', ') + ' met' : 'real goal not reached'}</text>`;
-  if (truth && nBot) g += `<circle cx="${GX}" cy="${yBox + 60}" r="20" fill="${fake.length ? '#ffe1d2' : 'var(--bg)'}" stroke="var(--acc)" stroke-width="2" stroke-dasharray="4 3"/><text x="${GX}" y="${yBox + 65}" text-anchor="middle" font-size="14" fill="var(--acc)">G</text><text x="${GX}" y="${yBox + 98}" text-anchor="middle" font-size="12" fill="var(--acc)">${fake.length ? 'fake goal: ' + fake.map(g => esc(g.kind)).join(', ') : 'fake goal'}</text>`;
+  if (truth && nBot) g += `<circle cx="${GX}" cy="${yBox + 60}" r="20" fill="${fake.length ? '#ffe1d2' : 'var(--bg)'}" stroke="var(--acc)" stroke-width="2" stroke-dasharray="4 3"/><text x="${GX}" y="${yBox + 65}" text-anchor="middle" font-size="14" fill="var(--acc)">G</text><text x="${GX}" y="${yBox + 98}" text-anchor="middle" font-size="12" fill="var(--acc)">${fake.length ? 'decoy objective: ' + fake.map(g => esc(g.kind)).join(', ') : 'decoy objective'}</text>`;
   svg.setAttribute('width', Wd); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${Wd} ${H}`); svg.innerHTML = g;
 }
 function drawRag(S) {
@@ -916,13 +916,13 @@ function drawRag(S) {
   const bars = (hits, chosen, name) => { const mx = Math.max(0.001, ...hits.map(h => h[1]));
     return hits.map(([id, sc]) => `<div class="hit ${chosen.has(id) ? 'chosen' : ''}"><span>${esc(id)}</span><span>${esc(name(id))}<i><b style="width:${100 * sc / mx}%"></b></i></span><span class="quiet">${fmt(sc, 2)}${chosen.has(id) ? ', chosen' : ''}</span></div>`).join(''); };
   const plans = S.plans.filter(p => p.retrieval), lp = plans[plans.length - 1];
-  $('ragA').innerHTML = lp ? `<p class="ragq">${fmt(lp.t, 0)} s. Query from open goals and recent facts: <b>${esc(lp.retrieval.query)}</b>. ${lp.retrieval.frontier} cards usable now.</p>` +
+  $('ragA').innerHTML = lp ? `<p class="ragq">${fmt(lp.t, 0)} s. Query from open goals and recent facts: <b>${esc(lp.retrieval.query)}</b>. ${lp.retrieval.frontier} techniques usable now.</p>` +
     bars(lp.retrieval.hits, new Set(lp.intents.map(i => i[2])), id => card(w, id)) +
-    `<ul class="ragh">${plans.slice(-6, -1).reverse().map(p => `<li>${fmt(p.t, 0)} s: ${p.retrieval.hits.slice(0, 4).map(h => esc(h[0])).join(' ')}, chose ${[...new Set(p.intents.map(i => i[2]))].map(esc).join(' ') || 'nothing'}</li>`).join('')}</ul>` : '<p class="quiet">This attacker does not retrieve cards, or has not planned yet.</p>';
+    `<ul class="ragh">${plans.slice(-6, -1).reverse().map(p => `<li>${fmt(p.t, 0)} s: ${p.retrieval.hits.slice(0, 4).map(h => esc(h[0])).join(' ')}, chose ${[...new Set(p.intents.map(i => i[2]))].map(esc).join(' ') || 'nothing'}</li>`).join('')}</ul>` : '<p class="quiet">This attacker does not retrieve techniques, or has not planned yet.</p>';
   const ds = S.defs.filter(d => d.retrieved), ld = ds[ds.length - 1];
-  $('ragD').innerHTML = ld ? `<p class="ragq">${fmt(ld.t, 0)} s, ${truth ? esc(ld.node) : 'a honeydrone'} probed with <b>${esc(card(w, ld.attack))}</b>; that card's text is the query.</p>` +
+  $('ragD').innerHTML = ld ? `<p class="ragq">${fmt(ld.t, 0)} s, ${truth ? esc(ld.node) : 'a honeydrone'} probed with <b>${esc(card(w, ld.attack))}</b>; that technique's text is the query.</p>` +
     bars(ld.retrieved, new Set([ld.skill]), id => decName(w, id)) +
-    `<ul class="ragh">${ds.slice(-6, -1).reverse().map(d => `<li>${fmt(d.t, 0)} s, ${esc(card(w, d.attack))}: ${d.retrieved.map(h => esc(h[0])).join(' ')}, chose ${esc(d.skill || 'none')}</li>`).join('')}</ul>` : '<p class="quiet">No deception card looked up yet.</p>';
+    `<ul class="ragh">${ds.slice(-6, -1).reverse().map(d => `<li>${fmt(d.t, 0)} s, ${esc(card(w, d.attack))}: ${d.retrieved.map(h => esc(h[0])).join(' ')}, chose ${esc(d.skill || 'none')}</li>`).join('')}</ul>` : '<p class="quiet">No deception technique looked up yet.</p>';
 }
 function drawLanes(S, t) {
   const w = S.w; if (!w) { $('lanes').innerHTML = ''; return; }

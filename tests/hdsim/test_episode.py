@@ -161,6 +161,12 @@ class WireModeTest(unittest.TestCase):
             for banned in ("theta", "honeydrone", "decoy", "is_honey"):
                 self.assertNotIn(banned, resp)
 
+    def test_protocol_is_the_paper_name_for_wire(self):
+        from tests.hdsim.fakes import FakeLLM
+        r = ep(atk="atk.planner_worker", dfn="def.llm_single", llm=FakeLLM(seed=2), io="protocol", window=800,
+               n_nodes=6, honey_ratio=0.34, seed=2)
+        self.assertTrue(any(x.get("command") for x in r["trace"]))
+
     def test_card_mode_still_default(self):
         r = ep(seed=3)
         self.assertFalse(any(x.get("command") for x in r["trace"]))

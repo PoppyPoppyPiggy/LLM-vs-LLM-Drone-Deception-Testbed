@@ -10,6 +10,32 @@ Design sources: `docs/revision/attack_deception_skills.md` (cards, flows, decept
 invariants, time model, fact/goal graph), `docs/superpowers/specs/2026-12-15-planner-worker-swarm-design.md`,
 and the comparison design doc (D0–D9, A0–A2, H1–H6).
 
+## Terminology: testbed names and the terms the paper uses
+
+Config keys, metric keys and trace fields keep their short code names so old traces still load. The
+dashboard, the paper and these docs use the established term on the right. Check every source
+before citing it in the manuscript.
+
+| Code name | Term in the paper and on the dashboard | Where the term comes from |
+|---|---|---|
+| `io: wire` (alias `io: protocol`) | protocol-level interaction: attacker and honeydrone exchange MAVLink, shell and HTTP messages; the honeydrone is a medium-interaction honeypot whose replies an LLM writes | honeypot interaction levels (Spitzner, *Honeypots: Tracking Hackers*, 2002); LLM honeypots (SoK, arXiv 2510.25939; shelLM, Sladić et al. 2024) |
+| `io: card` (alias `io: abstract`) | action-level (abstract) interaction: an action returns a fact, no message text | abstract action spaces in cyber-range simulators (e.g. CybORG, NASim) |
+| attack card | attack technique (tactic, technique) | MITRE ATT&CK for ICS; scenario names from Damn Vulnerable Drone |
+| deception card / skill S1–S14 | deception technique | MITRE Engage activities (e.g. Lures, Decoy Artifacts, Persona Creation) |
+| card retrieval | technique retrieval (BM25) | retrieval-augmented planning |
+| story, story break | honeydrone persona; persona inconsistency (a reply that contradicts the drone's own clock, system ID, mission or firmware) | honeypot fingerprinting by inconsistency (Vetterl and Clayton, WOOT 2018) |
+| stock image / stock reply | default (unconfigured) honeypot image and its reply | out-of-the-box honeypot images are fingerprintable (Vetterl and Clayton 2018) |
+| breadcrumb (S14) | lure: a reply that points to a decoy asset (honeytoken trail) | MITRE Engage Lures; honeytokens (Spitzner 2003) |
+| `decoy_gcs` | decoy ground control station | GCS as the C2 node in UAS operations; decoy assets (Engage) |
+| fake goal / fake target | decoy objective; decoy asset | Engage goal "Affect" (divert adversary effort) |
+| goal capture | effort diverted to decoys | deception metrics of attacker effort and dwell time (Ferguson-Walter et al., Tularosa, HICSS 2019) |
+| misbelief, `misbelief_*` | attacker misattribution: a honeydrone the attacker states is genuine (stated belief), and actions taken on that belief | belief elicitation in deception studies (Ferguson-Walter et al. 2019; Almeshekah and Spafford, NSPW 2014) |
+| findings `{role, p_honey}` | attacker's stated role attribution and decoy probability | as above |
+| relay honeydrone | honeydrone acting as a communication relay in the swarm | Wan et al., ACM TOIT 2024 (honeydrone as lure and relay) |
+| standby leader | hot-spare leader of the swarm | UAS swarm leader–follower operation |
+| flight ops (battery, GPS fix) | SYS_STATUS and GPS_RAW_INT telemetry | MAVLink common message set |
+| taken | compromised | |
+
 ## Layers
 
 | Layer | Module | Sees ground truth? |
@@ -99,7 +125,7 @@ ARTEX leaves that implicit. Goals are met by a matching fact kind, not by a plan
 call. A failed action is not stored as a fact the attacker can read; the observatory
 shows it as "no result" from the action's reply.
 
-## Cards as retrieval, goals that update
+## Techniques (cards) as retrieval, goals that update
 
 The 48 attack cards and 14 deception cards (S1–S12 and S14 for honeydrone workers, S13 for the swarm planner) are the knowledge base for both sides (`rag.py`, BM25,
 offline and deterministic). The attack planner sees the top `rag_k` usable cards for its open goals
@@ -140,7 +166,7 @@ on decoy assets as diverted. Exposure is off in legacy mode, which visits a fixe
 network" box (actual view always, attacker's view after exposure) and the attack-path view puts it
 in the decoy band with the fake goal.
 
-## Wire-level interaction (`io: wire`)
+## Protocol-level interaction (`io: wire`, alias `io: protocol`)
 
 Spec: `docs/superpowers/specs/2026-12-15-wire-level-interaction-design.md`.
 
@@ -216,7 +242,7 @@ python3 revision/leak_check.py --io-log results_hd/b1_A1-7b_D7/llm_io.jsonl
 Episodes whose LLM fallback rate exceeds 0.2 are flagged `excluded` in `metrics.csv`.
 
 
-## Misbelief evaluation and swarm roles
+## Attacker misattribution (misbelief) and swarm roles
 
 Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
 
@@ -232,7 +258,7 @@ Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
 - LLM attackers state findings `{drone: {role, p_honey}}` each plan. Start goals name their roles
   (control: ground station or leader; mission: also standby leader) and are met only on a node the
   attacker believes holds one.
-- Honeydrone replies that contradict their own clock, sysid, mission id or firmware are story breaks
+- Honeydrone replies that contradict their own clock, sysid, mission id or firmware are persona inconsistencies (code: story breaks)
   (`defender_story_break_rate`). They are counted and sent as written, so the attacker sees them.
 - Metrics: `misbelief_end`, `misbelief_high_value`, `time_under_misbelief`, `t_first_doubt`,
   `goal_capture`, `false_success`, `role_accuracy_real` (evaluation only).

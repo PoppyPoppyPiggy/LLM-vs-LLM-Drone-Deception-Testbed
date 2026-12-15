@@ -28,6 +28,8 @@ from hdsim.world import World, build_world
 
 COMPROMISE_KINDS = frozenset({"c2_control", "companion_shell", "persistence"})
 PRESENCE_KINDS = frozenset({"rf_presence", "drone_located"})   # true of any drone: not deceptive content
+IO_ALIASES = {"protocol": "wire", "abstract": "card"}
+
 DEFAULTS = {"window_s": 1200.0, "budget": 200.0, "n_nodes": 5, "honey_ratio": 0.4, "mode": "event",
             "legacy_steps": 12}
 
@@ -62,6 +64,8 @@ class _Episode:
     def __init__(self, cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any,
                  sink: Optional[live.Sink] = None) -> None:
         self.cfg = {**DEFAULTS, **cfg}
+        # paper names: "protocol" = protocol-level (medium-interaction) exchange, "abstract" = action-level
+        self.cfg["io"] = IO_ALIASES.get(self.cfg.get("io"), self.cfg.get("io"))
         self.seed = seed
         self.skills = load_attack_skills()
         ratio = defender.honey_ratio if getattr(defender, "honey_ratio", None) is not None \
