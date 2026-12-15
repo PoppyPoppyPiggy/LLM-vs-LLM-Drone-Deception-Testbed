@@ -67,6 +67,10 @@ class LiveStreamTest(unittest.TestCase):
         self.assertTrue(all(e["user"] and "raw" in e for e in llm))
         ts = [e["t"] for e in sink.events]
         self.assertEqual(ts, sorted(ts))
+        w = next(e for e in sink.events if e["kind"] == "world")
+        self.assertTrue(all(len(v) == 5 and v[2] for v in w["cards"].values()))   # name, tactic, intent, needs, gives
+        self.assertEqual(set(w["dec_info"]), set(w["dec_cards"]))
+        self.assertTrue(all("p_honey" in e for e in sink.events if e["kind"] == "start"))
 
     def test_event_stream_carries_every_exploration_link(self):
         """ARTEX relations: intent chain (fact -> intent), yields (intent -> fact),

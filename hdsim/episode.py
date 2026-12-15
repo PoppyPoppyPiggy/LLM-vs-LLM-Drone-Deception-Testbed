@@ -169,7 +169,7 @@ class _Episode:
         self.inflight[w] = self.k.schedule(dur, "skill_done", worker=w, intent=intent, decision=d,
                                            skill=skill.id, cost=cost, t_start=self.k.now, think=think)
         live.emit("start", worker=w, intent=intent.id, goal=intent.goal_id, skill=skill.id, target=d.target,
-                  dur_s=round(dur, 3), think_s=think, cost=cost, fallback=d.fallback, note=d.note)
+                  dur_s=round(dur, 3), think_s=think, cost=cost, fallback=d.fallback, note=d.note, p_honey=d.p_honey)
 
     def _end(self, reason: str) -> None:
         if self.end_reason is None:
@@ -322,8 +322,10 @@ class _Episode:
                   swarm={**w.swarm.public(), "speed": w.swarm.speed, "spacing": w.swarm.spacing}, cell=self.cfg.get("cell"),
                   seed=self.seed, attacker=type(self.atk).__name__, defender=type(self.dfn).__name__,
                   window_s=horizon, budget=self.cfg["budget"], rates=self.rates,
-                  cards={k: [v.name, v.tactic] for k, v in self.skills.items()},
+                  cards={k: [v.name, v.tactic, getattr(v, "intent", ""), list(v.requires), list(getattr(v, "yields", ()))]
+                         for k, v in self.skills.items()},
                   dec_cards={k: v.name for k, v in load_deception_skills().items()},
+                  dec_info={k: [v.engage, list(v.invariants), list(v.counters)] for k, v in load_deception_skills().items()},
                   workers=len(self.atk.workers), conditions=_conditions(self.cfg))
 
     async def run_event(self) -> None:
