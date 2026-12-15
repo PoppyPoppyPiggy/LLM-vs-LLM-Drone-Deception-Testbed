@@ -115,6 +115,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
 .goalrow i{width:10px;height:10px;border-radius:50%;border:2px solid #10b981;display:inline-block}.goalrow i.met{background:#10b981}
 .big{font-size:22px;font-weight:500;line-height:1.1}
 .dprog{margin:8px 0;font-size:13px}.dprog b{display:block;margin-bottom:4px}.dprog span{display:inline-block;margin:0 4px 4px 0;padding:1px 7px;border-radius:3px;border:1px solid var(--line);color:var(--mute)}.dprog span.pr{background:var(--bad);border-color:var(--bad);color:#fff}.dprog span.pf{background:var(--acc);border-color:var(--acc);color:#fff}.dprog p{margin:4px 0 0}
+.term{margin:8px 0;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:7px 9px;font-family:ui-monospace,Menlo,monospace}.term b{display:block;margin-bottom:5px;font-family:inherit;font-size:12px}.term .cmd{color:var(--acc)}.term .resp{color:var(--mute);margin:0 0 6px;white-space:pre-wrap;word-break:break-word}.term .resp.hw{color:light-dark(#b33600,#ff8a4c)}
 .steps{display:flex;gap:4px;margin:6px 0 2px}.steps span{flex:1;font-size:12px;padding:2px 6px;border-radius:4px;background:var(--line);color:var(--mute);text-align:center}.steps span.on{background:var(--acc);color:#fff}.steps span.done{background:var(--ink);color:var(--bg)}
 .chips span{display:inline-block;font-size:12px;padding:0 7px;margin:2px 4px 0 0;border-radius:10px;border:1px solid var(--line);color:var(--mute)}.chips span.on{border-color:var(--acc);color:light-dark(#b33600,#ff8a4c)}
 .detail{margin-top:12px;background:var(--plate);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
@@ -524,6 +525,11 @@ function drawTelem(S, t) {
     ${(() => { const pr = progress(S)[sel]; if (!pr) return ''; const fake = isFake(w, sel);
       return `<div class="dprog"><b>Attacker's progress here</b>${STAGES.map((s, k) => `<span class="${pr.st.has(k) ? (truth && fake ? 'pf' : 'pr') : ''}">${s}</span>`).join('')}` +
         (pr.goals.length ? `<p>${pr.goals.map(g => esc(g.kind) + ' at ' + fmt(g.reached, 0) + ' s').join(', ')}: ${truth ? (fake ? '<span class="tagx">fake goals, the attacker holds a decoy</span>' : '<b style="color:var(--bad)">real goals, a real compromise</b>') : 'the attacker counts these as met'}</p>` : '<p class="quiet">No goal met on this drone.</p>') + `</div>`; })()}
+    ${(() => { const cx = S.es.filter(e => e.kind === 'obs' && e.target === sel && e.command);
+      if (!cx.length) return '';
+      const honey = truth && n.theta === 'honey';
+      return `<div class="term"><b>Console — ${honey ? 'this honeydrone writes the responses' : 'commands and raw responses'}</b>` +
+        cx.slice(-6).map(e => `<div class="cmd">$ ${esc(e.command)}</div><div class="resp${honey ? ' hw' : ''}">${esc(clip((e.response || '(no response)').replace(/\n/g, ' ⏎ '), 180))}</div>`).join('') + `</div>`; })()}
     <ul class="evs">${hist.join('') || '<li>No contact with the attacker yet.</li>'}</ul>
     <p class="hint">Orange: differs from the swarm. Genuine drones also vary a little. Select the drone again to close.</p>`;
 }
