@@ -162,20 +162,21 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
 
 
 def _render_shell(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
+    h = em.host()
     if c.verb == "uname":
-        return f"Linux companion 5.10.0 #1 SMP {ident['airframe']} GNU/Linux"
+        return f"Linux companion {h['kernel']} #1 SMP {ident['airframe']} GNU/Linux"
     if c.verb == "cat" and c.args and "os-release" in c.args[0]:
         return 'NAME="Companion OS"\nVERSION="2.3"\nID=companion'
     if c.verb == "id":
         return "uid=1000(pilot) gid=1000(pilot) groups=1000(pilot),4(adm)"
     if c.verb == "ps":
-        return "PID CMD\n811 mavproxy\n842 gstreamer\n903 ros2"
+        return "PID CMD\n" + "\n".join(f"{p} {n}" for p, n in zip(h["pids"], ("mavproxy", "gstreamer", "ros2", "watchdog")))
     if c.verb == "systemctl":
         return "mavproxy.service active\ncamera.service active\nros-agent.service active"
     if c.verb == "ros2":
         return "/mavros\n/camera/image_raw\n/tf\n/diagnostics"
     if c.verb == "ls":
-        return "boot/ logs/ params/ mission.txt firmware.bin"
+        return f"boot/ logs/ params/ mission.txt firmware.bin\nlogs/{h['log']}"
     return f"sh: {c.verb}: not permitted"
 
 

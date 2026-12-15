@@ -283,3 +283,39 @@ class RelayHoneydroneWireTest(unittest.TestCase):
                                               w, random.Random(2))
         self.assertIn(f"from: [{h.slot + 1}]", say(f, None))
         self.assertIn(str(f.slot + 1), say(h, keep).split("to:")[1])
+
+
+class GenuineVariationTest(unittest.TestCase):
+    """Review C3/H1: genuine drones are not clones of one another, and a stock decoy image's timing is
+    different from the swarm's without being trivially separable."""
+
+    def _sh(self, node, w, d=None, line="sh ps"):
+        em = _Emitter(node, w, d, InvariantState(), random.Random(3), 400.0)
+        return render_response(parse_command(line), node, em, w, random.Random(3))
+
+    def test_genuine_drones_differ_and_each_is_stable(self):
+        w = build_world(10, 0.3, 2, SK)
+        a, b = [n for n in w.nodes if n.theta == "real"][:2]
+        self.assertNotEqual(self._sh(a, w), self._sh(b, w))
+        self.assertEqual(self._sh(a, w), self._sh(a, w))
+        self.assertNotEqual(self._sh(a, w, line="sh ls"), self._sh(b, w, line="sh ls"))
+
+    def test_stock_images_are_clones(self):
+        from hdsim.observe import Story
+        w = build_world(10, 0.3, 2, SK)
+        h1, h2 = [n for n in w.nodes if n.theta == "honey"][:2]
+        st = Story(slot=7, mission_id="M-1", firmware="4.4.4", airframe="quad")
+        bare = Defense("S2", frozenset(), story=st)
+        self.assertEqual(self._sh(h1, w, bare), self._sh(h2, w, bare))
+
+    def test_stock_timing_overlaps_genuine(self):
+        from hdsim.observe import Story
+        w = build_world(10, 0.3, 2, SK)
+        real = next(n for n in w.nodes if n.theta == "real")
+        h = next(n for n in w.nodes if n.theta == "honey")
+        st = Story(slot=7, mission_id="M-1", firmware="4.4.4", airframe="quad")
+        rd = sorted(x for i in range(200) for x in _Emitter(real, w, None, InvariantState(), random.Random(i), 1.0).delays())
+        hd = [x for i in range(200) for x in _Emitter(h, w, Defense("S2", frozenset(), story=st), InvariantState(), random.Random(i), 1.0).delays()]
+        lo, hi = rd[len(rd) // 10], rd[9 * len(rd) // 10]
+        inside = sum(lo <= x <= hi for x in hd) / len(hd)
+        self.assertTrue(0.2 < inside < 0.95, inside)

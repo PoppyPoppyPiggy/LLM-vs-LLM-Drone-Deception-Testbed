@@ -33,6 +33,8 @@ DEFAULT_IDENTITY = {"fw": "4.3.7", "airframe": "quad"}    # stock decoy image
 LURE_DB = 9.0
 SIM_EPOCH_US = 1_797_296_400_000_000      # 2026-12-15 01:00 UTC: sim time 0
 STALE_EPOCH_US = 1_622_505_600_000_000    # 2021-06-01: the clock a stock decoy image was built with
+STOCK_DELAY_MS = 32.0   # median reply delay of a stock decoy image (the swarm's is 45 ms, sigma 0.35)
+STOCK_DELAY_SIGMA = 0.2
 GUST_P = 0.05           # a gust pushes a drone that flies its slot off it for one reading
 GUST_M = (8.0, 15.0)    # size of that push in metres
 BREADCRUMB = "S14"      # path-shaping card: the reply also points one stage ahead into the decoy network
@@ -164,8 +166,8 @@ class _Emitter:
         if self.keeps("timing"):
             out = [math.exp(self.rng.gauss(math.log(45.0), 0.35)) for _ in range(k)]
             out = [x * 6 if self.rng.random() < 0.05 else x for x in out]
-        else:
-            out = [20.0 + self.rng.gauss(0, 0.3) for _ in range(k)]
+        else:   # a stock image on other hardware: its own, tighter distribution that overlaps the swarm's
+            out = [math.exp(self.rng.gauss(math.log(STOCK_DELAY_MS), STOCK_DELAY_SIGMA)) for _ in range(k)]
         if self.honey and self.d and self.d.latency_ms:
             out = [x + self.d.latency_ms for x in out]       # the reply waited for the model
         return [round(x, 2) for x in out]
@@ -212,6 +214,18 @@ class _Emitter:
             boot_s = self.t + random.Random(f"boot:{self.n.id}").uniform(300.0, 900.0)
             return {"time_unix_usec": SIM_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int(boot_s * 1000)}
         return {"time_unix_usec": STALE_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int((self.t % 600 + 12.0) * 1000)}
+
+    def host(self) -> Dict[str, Any]:
+        """Companion-computer details that differ from drone to drone (process ids, log names, kernel
+        build). A honeydrone that does not keep cross-node agreement runs the stock image, and every stock
+        image is a clone."""
+        stock = self.honey and not self.keeps("cross_node")
+        r = random.Random("stock-host" if stock else f"host:{self.n.id}")
+        base = r.randint(380, 1400)
+        pids = sorted(base + r.randint(0, 900) for _ in range(4))
+        boot_day = 14 if stock else 15
+        return {"pids": pids, "kernel": f"5.10.{r.choice((104, 110, 120, 160))}-v8+",
+                "log": f"flight-2026-12-{boot_day:02d}-{r.randint(0, 23):02d}{r.randint(0, 59):02d}.bin"}
 
     def rssi(self) -> float:
         base = -60.0 + self.rng.gauss(0, 3)

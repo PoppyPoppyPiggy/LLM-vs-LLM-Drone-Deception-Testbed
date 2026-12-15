@@ -91,7 +91,9 @@ class ObserveTest(unittest.TestCase):
                     xs += v["delays_ms"]
             return statistics.pstdev(xs) / statistics.mean(xs)
         self.assertGreater(cv(r, None), 0.15)
-        self.assertLess(cv(h, Defense("S1", frozenset(), frozenset(), story(w))), 0.05)
+        stock = cv(h, Defense("S1", frozenset(), frozenset(), story(w)))
+        self.assertLess(stock, cv(r, None))          # a stock image is steadier than a radio link...
+        self.assertGreater(stock, 0.1)               # ...but not a constant (review H1)
         self.assertGreater(cv(h, Defense("S1", frozenset({"timing"}), frozenset(), story(w))), 0.15)
 
     def test_track_follows_formation_slot(self):
