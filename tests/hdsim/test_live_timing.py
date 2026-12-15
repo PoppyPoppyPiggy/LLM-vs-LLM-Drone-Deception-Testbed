@@ -68,6 +68,29 @@ class LiveStreamTest(unittest.TestCase):
         ts = [e["t"] for e in sink.events]
         self.assertEqual(ts, sorted(ts))
 
+    def test_event_stream_carries_every_exploration_link(self):
+        """ARTEX relations: intent chain (fact -> intent), yields (intent -> fact),
+        proves (fact -> goal). Every id the dashboard links must resolve."""
+        sink = live.Sink(keep=True)
+        _run("atk.scripted", "def.swarm_pw", sink=sink, window_s=1200.0, budget=400.0)
+        intents, yielded = {}, {}
+        for e in sink.events:
+            if e["kind"] == "plan":
+                for iid, goal, skill, target, reason, basis in e["intents"]:
+                    for b in basis:
+                        self.assertIn(b, yielded, f"intent {iid} built on fact {b} nobody yielded")
+                    intents[iid] = goal
+            if e["kind"] == "obs":
+                self.assertIn(e["intent"], intents)
+                for f in e["facts"]:
+                    yielded[f[3]] = e["intent"]
+        goals = {e["goal"] for e in sink.events if e["kind"] == "goal" and e["change"] == "added"}
+        self.assertTrue(set(intents.values()) <= goals)
+        reached = [e for e in sink.events if e["kind"] == "goal" and e["change"] == "reached"]
+        self.assertTrue(reached)
+        for e in reached:
+            self.assertIn(e["by"], yielded, "a goal must be proved by a yielded fact")
+
     def test_file_sink_writes_lines(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "s0.jsonl"

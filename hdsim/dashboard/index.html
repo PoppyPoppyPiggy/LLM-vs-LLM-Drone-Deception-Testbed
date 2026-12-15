@@ -72,7 +72,8 @@ header h1{margin-right:auto}
 .legend u{width:18px;height:0;border-top:2px solid;display:inline-block}
 .chainwrap{overflow:auto;max-height:720px;border:1px solid var(--line);border-radius:10px;background:var(--plate);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:18px 18px}
 .chain{position:relative;min-width:980px}
-.chain svg{position:absolute;inset:0;pointer-events:none}
+.chain svg{position:absolute;inset:0;pointer-events:none;z-index:0}
+.chain .node{z-index:1}
 .node{position:absolute;width:210px;overflow:hidden;background:light-dark(#fff,#24272b);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.35}
 .node header{display:flex;align-items:center;gap:6px;padding:0;font-weight:500;font-size:13px}
 .node header i{width:12px;height:12px;border-radius:3px;flex:none}
@@ -83,6 +84,13 @@ header h1{margin-right:auto}
 .node.run{border-color:#2563eb;box-shadow:0 0 0 2px #2563eb33}
 .node.honey{border-color:var(--acc);box-shadow:0 0 0 2px #ff4f0033}
 .coltitle{position:absolute;top:10px;font-size:13px;font-weight:500;color:var(--mute)}
+.node{cursor:grab;user-select:none;touch-action:none}.node.drag{cursor:grabbing;z-index:5 !important;box-shadow:0 6px 18px #0003}
+.node.new{animation:pop .5s ease-out}@keyframes pop{from{transform:scale(.9);opacity:.2}to{transform:none;opacity:1}}
+.node .tag{display:inline-block;font-size:12px;padding:0 6px;border-radius:10px;background:#ff4f0022;color:light-dark(#b33600,#ff8a4c);margin:2px 4px 0 0}
+.node.decep{border-color:var(--acc);border-style:dashed}
+.node.misled{border-color:var(--acc)}
+.node p.quiet{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.node.neg{background:light-dark(#f4f4f5,#2a2d31);color:var(--mute)}
 .lane{display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;height:26px;border-bottom:1px dashed var(--line)}
 .lane>span{font-size:13px;color:var(--mute)}
 .track{position:relative;height:18px}
@@ -114,6 +122,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
   <select id="run" aria-label="Run"></select>
   <span id="state">loading</span>
   <button id="play" type="button">Play</button>
+  <select id="speed" aria-label="Replay speed"><option value="10">10x</option><option value="20" selected>20x</option><option value="60">60x</option></select>
   <button id="truth" type="button">Show honeydrones</button>
   <p class="demo" id="demo" hidden></p>
 </header>
@@ -154,13 +163,13 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
 <section class="block pad">
   <h2>Attack exploration chain</h2>
   <div class="legend">
-    <span><i style="background:var(--grey)"></i>Start</span><span><i style="background:var(--ok)"></i>Goal</span>
-    <span><i style="background:#2563eb"></i>Intent (planner to worker)</span><span><i style="background:#e8a400"></i>Fact</span>
-    <span><u style="border-color:var(--ok)"></u>derives</span><span><u style="border-color:#6366f1"></u>uses fact</span>
-    <span><u style="border-color:#e8a400"></u>produces</span><span><u style="border-color:var(--bad)"></u>reaches goal</span>
+    <span><i style="background:var(--grey)"></i>Start point</span><span><i style="background:#10b981"></i>Goal</span>
+    <span><i style="background:#2563eb"></i>Intent, set by the planner, run by a worker</span><span><i style="background:#f59e0b"></i>Fact, what the worker saw</span>
+    <span><u style="border-color:#10b981"></u>spawns</span><span><u style="border-color:#6366f1"></u>intent chain</span>
+    <span><u style="border-color:#f59e0b"></u>yields</span><span><u style="border-color:#ef4444"></u>proves</span><span><u style="border-color:var(--acc);border-top-style:dashed"></u>shaped by a deception reply (with honeydrones shown)</span>
   </div>
   <div class="chainwrap"><div class="chain" id="chain"></div></div>
-  <p class="quiet" style="margin-top:8px">The latest 10 intents and the facts they produced.</p>
+  <p class="quiet" style="margin-top:8px">The planner sets each intent on the facts it builds on, a worker runs it, and the facts it yields sit to its right, so each round of reasoning adds columns. A fact that meets a goal links back to that goal. Drag cards to rearrange.</p>
 </section>
 
 <section class="block pad">
@@ -204,10 +213,10 @@ const ATK = {'scripted': 'Scripted attacker', 'single-llm': 'Single-LLM attacker
 const DEF = {'no-honey': 'no honeydrones', 'static-decoy': 'static decoy', 'signal-lure': 'signal lure only', 'deceive-no-lure': 'deception without lure', 'random-card': 'random deception card', 'rule': 'expert rule', 'rule-shared': 'expert rule, shared story', 'llm-per-drone': 'LLM per drone', 'llm-shared-plan': 'LLM with a fixed swarm plan', 'llm-self-review': 'LLM with self-review', 'swarm-planner': 'swarm planner and workers (proposed)', 'upper-bound': 'upper bound', 'no-consequence': 'no command effects (ablation)'};
 const BLOCK = {b1: 'Main comparison', b2: 'Attacker model size', b3: 'Attacker structure', b4: 'Larger swarms'};
 function nice(cell) {
-  const m = /^(b\d)(?:_N(\d+)(-h2)?)?_([a-z-]+?)-([\d.]+b)(-think)?__(.+)$/.exec(cell);
+  const m = /^(b\d)(?:_N(\d+)(-h2)?)?_([a-z-]+?)(?:-([\d.]+b))?(-think)?__(.+)$/.exec(cell);
   if (!m) return {group: 'Other runs', text: cell};
   const d = m[7].startsWith('fixed-') ? 'fixed card ' + m[7].slice(6) : (DEF[m[7]] || m[7]);
-  return {group: BLOCK[m[1]] || m[1], text: `${ATK[m[4]] || m[4]} (${m[5]}${m[6] ? ', thinking' : ''}) vs ${d}${m[2] ? `, ${m[2]} drones${m[3] ? ', 2 honeydrones' : ''}` : ''}`};
+  return {group: BLOCK[m[1]] || m[1], text: `${ATK[m[4]] || m[4]}${m[5] ? ` (${m[5]}${m[6] ? ', thinking' : ''})` : ''} vs ${d}${m[2] ? `, ${m[2]} drones${m[3] ? ', 2 honeydrones' : ''}` : ''}`};
 }
 function fill() {
   const groups = {};
@@ -225,7 +234,7 @@ function pick() {
   const step = () => fetch(`api/events?cell=${encodeURIComponent(cell)}&seed=${seed}&offset=${offset}`).then(r => r.json()).then(j => {
     if (j.error) return;
     ev = ev.concat(j.events); offset = j.offset; done = j.done;
-    if (live) now = ev.length ? ev[ev.length - 1].t : 0;
+    if (live && !ev.length) now = 0;
     if (done) clearInterval(poll);
     draw();
   });
@@ -234,19 +243,19 @@ function pick() {
 
 function state(t) {
   const w = world(), es = ev.filter(e => e.t <= t);
-  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}};
+  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}, judgeHist: {}, lastDef: {}};
   for (const e of es) {
     if (e.kind === 'plan') { S.plans.push(e); for (const [id, goal, skill, target, reason, basis] of e.intents) S.intents.set(id, {id, goal, skill, target, reason, basis: basis || [], t: e.t, status: 'planned'}); }
     if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; it.worker = e.worker; it.started = e.t; } }
     if (e.kind === 'obs') {
       const s = S.inflight.get(e.worker); S.inflight.delete(e.worker); S.bars.push({s, o: e});
-      const it = S.intents.get(e.intent); if (it) { it.status = e.success ? 'ok' : 'fail'; it.target = e.target; it.facts = e.facts; }
+      const it = S.intents.get(e.intent); if (it) { it.status = e.success ? 'ok' : 'fail'; it.target = e.target; it.facts = e.facts; it.wire = e.wire; it.done = e.t; const d = S.lastDef[e.target + '|' + e.skill]; if (d && d.t <= e.t && d.t >= (s ? s.t : 0)) it.deception = d; }
       for (const f of e.facts) { S.producer[f[3]] = e.intent; S.factById[f[3]] = f; }
       if (e.success && e.facts.some(f => COMP.has(f[0]))) S.comp.add(e.target);
     }
-    if (e.kind === 'judge') S.judge[e.target] = e.p;
+    if (e.kind === 'judge') { S.judge[e.target] = e.p; (S.judgeHist[e.target] = S.judgeHist[e.target] || []).push([e.t, e.p]); }
     if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card, parent: e.parent}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on, by: e.by}); S.goals.set(e.goal, g); }
-    if (e.kind === 'defense') S.defs.push(e);
+    if (e.kind === 'defense') { S.defs.push(e); S.lastDef[e.node + '|' + e.attack] = e; }
     if (e.kind === 'defense_plan') S.dplans.push(e);
   }
   for (const [, s] of S.inflight) S.bars.push({s, o: null});
@@ -301,9 +310,9 @@ function drawMap(S, t) {
     const rd = recent.find(d => d.node === n.id);
     if (rd) g += `<circle cx="${x}" cy="${y}" r="${30 + (t - rd.t)}" fill="none" stroke="var(--acc)" stroke-width="1.5" opacity="${Math.max(0, 1 - (t - rd.t) / 30)}"/>`;
     const fill = hit ? 'var(--bad)' : 'var(--ink)', sz = n.role === 'leader' ? 40 : 32;
-    if (n.role === 'gcs') g += `<path d="M${x - 13} ${y + 12}h26l-9-16v-8h-8v8z" fill="var(--grey)"/><line x1="${x}" y1="${y - 12}" x2="${x}" y2="${y - 22}" stroke="var(--grey)" stroke-width="2"/>`;
+    if (n.role === 'gcs') g += `<rect x="${x - 16}" y="${y - 2}" width="32" height="16" rx="3" fill="var(--grey)"/><rect x="${x - 11}" y="${y + 2}" width="14" height="7" rx="1" fill="var(--bg)"/><circle cx="${x + 9}" cy="${y + 6}" r="2" fill="var(--bg)"/><line x1="${x}" y1="${y - 2}" x2="${x}" y2="${y - 14}" stroke="var(--grey)" stroke-width="2"/><path d="M${x - 6} ${y - 18}a8 8 0 0 1 12 0M${x - 10} ${y - 22}a14 14 0 0 1 20 0" fill="none" stroke="var(--grey)" stroke-width="1.6"/>`;
     else g += `<use href="#drone" x="${x - sz / 2}" y="${y - sz / 2}" width="${sz}" height="${sz}" transform="rotate(${-cur[n.id][2]} ${x} ${y})" style="color:${fill}"/><circle cx="${x}" cy="${y}" r="${sz / 2 + 4}" fill="transparent"/>`;
-    g += `<text x="${n.role === 'gcs' ? x + 12 : x}" y="${y - 24}" font-size="12" text-anchor="${n.role === 'gcs' ? 'end' : 'middle'}" fill="var(--ink)">${esc(n.id)} ${esc(n.role === 'gcs' ? 'ground station' : n.role)}</text>`;
+    g += `<text x="${n.role === 'gcs' ? x + 12 : x}" y="${n.role === 'gcs' ? y - 28 : y - 24}" font-size="12" text-anchor="${n.role === 'gcs' ? 'end' : 'middle'}" fill="var(--ink)">${esc(n.id)} ${esc(n.role === 'gcs' ? 'ground station' : n.role)}</text>`;
     if (p != null && n.role !== 'gcs') g += `<rect x="${x - 16}" y="${y + 22}" width="32" height="4" fill="var(--line)"/><rect x="${x - 16}" y="${y + 22}" width="${32 * p}" height="4" fill="var(--acc)"/>`;
     g += `</g>`;
   });
@@ -398,51 +407,104 @@ function drawFigs(S) {
   $('figs').innerHTML = F.map(([k, v, key]) => `<div class="fig${key ? ' key' : ''}"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
 }
 
+const drag = {}; let flow = null, seenNodes = new Set();
+const REL = {spawns: '#10b981', chain: '#6366f1', yields: '#f59e0b', proves: '#ef4444', shaped: 'var(--acc)'};
+function pAt(S, target, t) { const h = S.judgeHist[target] || []; let p = null; for (const [a, v] of h) { if (a <= t) p = v; else break; } return p; }
+// Node and edge kinds follow ARTEX's exploration graph (db/constants.go):
+// origin fact --spawns--> goal; fact --derived_from ("intent chain")--> intent;
+// intent --yields--> fact (one result card per intent, negative results included);
+// fact --proves--> goal. "Shaped by" (deception reply --> fact) is this testbed's addition.
 function drawFlow(S) {
-  const w = S.w, box = $('chain');
+  const w = S.w, box = $('chain'), wrap = box.parentElement;
   if (!w) { box.innerHTML = ''; return; }
   const theta = Object.fromEntries(w.nodes.map(n => [n.id, n.theta]));
   const goals = [...S.goals.values()];
-  const its = [...S.intents.values()].sort((a, b) => a.t - b.t).slice(-10);
-  const facts = [];
-  its.forEach(i => (i.facts || []).slice(0, 3).forEach(f => facts.push({kind: f[0], target: f[1], value: f[2], eid: f[3], from: i.id})));
-  const shown = new Set(facts.map(f => f.eid));
-  its.forEach(i => i.basis.forEach(b => { const f = S.factById[b]; if (f && !shown.has(b)) { shown.add(b); facts.push({kind: f[0], target: f[1], value: f[2], eid: b, from: null, user: i.id}); } }));
-  const X = [16, 270, 524, 778], NW = 210, GAP = 12, top = 40;
-  const nodes = [], pos = {};
-  const place = (col, list, hOf, want) => { let y = top; list.forEach(n => { y = Math.max(y, want ? want(n) : 0); pos[n.key] = {x: X[col], y, h: hOf(n)}; nodes.push({...n, x: X[col], y, h: hOf(n)}); y += hOf(n) + GAP; }); return y; };
-  const h1 = place(0, [{key: 'root', type: 'start'}], () => 66);
-  const h2 = place(1, goals.map(g => ({key: 'g:' + g.id, type: 'goal', g})), () => 88);
-  const h3 = place(2, its.map(i => ({key: 'i:' + i.id, type: 'intent', i})), () => 122);
-  const anchor = f => pos['i:' + (f.from || f.user)]?.y || 0;
-  const h4 = place(3, facts.sort((a, b) => anchor(a) - anchor(b)).map(f => ({key: 'f:' + f.eid, type: 'fact', f})), () => 86, n => anchor(n.f));
-  const H = Math.max(h1, h2, h3, h4) + 10;
+  const its = [...S.intents.values()].sort((a, b) => a.t - b.t);
+  const level = {};
+  for (const i of its) { let lv = 0; for (const b of i.basis) { const pi = S.producer[b]; if (pi && level[pi] != null) lv = Math.max(lv, level[pi] + 1); } level[i.id] = lv; }
+  const decoyFact = eid => { const f = S.factById[eid]; return f && theta[f[1]] === 'honey'; };
+  const tainted = new Set();
+  for (const i of its) if (i.basis.some(b => decoyFact(b) || tainted.has(S.producer[b]))) tainted.add(i.id);
+  const CW = 236, NW = 214, GAP = 12, top = 40, colX = c => 16 + c * CW;
+  const cols = {}, pos = {}, nodes = [];
+  const put = (c, key, h, want, data) => { const y = Math.max(cols[c] || top, want || 0); cols[c] = y + h + GAP;
+    const off = drag[key] || [0, 0]; pos[key] = {x: colX(c) + off[0], y: y + off[1], h}; nodes.push({key, c, h, ...data}); };
+  put(0, 'root', 70, 0, {type: 'start'});
+  const resKey = eid => S.producer[eid] ? 'r:' + S.producer[eid] : 'root';
+  const proved = g => g.by != null && S.producer[g.by] && level[S.producer[g.by]] != null;
+  goals.filter(g => !proved(g)).forEach(g => put(0, 'g:' + g.id, 92, 0, {type: 'goal', g}));
+  for (const i of its) {
+    const ic = 1 + 2 * level[i.id], anc = Math.max(0, ...i.basis.map(b => pos[resKey(b)]?.y || 0));
+    const tags = []; const p = pAt(S, i.target, i.t);
+    if (truth && tainted.has(i.id)) tags.push('built on decoy facts');
+    if (truth && theta[i.target] === 'honey' && p != null && p < 0.4) tags.push(`took decoy ${i.target} for real (p ${fmt(p, 2)})`);
+    if (truth && theta[i.target] === 'real' && p != null && p > 0.6) tags.push(`suspected real ${i.target} (p ${fmt(p, 2)})`);
+    put(ic, 'i:' + i.id, 132 + 22 * tags.length, anc, {type: 'intent', i, tags});
+    if (i.status === 'ok' || i.status === 'fail') {
+      if (truth && i.deception) put(ic + 1, 'd:' + i.id, 92, pos['i:' + i.id].y, {type: 'decep', d: i.deception, i});
+      put(ic + 1, 'r:' + i.id, 112, pos['i:' + i.id].y, {type: 'fact', i});
+    }
+  }
+  // as in ARTEX's longest-path layout, a met goal sits one column right of the fact that proves it
+  goals.filter(proved).sort((a, b) => a.reached - b.reached).forEach(g => { const r = 'r:' + S.producer[g.by];
+    put(1 + 2 * level[S.producer[g.by]] + 2, 'g:' + g.id, 92, pos[r]?.y || 0, {type: 'goal', g}); });
+  const ncol = Math.max(...Object.keys(cols).map(Number)) + 1, H = Math.max(...Object.values(cols)) + 10, W = colX(ncol) + 20;
   const val = v => { try { const o = JSON.parse(v); return Object.entries(o).map(([k, x]) => `${k} ${Array.isArray(x) ? x.slice(0, 3).join('/') : x}`).join(', '); } catch (e) { return String(v || ''); } };
+  const gstate = g => g.reached != null ? ['met', 'ok'] : ['open', ''];
+  const istate = {ok: ['done', 'ok'], fail: ['blocked', 'bad'], running: ['running', 'run'], planned: ['open', '']};
   const body = n => {
-    if (n.type === 'start') return `<header><i style="background:var(--grey)"></i>Start<small>root</small></header><p>Swarm in radio range, ${w.nodes.filter(x => x.role !== 'gcs').length} drones visible</p>`;
-    if (n.type === 'goal') { const g = n.g, ok = g.reached != null;
-      return `<header><i style="background:var(--ok)"></i>Goal<small>${esc(g.id)}</small></header><p>${esc(g.kind)}${g.card ? ` <span class="quiet">from card ${esc(g.card)}</span>` : ''}</p><span class="chip ${ok ? 'ok' : ''}">${ok ? `reached at ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}` : 'open'}</span>`; }
-    if (n.type === 'intent') { const i = n.i, st = {ok: ['done', 'ok'], fail: ['failed', 'bad'], running: ['running', 'run'], planned: ['queued', '']}[i.status];
-      return `<header><i style="background:#2563eb"></i>Intent<small>${esc(i.id)}, ${esc(i.goal)}</small></header><p><b>${esc(card(w, i.skill))}</b> on ${esc(i.target)}</p><p class="quiet">planner ${fmt(i.t, 0)} s${i.worker != null ? `, worker ${i.worker}` : ''}</p><span class="chip ${st[1]}">${st[0]}</span>`; }
-    const f = n.f;
-    return `<header><i style="background:#e8a400"></i>Fact<small>#${esc(f.eid)}</small></header><p>${esc(f.kind)}${f.target ? ' on ' + esc(f.target) : ''}</p><p class="quiet">${esc(clip(val(f.value), 60))}</p>`;
+    if (n.type === 'start') return `<header><i style="background:var(--grey)"></i>Start point<small>origin fact</small></header><p>Swarm in radio range, ${w.nodes.filter(x => x.role !== 'gcs').length} drones visible</p>`;
+    if (n.type === 'goal') { const g = n.g, st = gstate(g);
+      return `<header><i style="background:#10b981"></i>Goal<small>${esc(g.id)}</small></header><p>${esc(g.kind)}${g.card ? ` <span class="quiet">sub-goal from card ${esc(g.card)}</span>` : ''}</p><span class="chip ${st[1]}">${st[0]}${g.reached != null ? ` at ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}` : ''}</span>`; }
+    if (n.type === 'intent') { const i = n.i, st = istate[i.status] || ['open', ''];
+      return `<header><i style="background:#2563eb"></i>Intent<small>${esc(i.id)}, for ${esc(i.goal)}</small></header><p><b>${esc(card(w, i.skill))}</b> on ${esc(i.target)}</p><p class="quiet">planner at ${fmt(i.t, 0)} s${i.worker != null ? `, run by worker ${i.worker}` : ''}</p><span class="chip ${st[1]}">${st[0]}</span>${n.tags.map(x => `<br><span class="tag">${esc(x)}</span>`).join('')}`; }
+    if (n.type === 'decep') { const d = n.d;
+      return `<header><i style="background:var(--acc)"></i>Deception reply<small>${esc(d.node)}</small></header><p>${esc((w.dec_cards?.[d.skill] || d.skill || 'none').replace(/_/g, ' '))}</p><p class="quiet">keeps ${esc((d.maintained || []).join(', ') || 'nothing')}${d.lure ? ', luring' : ''}</p>`; }
+    const i = n.i, fs = i.facts || [];
+    if (!fs.length) return `<header><i style="background:var(--grey)"></i>Fact<small>no result</small></header><p>${esc(card(w, i.skill))} on ${esc(i.target)} gave nothing new</p><p class="quiet">${esc(clip(i.wire || (i.status === 'fail' ? 'action failed' : 'already known'), 70))}</p>`;
+    return `<header><i style="background:#f59e0b"></i>Fact<small>${fs.map(f => '#' + f[3]).join(' ')}</small></header><p>${esc(fs.map(f => f[0]).join(', '))}${i.target ? ' on ' + esc(i.target) : ''}</p><p class="quiet">${esc(clip(fs.map(f => val(f[2])).join('; '), 52))}</p><span class="chip">observed</span>`;
   };
-  const cls = n => n.type === 'intent' && n.i.status === 'running' ? 'run' : n.type === 'fact' && truth && theta[n.f.target] === 'honey' ? 'honey' : '';
-  const titles = ['Start', 'Goals', 'Intents', 'Facts'].map((t, k) => `<div class="coltitle" style="left:${X[k]}px">${t}</div>`).join('');
-  box.style.height = H + 'px';
-  box.innerHTML = titles + nodes.map(n => `<div class="node ${cls(n)}" style="left:${n.x}px;top:${n.y}px;height:${n.h}px">${body(n)}</div>`).join('') + '<svg id="chainsvg"></svg>';
+  const honeyFact = n => n.type === 'fact' && truth && theta[n.i.target] === 'honey' && (n.i.facts || []).length;
+  const cls = n => [n.type === 'intent' && n.i.status === 'running' ? 'run' : '', honeyFact(n) ? 'honey' : '', n.type === 'fact' && !(n.i.facts || []).length ? 'neg' : '',
+    n.type === 'decep' ? 'decep' : '', n.type === 'intent' && n.tags.length ? 'misled' : '', seenNodes.has(n.key) ? '' : 'new'].join(' ');
+  const follow = wrap.scrollLeft + wrap.clientWidth >= wrap.scrollWidth - 30;
+  const maxCol = Math.max(0, ...nodes.map(n => n.c));
+  box.style.height = H + 'px'; box.style.width = W + 'px';
+  const titles = Array.from({length: ncol}, (_, c) => `<div class="coltitle" style="left:${colX(c)}px">${c === 0 ? 'Start point and open goals' : c % 2 === 1 ? `Intents, round ${(c + 1) / 2}` : 'Facts yielded'}</div>`).join('');
+  box.innerHTML = titles + nodes.map(n => `<div class="node ${cls(n)}" data-k="${esc(n.key)}" style="left:${pos[n.key].x}px;top:${pos[n.key].y}px;height:${n.h}px">${body(n)}</div>`).join('') + '<svg id="chainsvg"></svg>';
+  nodes.forEach(n => seenNodes.add(n.key));
+  flow = {pos, goals, its, W, H, NW, resKey, producer: S.producer};
+  edges();
+  if (follow || maxCol !== flow.lastCol) wrap.scrollLeft = wrap.scrollWidth;
+  flow.lastCol = maxCol;
+}
+function edges() {
+  if (!flow) return;
+  const {pos, goals, its, W, H, NW, resKey, producer} = flow;
   const R = k => pos[k] && [pos[k].x + NW, pos[k].y + pos[k].h / 2], L = k => pos[k] && [pos[k].x, pos[k].y + pos[k].h / 2];
-  const curve = (a, b, c, dash) => a && b ? `<path d="M${a[0]} ${a[1]} C${a[0] + 50} ${a[1]},${b[0] - 50} ${b[1]},${b[0]} ${b[1]}" fill="none" stroke="${c}" stroke-width="1.5" ${dash ? 'stroke-dasharray="4 4"' : ''} marker-end="url(#ah)"/>` : '';
-  const back = (a, b, c) => a && b ? `<path d="M${a[0]} ${a[1]} C${a[0] - 60} ${a[1]},${b[0] + 60} ${b[1]},${b[0]} ${b[1]}" fill="none" stroke="${c}" stroke-width="1.2" opacity=".75" marker-end="url(#ah)"/>` : '';
+  const line = (a, b, c, dash, op) => { if (!a || !b) return ''; const fw = b[0] >= a[0], d = fw ? Math.max(8, (b[0] - a[0]) / 2) : 70;
+    return `<path d="M${a[0]} ${a[1]} C${a[0] + (fw ? d : -d)} ${a[1]},${b[0] - (fw ? d : -d)} ${b[1]},${b[0]} ${b[1]}" fill="none" stroke="${c}" stroke-width="1.5" ${dash ? 'stroke-dasharray="5 4"' : ''} ${op ? `opacity="${op}"` : ''} marker-end="url(#ah)"/>`; };
+  const rail = (a, b, c) => { if (!a || !b) return ''; const x = Math.min(a[0], b[0]) - 10;
+    return `<path d="M${a[0]} ${a[1]} H${x} V${b[1]} H${b[0]}" fill="none" stroke="${c}" stroke-width="1.5" marker-end="url(#ah)"/>`; };
   let e = '';
-  goals.forEach(g => { e += g.parent && pos['g:' + g.parent] ? back(L('g:' + g.parent), L('g:' + g.id), 'var(--ok)') : curve(R('root'), L('g:' + g.id), 'var(--ok)'); });
-  its.forEach(i => { e += curve(R('g:' + i.goal), L('i:' + i.id), 'var(--ok)', i.status === 'planned' || i.status === 'running'); });
-  facts.forEach(f => { e += curve(R('i:' + f.from), L('f:' + f.eid), '#e8a400'); });
-  its.forEach(i => i.basis.forEach(b => { if (pos['f:' + b]) e += back(L('f:' + b), R('i:' + i.id), '#6366f1'); }));
-  goals.forEach(g => { if (g.by != null && pos['f:' + g.by]) e += back(L('f:' + g.by), R('g:' + g.id), 'var(--bad)'); });
-  const svg = $('chainsvg'); svg.setAttribute('width', box.scrollWidth); svg.setAttribute('height', H);
+  goals.forEach(g => { const src = g.parent && pos['g:' + g.parent] ? 'g:' + g.parent : 'root';
+    e += Math.abs(pos[src].x - pos['g:' + g.id].x) < 5 ? rail(L(src), L('g:' + g.id), REL.spawns) : line(R(src), L('g:' + g.id), REL.spawns, true, 0.35); });
+  its.forEach(i => {
+    const srcs = new Set(i.basis.map(resKey)); if (!srcs.size) srcs.add('root');
+    srcs.forEach(k => { e += line(R(k), L('i:' + i.id), REL.chain, i.status === 'planned', k === 'root' ? 0.55 : 0); });
+    if (pos['r:' + i.id]) e += line(R('i:' + i.id), L('r:' + i.id), REL.yields);
+    if (pos['d:' + i.id] && pos['r:' + i.id]) e += line(R('d:' + i.id), R('r:' + i.id), REL.shaped, true);
+  });
+  goals.forEach(g => { if (g.by != null && producer[g.by] && pos['r:' + producer[g.by]]) e += line(R('r:' + producer[g.by]), L('g:' + g.id), REL.proves); });
+  const svg = $('chainsvg'); svg.setAttribute('width', W); svg.setAttribute('height', H);
   svg.innerHTML = `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>` + e;
 }
+{ let d = null;
+  $('chain').addEventListener('pointerdown', e => { const n = e.target.closest('.node'); if (!n) return; const k = n.dataset.k; d = {n, k, x: e.clientX, y: e.clientY, o: drag[k] || [0, 0], p0: {...flow.pos[k]}}; n.classList.add('drag'); n.setPointerCapture(e.pointerId); });
+  $('chain').addEventListener('pointermove', e => { if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; drag[d.k] = [d.o[0] + dx, d.o[1] + dy];
+    flow.pos[d.k] = {...d.p0, x: d.p0.x + dx, y: d.p0.y + dy}; d.n.style.left = flow.pos[d.k].x + 'px'; d.n.style.top = flow.pos[d.k].y + 'px'; edges(); });
+  const up = () => { if (d) d.n.classList.remove('drag'); d = null; };
+  $('chain').addEventListener('pointerup', up); $('chain').addEventListener('pointercancel', up); }
 
 function drawLanes(S, t) {
   const w = S.w; if (!w) { $('lanes').innerHTML = ''; return; }
@@ -480,17 +542,28 @@ function draw() {
   $('who').textContent = w ? `${c.attacker ? 'Attacker: ' + c.attacker + (c.model ? ` (${c.model})` : '') + '. ' : ''}${c.defender ? 'Defender: ' + c.defender + '. ' : ''}${w.nodes.filter(n => n.role !== 'gcs').length} drones, budget ${w.budget}, window ${w.window_s} s` : '';
   $('play').textContent = playing ? 'Pause' : 'Play';
   const S = state(now);
-  drawMap(S, now); drawTicker(S); drawSides(S, now); drawFigs(S); drawFlow(S); drawLanes(S, now); drawFeed(S);
+  drawMap(S, now); drawSides(S, now); drawLanes(S, now);
+  const key = `${S.es.length}|${truth}|${filter}|${sel}`;
+  if (key !== lastKey) { lastKey = key; drawTicker(S); drawFigs(S); drawFlow(S); drawFeed(S); }
 }
+let lastKey = '';
 
 $('run').addEventListener('change', pick);
 $('map').addEventListener('click', e => { const g = e.target.closest('[data-id]'); const id = g ? g.dataset.id : null; sel = id && id !== sel ? id : null; draw(); });
 $('t').addEventListener('input', e => { now = +e.target.value; live = false; playing = false; draw(); });
-$('truth').addEventListener('click', e => { truth = !truth; e.target.classList.toggle('on', truth); e.target.textContent = truth ? 'Hide honeydrones' : 'Show honeydrones'; draw(); });
+$('truth').addEventListener('click', e => { truth = !truth; lastKey = ''; e.target.classList.toggle('on', truth); e.target.textContent = truth ? 'Hide honeydrones' : 'Show honeydrones'; draw(); });
 $('play').addEventListener('click', () => { playing = !playing; if (playing && now >= +$('t').max) now = 0; live = false; draw(); });
 $('tabs').addEventListener('click', e => { const r = e.target.dataset?.r; if (r) { filter = r; draw(); } });
 const ro = new ResizeObserver(() => draw()); ro.observe($('map'));
-setInterval(() => { if (!playing) return; now = Math.min(+$('t').max, now + 4); if (now >= +$('t').max) playing = false; draw(); }, 200);
+let lastF = 0;
+function frame(ts) {
+  const dt = lastF ? Math.min(0.1, (ts - lastF) / 1000) : 0; lastF = ts;
+  const last = ev.length ? ev[ev.length - 1].t : 0;
+  if (playing) { now = Math.min(+$('t').max, now + dt * +$('speed').value); if (now >= +$('t').max) playing = false; draw(); }
+  else if (live && !done && now < last) { now = Math.min(last, now + Math.max(dt * 20, (last - now) * dt * 3)); draw(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
 load();
 }
 </script>

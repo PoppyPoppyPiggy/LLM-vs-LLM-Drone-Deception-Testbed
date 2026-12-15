@@ -3,7 +3,9 @@
 fact   = something observed (kind, target, value, event id). Whether it came from a
          honeydrone is NOT stored here; only the evaluation layer knows.
 goal   = a desired state; intents pursue goals with one skill on one target.
-lineage: intent --(execution)--> facts --(basis)--> later intents.
+lineage (ARTEX relation names): start --spawns--> goal; fact --derived_from--> intent
+(Intent.basis); intent --yields--> fact (produced_by); fact --proves--> goal (Goal.reached_by).
+See hdsim/README.md, "Exploration graph: nodes and links".
 """
 from __future__ import annotations
 

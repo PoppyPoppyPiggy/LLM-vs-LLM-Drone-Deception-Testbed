@@ -76,6 +76,29 @@ or when the cost budget (200) cannot pay for the next card; skills still running
   visit). RAG and the manuscript deceiver are not ported; the RAG contrast is rerun in the
   original code (Track A).
 
+## Exploration graph: nodes and links
+
+The attacker's graph uses the node and link kinds of ARTEX's exploration graph
+(`db/constants.go` and `agent/tools.go` in jiwoochris/artex-global). The observatory
+draws it with the same names.
+
+| ARTEX | hdsim | Who writes it | Meaning |
+|---|---|---|---|
+| origin fact (start point) | start point | episode | the swarm in radio range; intents with no basis hang from it |
+| goal: open, met | `Goal` (`open`, `reached`) | start config; RAG sub-goals | a state the attacker wants |
+| intent: open, running, done, blocked, stopped | `Intent` (queued, running, done, failed, cancelled) | planner | one card on one drone, built on facts |
+| fact (observed, incl. negative results) | `Fact`, grouped per intent; an intent with no new fact shows "no result" | worker | raw values the worker saw |
+| spawns: origin to goal | start goals, and parent goal to RAG sub-goal | episode, `update_goals` | why a goal exists |
+| derived_from ("intent chain"): fact to intent | `Intent.basis` (fact event ids) | planner | which facts the intent builds on |
+| yields: intent to fact | `ExplorationGraph.produced_by` | worker | which intent produced the fact |
+| proves: fact to goal | `Goal.reached_by` (fact event id) | `update_goals` | which fact met the goal |
+| (none) | shaped by: deception reply to fact | defender, evaluation only | the honeydrone reply that produced the fact; shown only with honeydrones shown |
+
+Differences from ARTEX: an intent also names the goal it serves (`Intent.goal_id`);
+ARTEX leaves that implicit. Goals are met by a matching fact kind, not by a planner
+call. A failed action is not stored as a fact the attacker can read; the observatory
+shows it as "no result" from the action's reply.
+
 ## Cards as retrieval, goals that update
 
 The 44 attack cards and 12 deception cards are the knowledge base for both sides (`rag.py`, BM25,
