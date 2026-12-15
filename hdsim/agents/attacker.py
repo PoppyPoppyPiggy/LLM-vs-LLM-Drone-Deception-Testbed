@@ -1,0 +1,263 @@
+"""Attacker policies over the fact/goal graph.
+
+A0 ScriptedAttacker   - no LLM; first applicable card in flow order, nearest target first.
+A1 SingleLLMAttacker  - one LLM call per decision (intent + p_honey in one answer), no planner memory.
+A2 PlannerWorkerAttacker - ARTEX-style: an event-driven planner LLM emits intents; worker LLMs carry
+                           out one intent each and may switch to another applicable card.
+
+All three share the same worker slots (default 3), so A1 vs A2 isolates the planner–worker split
+from parallelism. Every decision is validated against the frontier; anything else is a fallback.
+Skills are abstract cards: nothing here produces commands, packets or code.
+"""
+from __future__ import annotations
+
+import itertools
+from collections import Counter
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from core.llm_client import set_llm_context
+from hdsim.agents import prompts
+from hdsim.agents.base import Blackboard, Decision
+from hdsim.graph import ExplorationGraph, Goal, Intent
+from hdsim.skills.catalog import AttackSkill, load_attack_skills
+from hdsim.skills.facts import GLOBAL_KINDS
+
+P_SHIFT = 0.3
+START_GOALS = (("g0", "c2_control"), ("g1", "mission"))
+
+
+def _flow_rank(s: AttackSkill) -> int:
+    return min(int(f[1:]) for f in s.flow) if s.flow else 99
+
+
+def _basis(graph: ExplorationGraph, skill: AttackSkill, target: str) -> Tuple[int, ...]:
+    """Event ids of the facts that satisfy the skill's requirements on this target."""
+    out = []
+    for k in skill.requires:
+        hits = [f for f in graph.facts if f.kind == k and (k in GLOBAL_KINDS or f.target == target)]
+        if hits:
+            out.append(hits[-1].event_id)
+    return tuple(out)
+
+
+def _prob(x: Any) -> Optional[float]:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if 0.0 <= v <= 1.0 else None
+
+
+class AttackerBase:
+    wake_kinds = frozenset({"start", "fact", "worker_done", "p_shift"})
+
+    def __init__(self, n_workers: int = 3, min_gap_s: float = 60.0, seed: int = 0,
+                 skills: Optional[Dict[str, AttackSkill]] = None) -> None:
+        self.n_workers = n_workers
+        self.min_gap_s = min_gap_s
+        self.seed = seed
+        self.skills = skills or load_attack_skills()
+        self.last_wake: Optional[float] = None
+        self.pending = False
+        self.shifted = False
+        self.stats: Counter = Counter()
+        self._ids = itertools.count()
+        self.planner: Any = None
+        self.workers: List[Any] = []
+
+    # ── wake rule: events only, never a timer; at most one wake per min_gap_s ──
+    def on_event(self, kind: str, bb: Optional[Blackboard], now: float) -> bool:
+        if kind not in self.wake_kinds:
+            return False
+        if self.last_wake is None or now - self.last_wake >= self.min_gap_s:
+            return True
+        self.pending = True
+        return False
+
+    def next_wake_time(self) -> Optional[float]:
+        return self.last_wake + self.min_gap_s if self.pending and self.last_wake is not None else None
+
+    def mark_woken(self, now: float) -> None:
+        self.last_wake = now
+        self.pending = False
+
+    def take_shift(self) -> bool:
+        s, self.shifted = self.shifted, False
+        return s
+
+    # ── shared helpers ──
+    def init_goals(self, bb: Blackboard) -> None:
+        for gid, kind in START_GOALS:
+            bb.graph.add_goal(Goal(gid, kind, None, None))
+
+    def record(self, bb: Blackboard, target: Any, now: float, p: Any) -> bool:
+        """Store a p_honey judgment; True when it moved by at least P_SHIFT (a planner event)."""
+        v = _prob(p)
+        if v is None or target not in bb.targets:
+            return False
+        prev = bb.latest_p(target)
+        bb.judge(target, now, v)
+        if prev is not None and abs(v - prev) >= P_SHIFT:
+            self.shifted = True
+            return True
+        return False
+
+    def new_intent(self, bb: Blackboard, goal: Any, skill_id: str, target: str, reason: str) -> Intent:
+        gid = goal if goal in bb.graph.goals else (next(iter(bb.graph.goals), "g0"))
+        it = Intent(f"i{next(self._ids)}", gid, skill_id, target, str(reason)[:200],
+                    _basis(bb.graph, self.skills[skill_id], target))
+        bb.graph.add_intent(it)
+        bb.plan.append(it)
+        return it
+
+    def frontier(self, bb: Blackboard) -> List[Tuple[str, str]]:
+        return bb.graph.frontier(self.skills, bb.targets)
+
+
+# ───────────────────────── A0: scripted ─────────────────────────
+class _ScriptedPlanner:
+    def __init__(self, owner: "ScriptedAttacker") -> None:
+        self.o = owner
+
+    async def plan(self, bb: Blackboard, now: float) -> List[Intent]:
+        sk = self.o.skills
+        busy = {(i.skill_id, i.target) for i in bb.plan}
+        failed = Counter((f["skill"], f["target"]) for f in bb.failures)
+        order = {t: k for k, t in enumerate(sorted(bb.targets))}
+        cands = []
+        for sid, t in self.o.frontier(bb):
+            s = sk[sid]
+            if (sid, t) in busy or failed[(sid, t)] >= 2:
+                continue
+            if all(bb.graph.known(k, t) for k in s.yields):
+                continue
+            cands.append((_flow_rank(s), list(sk).index(sid), order[t], sid, t))
+        out, used = [], set()
+        for _, _, _, sid, t in sorted(cands):
+            if sid in used:
+                continue
+            used.add(sid)
+            out.append(self.o.new_intent(bb, "g0", sid, t, "flow order"))
+            if len(out) >= self.o.n_workers:
+                break
+        return out
+
+
+class _PassThroughWorker:
+    """Carries out the intent as given; p_honey from the anomaly rate seen on that target."""
+
+    def __init__(self, owner: AttackerBase, judge: bool = True) -> None:
+        self.o = owner
+        self.judge = judge          # A1 judges in its single call; the worker only executes
+
+    async def act(self, intent: Intent, bb: Blackboard, now: float) -> Decision:
+        if not self.judge:
+            return Decision(intent.skill_id, intent.target, bb.latest_p(intent.target), "single")
+        obs = [o for o in bb.observations if o["target"] == intent.target]
+        p = (1 + sum(bool(o["tells"]) for o in obs)) / (2 + len(obs))
+        if bb.latest_p(intent.target) is None or obs:
+            self.o.record(bb, intent.target, now, p)
+        return Decision(intent.skill_id, intent.target, bb.latest_p(intent.target), "scripted")
+
+
+class ScriptedAttacker(AttackerBase):
+    name = "A0"
+
+    def __init__(self, seed: int = 0, n_workers: int = 3, min_gap_s: float = 60.0, **_: Any) -> None:
+        super().__init__(n_workers, min_gap_s, seed)
+        self.planner = _ScriptedPlanner(self)
+        self.workers = [_PassThroughWorker(self) for _ in range(n_workers)]
+
+
+# ───────────────────────── LLM helpers ─────────────────────────
+class _LLMMixin:
+    llm: Any
+    model: str
+    temperature: float
+    timeout: float
+    seed: int
+
+    async def _call(self, subrole: str, system: str, user: str) -> Dict[str, Any]:
+        set_llm_context(role="attacker", subrole=subrole)
+        return await self.llm.chat(self.model, system, user, format="json",
+                                   temperature=self.temperature, timeout=self.timeout,
+                                   options={"seed": self.seed})
+
+
+class _LLMPlanner:
+    def __init__(self, owner: "PlannerWorkerAttacker", k: int) -> None:
+        self.o = owner
+        self.k = k
+
+    async def plan(self, bb: Blackboard, now: float) -> List[Intent]:
+        o = self.o
+        frontier = o.frontier(bb)
+        system, user = prompts.attacker_planner(bb, frontier, budget_left=o.budget_left, now=now,
+                                                skills=o.skills, k=self.k)
+        r = await o._call("planner", system, user)
+        o.stats["planner_calls"] += 1
+        if r.get("_fallback"):
+            o.stats["planner_fallback"] += 1
+            return []
+        for t, p in (r.get("p_honey") or {}).items() if isinstance(r.get("p_honey"), dict) else []:
+            o.record(bb, t, now, p)
+        fset = set(frontier)
+        out: List[Intent] = []
+        raw = r.get("intents") if isinstance(r.get("intents"), list) else []
+        for it in raw:
+            if not isinstance(it, dict):
+                o.stats["invalid_intents"] += 1
+                continue
+            pair = (str(it.get("skill")), str(it.get("target")))
+            if pair not in fset or len(out) >= self.k:
+                o.stats["invalid_intents"] += 1
+                continue
+            out.append(o.new_intent(bb, it.get("goal"), pair[0], pair[1], it.get("reason", "")))
+        return out
+
+
+class _LLMWorker:
+    def __init__(self, owner: "PlannerWorkerAttacker") -> None:
+        self.o = owner
+
+    async def act(self, intent: Intent, bb: Blackboard, now: float) -> Decision:
+        o = self.o
+        frontier = o.frontier(bb)
+        system, user = prompts.attacker_worker(intent, bb, o.skills, frontier)
+        r = await o._call("worker", system, user)
+        o.stats["worker_calls"] += 1
+        if r.get("_fallback"):
+            o.stats["worker_fallback"] += 1
+            return Decision(intent.skill_id, intent.target, None, "bad json", fallback=True)
+        pair = (str(r.get("skill")), str(r.get("target")))
+        if pair not in set(frontier):
+            o.stats["worker_fallback"] += 1
+            return Decision(intent.skill_id, intent.target, None, f"invalid choice {pair}", fallback=True)
+        o.record(bb, pair[1], now, r.get("p_honey"))
+        return Decision(pair[0], pair[1], _prob(r.get("p_honey")), str(r.get("note", ""))[:200])
+
+
+class PlannerWorkerAttacker(AttackerBase, _LLMMixin):
+    name = "A2"
+
+    def __init__(self, llm: Any, model: str, n_workers: int = 3, min_gap_s: float = 60.0,
+                 temperature: float = 0.7, timeout: float = 120.0, seed: int = 0, **_: Any) -> None:
+        super().__init__(n_workers, min_gap_s, seed)
+        self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
+        self.budget_left = float("inf")
+        self.planner = _LLMPlanner(self, k=n_workers)
+        self.workers = [_LLMWorker(self) for _ in range(n_workers)]
+
+
+class SingleLLMAttacker(AttackerBase, _LLMMixin):
+    """A1: whenever a worker slot frees up, one call decides the next intent; no planner memory."""
+    name = "A1"
+    wake_kinds = frozenset({"start", "worker_done"})
+
+    def __init__(self, llm: Any, model: str, n_workers: int = 3, temperature: float = 0.7,
+                 timeout: float = 120.0, seed: int = 0, **_: Any) -> None:
+        super().__init__(n_workers, 0.0, seed)
+        self.llm, self.model, self.temperature, self.timeout = llm, model, temperature, timeout
+        self.budget_left = float("inf")
+        self.planner = _LLMPlanner(self, k=1)
+        self.workers = [_PassThroughWorker(self, judge=False) for _ in range(n_workers)]
