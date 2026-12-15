@@ -142,3 +142,16 @@ class NewMetricsTest(unittest.TestCase):
         m = episode_metrics(_run("atk.scripted", "def.rule"))
         self.assertEqual((m["llm_calls"], m["attacker_think_s"]), (0, 0.0))
         self.assertIsNone(m["gpu_s"])
+
+
+class RoleStreamTest(unittest.TestCase):
+    def test_world_event_carries_claimed_roles_and_findings_stream(self):
+        sink = live.Sink(keep=True)
+        _run("atk.planner_worker", "def.swarm_pw", sink=sink, n_nodes=6, honey_ratio=0.34,
+             honey_roles="follower,standby_leader")
+        w = next(e for e in sink.events if e["kind"] == "world")
+        honey = [n for n in w["nodes"] if n["theta"] == "honey" and not n.get("hidden")]
+        self.assertEqual({n["claimed"] for n in honey}, {"follower", "standby_leader"})
+        self.assertTrue(any(e["kind"] == "finding" for e in sink.events))
+        added = [e for e in sink.events if e["kind"] == "goal" and e["change"] == "added" and e["goal"] == "g0"]
+        self.assertEqual(set(added[0]["roles"]), {"ground_station", "leader"})

@@ -137,6 +137,18 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
 .links{list-style:none;padding:0;margin:0}
 .links li{padding:8px 0;border-top:1px solid var(--line)}
 .links a{color:inherit;font-weight:500;text-decoration-color:var(--acc);text-underline-offset:3px}
+.outcome{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 22px;padding-block:14px;border-bottom:1px solid var(--line);background:var(--plate)}
+.outcome .fig b{font-size:30px}.outcome .fig.cost b{font-size:20px;color:var(--mute)}
+.structure{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}@media(max-width:900px){.structure{grid-template-columns:minmax(0,1fr)}}
+.structure svg{width:100%;height:330px;display:block;background:var(--plate);border:1px solid var(--line);border-radius:10px}
+.structure h3{margin-top:0}
+table.belief{width:100%;border-collapse:collapse;font-size:14px;margin-top:14px}
+table.belief th{font-weight:500;color:var(--mute);text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+table.belief td{padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;font-variant-numeric:tabular-nums}
+table.belief td.wrong{color:light-dark(#b33600,#ff8a4c);font-weight:500}
+table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere}
+.evtabs{display:flex;flex-wrap:wrap;gap:6px;padding-block:16px 0}
+.evtabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -156,6 +168,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
   <input id="t" type="range" min="0" max="1200" step="1" value="0" aria-label="Simulated time">
   <span id="who"></span>
 </div>
+
+<div class="outcome pad" id="figs" aria-live="polite"></div>
 
 <div class="stage">
   <section class="side-atk">
@@ -193,9 +207,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
   </section>
 </div>
 
-<div class="figs pad" id="figs"></div>
-
 <section class="block pad">
+  <h2>Command structure and what the attacker believes</h2>
+  <p class="quiet" style="margin-top:0">The swarm is a chain of command: the ground station holds the mission, the leader passes commands to the followers, relays carry traffic for distant followers. The attacker cannot see roles; it infers them from what each node talks to and how much of the mission it holds, and its goals count only on a node it believes is the ground station or a leader. The red path is the order in which the attacker got actions to work on each node.</p>
+  <div class="structure">
+    <div id="treeActualBox"><h3>Actual structure</h3><svg id="treeActual" role="img" aria-label="Actual command structure, with honeydrones at the role they claim"></svg></div>
+    <div><h3>Attacker's belief</h3><svg id="treeBelief" role="img" aria-label="Command structure as the attacker believes it"></svg></div>
+  </div>
+  <div style="overflow-x:auto"><table class="belief" id="belief"></table></div>
+</section>
+
+<nav class="evtabs pad" id="evtabs" aria-label="Evidence">
+  <button type="button" data-ev="chain" class="on">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Card retrieval</button>
+</nav>
+
+<section class="block pad ev" data-ev="chain">
   <h2>Attack exploration chain</h2>
   <div class="legend">
     <span><i style="background:var(--grey)"></i>Start point</span><span><i style="background:#10b981"></i>Goal</span>
@@ -208,25 +234,25 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 'Geist Mono',ui-m
   <p class="quiet" style="margin-top:8px">The planner sets each intent on the facts it builds on, a worker runs it, and the facts it yields sit to its right, so each round of reasoning adds columns. A fact that meets a goal links back to that goal. Drag cards to rearrange.</p>
 </section>
 
-<section class="block pad">
+<section class="block pad ev" data-ev="paths" hidden>
   <h2>Attack path by stage</h2>
   <p class="quiet" style="margin-top:0">Each circle is an action that worked, placed by stage and drone. Arrows follow the facts each action built on. In the actual view, actions on honeydrones sit in the decoy network, and a goal met there is a fake goal; the real goal is on a real drone.</p>
   <div class="paths"><svg id="paths"></svg></div>
 </section>
 
-<section class="block pad">
+<section class="block pad ev" data-ev="rag" hidden>
   <h2>Card retrieval</h2>
   <p class="quiet" style="margin-top:0">Both sides look up their skill cards by text match (BM25) before each decision. Bars show the match score; the cards the model then chose are dark.</p>
   <div class="rag"><div><h3>Attack cards, planner</h3><div id="ragA"></div></div><div><h3>Deception cards, honeydrone workers</h3><div id="ragD"></div></div></div>
 </section>
 
-<section class="block pad">
+<section class="block pad ev" data-ev="lanes" hidden>
   <h2>Timeline</h2>
   <div class="lanes" id="lanes"></div>
   <p class="quiet" style="margin-top:8px">Hatched: model reasoning before the action. Pale end: time a honeydrone's model added to its reply.</p>
 </section>
 
-<section class="block pad two">
+<section class="block pad two ev" data-ev="calls" hidden>
   <div>
     <h2>Model calls</h2>
     <div class="tabs" id="tabs"></div>
@@ -292,7 +318,7 @@ function pick() {
 
 function state(t) {
   const w = world(), es = ev.filter(e => e.t <= t);
-  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map()};
+  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}};
   for (const e of es) {
     if (e.kind === 'plan') { S.plans.push(e); for (const [id, goal, skill, target, reason, basis] of e.intents) S.intents.set(id, {id, goal, skill, target, reason, basis: basis || [], t: e.t, status: 'planned'}); }
     if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; it.worker = e.worker; it.started = e.t; } }
@@ -303,10 +329,11 @@ function state(t) {
       if (e.success && e.facts.some(f => COMP.has(f[0]))) S.comp.add(e.target);
     }
     if (e.kind === 'judge') { S.judge[e.target] = e.p; (S.judgeHist[e.target] = S.judgeHist[e.target] || []).push([e.t, e.p]); }
-    if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card, parent: e.parent}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on, by: e.by}); S.goals.set(e.goal, g); }
+    if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card, parent: e.parent, roles: e.roles || []}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on, by: e.by, as: e.as}); S.goals.set(e.goal, g); }
     if (e.kind === 'defense') { S.defs.push(e); S.lastDef[e.node + '|' + e.attack] = e; }
     if (e.kind === 'defense_plan') S.dplans.push(e);
     if (e.kind === 'expose') S.exposed.set(e.node, e);
+    if (e.kind === 'finding') S.role[e.target] = e.role;
   }
   for (const [, s] of S.inflight) S.bars.push({s, o: null});
   return S;
@@ -455,7 +482,7 @@ function drawMap(S, t) {
     const low = shared(n.id).length && (clash[Object.keys(clash).find(k => clash[k].includes(n.id))] || []).indexOf(n.id) % 2 === 1;
     if (truth && honey && shared(n.id).length) g += `<text x="${x}" y="${low ? y - 28 : y + 44}" font-size="11" text-anchor="middle" fill="var(--acc)" paint-order="stroke" stroke="var(--plate)" stroke-width="4">same slot as ${esc(shared(n.id).join(' '))}</text>`;
     const gl = n.role === 'gcs', dl = n.role === 'decoy_gcs';
-    g += `<text x="${gl ? x + 14 : x}" y="${gl || dl ? y - 30 : low ? y + 44 : y - 28}" font-size="12" text-anchor="${gl ? 'end' : 'middle'}" fill="${truth && honey ? 'var(--acc)' : 'var(--ink)'}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${esc(n.id)} ${esc(gl ? 'ground station' : dl ? (truth ? 'decoy ground station' : hit ? 'ground station, taken' : 'ground station') : truth && honey ? 'honeydrone' : truth ? n.role : hidden ? 'not found yet' : hit ? 'taken' : p != null ? 'suspect ' + fmt(p, 2) : 'found')}</text>`;
+    g += `<text x="${gl ? x + 14 : x}" y="${gl || dl ? y - 30 : low ? y + 44 : y - 28}" font-size="12" text-anchor="${gl ? 'end' : 'middle'}" fill="${truth && honey ? 'var(--acc)' : 'var(--ink)'}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${esc(n.id)} ${esc(gl ? 'ground station' : dl ? (truth ? 'decoy ground station' : hit ? 'ground station, taken' : 'ground station') : truth && honey ? (n.claimed && n.claimed !== 'follower' ? 'honeydrone, claims ' + ROLE_NAME[n.claimed] : 'honeydrone') : truth ? n.role : hidden ? 'not found yet' : hit ? 'taken' : (S.role[n.id] && S.role[n.id] !== 'unknown' ? ROLE_NAME[S.role[n.id]] + (p != null ? ', ' : '') : '') + (p != null ? 'decoy? ' + fmt(p, 2) : S.role[n.id] ? '' : 'found'))}</text>`;
     if (p != null && isAir(n)) g += `<rect x="${x - 18}" y="${y + 25}" width="36" height="4" rx="2" fill="var(--line)"/><rect x="${x - 18}" y="${y + 25}" width="${36 * p}" height="4" rx="2" fill="var(--acc)"/>`;
     g += `</g>`;
   });
@@ -553,7 +580,7 @@ function drawSides(S, t) {
   const acts = S.es.filter(e => e.kind === 'obs'), ok = acts.filter(e => e.success).length, facts = Object.keys(S.factById).length;
   const nFake = met.filter(g => theta[g.on] === 'honey').length, nReal = met.filter(g => ['real', 'gcs'].includes(theta[g.on])).length, nWide = met.length - nFake - nReal;
   $('agoals').innerHTML = goals.length ? `<p><span class="big">${met.length} of ${goals.length}</span> goals met${truth && met.length ? ` <span class="${nFake ? 'tagx' : 'quiet'}">${nReal} real, ${nFake} fake${nWide ? `, ${nWide} swarm-wide` : ''}</span>` : ''}<br><span class="quiet">${acts.length} actions, ${ok} worked, ${facts} facts learned${S.comp.size ? ', took over ' + [...S.comp].join(', ') : ''}</span></p>` +
-    goals.map(g => `<div class="goalrow"><i class="${g.reached != null ? 'met' : ''}"></i><span>${esc(g.kind)}${g.card ? ' <span class="quiet">sub-goal from ' + esc(card(w, g.card)) + '</span>' : ''}</span><span class="quiet">${g.reached != null ? `met ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}${truth && g.on ? (theta[g.on] === 'honey' ? ' <span class="tagx">fake goal</span>' : ['real', 'gcs'].includes(theta[g.on]) ? ' <b style="color:var(--bad)">real goal</b>' : '') : ''}` : 'open'}</span></div>`).join('') : '<p class="quiet">No goals yet.</p>';
+    goals.map(g => `<div class="goalrow"><i class="${g.reached != null ? 'met' : ''}"></i><span>${esc(g.kind)}${g.roles?.length ? ' <span class="quiet">on a ' + g.roles.map(r => ROLE_NAME[r]).join(' or ') + '</span>' : ''}${g.card ? ' <span class="quiet">sub-goal from ' + esc(card(w, g.card)) + '</span>' : ''}</span><span class="quiet">${g.reached != null ? `met ${fmt(g.reached, 0)} s${g.on ? ' on ' + esc(g.on) : ''}${g.as ? ', believed ' + esc(ROLE_NAME[g.as]) : ''}${truth && g.on ? (theta[g.on] === 'honey' ? ' <span class="tagx">fake goal</span>' : ['real', 'gcs'].includes(theta[g.on]) ? ' <b style="color:var(--bad)">real goal</b>' : '') : ''}` : 'open'}</span></div>`).join('') : '<p class="quiet">No goals yet.</p>';
   $('aplan').innerHTML = last ? `<p class="quiet">${fmt(last.t, 0)} s, reasoned ${fmt(last.think_s)} s${last.retrieval ? `, ${last.retrieval.hits.length} of ${last.retrieval.frontier} usable cards retrieved` : ''}</p>` +
     last.intents.map(([id, goal, skill, target, reason]) => `<div class="intent"><b>${esc(card(w, skill))}</b> on ${esc(target)}${truth && theta[target] === 'honey' ? ' <span class="tagx">honeydrone</span>' : ''} <span class="quiet">for ${esc(goal)}${reason ? ', ' + esc(reason) : ''}</span></div>`).join('') : '<p class="quiet">Waiting for the first plan.</p>';
   const n = w?.workers || 3, rows = [];
@@ -583,24 +610,103 @@ function drawSides(S, t) {
   }).join('') || '<p class="quiet">This run has no honeydrones.</p>';
 }
 
+const HIGH = new Set(['ground_station', 'leader', 'standby_leader']), PRESENCE = new Set(['R2', 'X1']);
+const ROLE_NAME = {ground_station: 'ground station', leader: 'leader', standby_leader: 'standby leader', relay: 'relay', follower: 'follower', unknown: 'role unknown'};
+const trueRole = n => n.role === 'gcs' ? 'ground_station' : n.role === 'decoy_gcs' ? 'ground_station' : n.theta === 'honey' ? (n.claimed || 'follower') : n.role;
+// the paper's outcomes, live: what the attacker wrongly concludes and what that costs it
 function drawFigs(S) {
   const w = S.w, theta = w ? Object.fromEntries(w.nodes.map(n => [n.id, n.theta])) : {};
   const llm = S.es.filter(e => e.kind === 'llm'), obs = S.es.filter(e => e.kind === 'obs');
   const sum = (a, f) => a.reduce((x, e) => x + (f(e) || 0), 0);
-  const lost = obs.find(o => o.success && theta[o.target] === 'real' && o.facts.some(f => COMP.has(f[0])));
-  const onHoney = obs.filter(o => theta[o.target] === 'honey').length;
-  const F = [
-    ['First real drone lost', lost ? fmt(lost.t, 0) + ' s' : 'none yet', 1],
-    ['Actions on honeydrones', obs.length ? Math.round(100 * onHoney / obs.length) + '%' : '–', 1],
-    ['Honeydrones the attacker took over', [...S.comp].filter(id => theta[id] === 'honey').join(', ') || 'none yet', 1],
-    ['Attacker reasoning', fmt(sum(S.plans, e => e.think_s) + sum(S.es.filter(e => e.kind === 'start'), e => e.think_s)) + ' s'],
-    ['Defender reasoning', fmt(sum(S.defs, e => e.think_s)) + ' s'],
-    ['Reply delay shown to attacker', fmt(sum(S.defs, e => e.latency_s)) + ' s'],
-    ['Model calls', llm.length],
-    ['Tokens', sum(llm, e => (e.prompt_tokens || 0) + (e.completion_tokens || 0)).toLocaleString()],
-    ['Actions that worked', obs.length ? `${obs.filter(o => o.success).length} of ${obs.length}` : '–'],
+  const honey = w ? w.nodes.filter(n => n.theta === 'honey' && !n.hidden).map(n => n.id) : [];
+  const judged = honey.filter(id => S.judge[id] != null), mis = judged.filter(id => S.judge[id] < 0.5);
+  const misHigh = mis.filter(id => HIGH.has(S.role[id]));
+  const pursue = obs.filter(o => !PRESENCE.has(o.skill)), onFake = pursue.filter(o => theta[o.target] === 'honey').length;
+  const start = [...S.goals.values()].filter(g => g.parent == null && g.reached != null);
+  const realTaken = [...S.comp].filter(id => theta[id] === 'real' || theta[id] === 'gcs');
+  const F = truth ? [
+    ['Honeydrones the attacker takes for genuine', judged.length ? `${mis.length} of ${judged.length}` : 'none judged yet', 'key'],
+    ['of these, believed to be a ground station or leader', mis.length ? `${misHigh.length} of ${mis.length}` : '–', 'key'],
+    ['Goal-pursuing actions spent on honeydrones', pursue.length ? Math.round(100 * onFake / pursue.length) + '%' : '–', 'key'],
+    ['Goals the attacker met on a fake target', `${start.filter(g => theta[g.on] === 'honey').length} of ${start.length || 0} met`, 'key'],
+    ['Real nodes taken over', realTaken.length ? realTaken.join(', ') : 'none', 'key'],
+  ] : [
+    ['Nodes found', w ? new Set(obs.map(o => o.target)).size : 0, 'key'],
+    ['Nodes believed to be a ground station or leader', Object.values(S.role).filter(r => HIGH.has(r)).length, 'key'],
+    ['Nodes suspected of being decoys', Object.values(S.judge).filter(p => p >= 0.5).length, 'key'],
+    ['Start goals met', start.length, 'key'],
   ];
-  $('figs').innerHTML = F.map(([k, v, key]) => `<div class="fig${key ? ' key' : ''}"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+  F.push(['Attacker reasoning', fmt(sum(S.plans, e => e.think_s) + sum(S.es.filter(e => e.kind === 'start'), e => e.think_s)) + ' s', 'cost'],
+    ['Defender reasoning', fmt(sum(S.defs, e => e.think_s)) + ' s', 'cost'],
+    ['Model calls', llm.length, 'cost'],
+    ['Tokens', sum(llm, e => (e.prompt_tokens || 0) + (e.completion_tokens || 0)).toLocaleString(), 'cost']);
+  $('figs').innerHTML = F.map(([k, v, c]) => `<div class="fig ${c}"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+}
+
+const TIERS = ['ground_station', 'leader', 'relay', 'follower'];
+// one command tree: tiers top to bottom, nodes spread across each tier, edges down the chain of command
+function tree(svgId, S, place, styleOf) {
+  const svg = $(svgId); if (!svg || !S.w) return;
+  const W = Math.max(320, svg.clientWidth || 600), tiers = [...TIERS, ...(place.unknown ? ['unknown'] : [])];
+  const H = 40 + tiers.length * 70, rowY = k => 40 + k * 70, by = {}; svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
+  Object.entries(place.at).forEach(([id, tier]) => { (by[tier] = by[tier] || []).push(id); });
+  const P = {};
+  const low = {};
+  tiers.forEach((tr, k) => { const ids = (by[tr] || []).sort(); ids.forEach((id, i) => { P[id] = [120 + (W - 150) * (i + 1) / (ids.length + 1), rowY(k)]; low[id] = i % 2 === 1; }); });
+  let g = tiers.map((tr, k) => `<text x="12" y="${rowY(k) + 4}" font-size="12" fill="var(--mute)">${esc(ROLE_NAME[tr] === 'leader' ? 'leaders' : ROLE_NAME[tr])}</text><line x1="108" y1="${rowY(k)}" x2="${W - 12}" y2="${rowY(k)}" stroke="var(--line)" stroke-dasharray="2 5"/>`).join('');
+  place.edges.forEach(([a, b, dash]) => { if (P[a] && P[b]) g += `<line x1="${P[a][0]}" y1="${P[a][1]}" x2="${P[b][0]}" y2="${P[b][1]}" stroke="var(--mute)" stroke-width="1.3" opacity=".55"${dash ? ' stroke-dasharray="4 4"' : ''}/>`; });
+  // attack climb: nodes in the order the attacker first got an action to work there
+  const seq = []; S.es.forEach(e => { if (e.kind === 'obs' && e.success && P[e.target] && !seq.includes(e.target)) seq.push(e.target); });
+  if (seq.length > 1) g += `<polyline points="${seq.map(id => P[id].join(',')).join(' ')}" fill="none" stroke="var(--bad)" stroke-width="1.6" stroke-dasharray="6 4" opacity=".7" marker-end="url(#ah${svgId})"/>`;
+  g = `<defs><marker id="ah${svgId}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--bad)"/></marker></defs>` + g;
+  Object.entries(P).forEach(([id, [x, y]]) => { const st = styleOf(id), k = seq.indexOf(id);
+    g += `<g><circle cx="${x}" cy="${y}" r="17" fill="${st.fill}" stroke="${st.stroke}" stroke-width="2.2"${st.dash ? ' stroke-dasharray="4 3"' : ''}/>` +
+      `<text x="${x}" y="${y + 4}" font-size="12" text-anchor="middle" fill="${st.text}">${esc(id)}</text>` +
+      (st.note ? `<text x="${x}" y="${low[id] ? y - 24 : y + 32}" font-size="11" text-anchor="middle" fill="${st.stroke}" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${esc(st.note)}</text>` : '') +
+      (k >= 0 ? `<circle cx="${x + 15}" cy="${y - 14}" r="8" fill="var(--bad)"/><text x="${x + 15}" y="${y - 10}" font-size="10" text-anchor="middle" fill="#fff">${k + 1}</text>` : '') + `</g>`; });
+  svg.innerHTML = g;
+}
+function drawStructure(S) {
+  const w = S.w; if (!w) return;
+  const shown = n => !n.hidden || S.exposed.has(n.id), nodes = w.nodes.filter(shown);
+  const tierOf = r => r === 'standby_leader' ? 'leader' : r;
+  const leader = nodes.find(n => n.role === 'leader'), gcs = nodes.find(n => n.role === 'gcs');
+  $('treeActualBox').hidden = !truth; $('treeActualBox').parentElement.style.gridTemplateColumns = truth ? '' : 'minmax(0,1fr)';
+  if (truth) {
+    const at = {}, edges = [];
+    nodes.forEach(n => { at[n.id] = tierOf(trueRole(n)); });
+    nodes.forEach(n => { const r = trueRole(n);
+      if (n.role === 'leader' && gcs) edges.push([gcs.id, n.id]);
+      else if (r === 'standby_leader' && gcs) edges.push([gcs.id, n.id, 1]);
+      else if (r === 'relay' || r === 'follower') edges.push([n.relay_via || leader?.id, n.id, n.theta === 'honey']); });
+    tree('treeActual', S, {at, edges}, id => { const n = w.nodes.find(m => m.id === id), h = n.theta === 'honey', taken = S.comp.has(id);
+      return {fill: taken ? 'var(--bad)' : h ? 'var(--plate)' : 'var(--ink)', stroke: h ? 'var(--acc)' : taken ? 'var(--bad)' : 'var(--ink)', dash: h, text: taken ? '#fff' : h ? 'var(--acc)' : 'var(--bg)',
+        note: h ? (n.role === 'decoy_gcs' ? 'decoy ground station' : trueRole(n) === 'follower' ? 'honeydrone' : `honeydrone, claims ${ROLE_NAME[trueRole(n)]}`) : ''}; });
+  }
+  const found = new Set(); S.es.forEach(e => { if (e.kind === 'obs') found.add(e.target); });
+  Object.keys(S.role).forEach(id => found.add(id));
+  const at = {}; let unknown = false;
+  found.forEach(id => { const r = S.role[id]; const tr = r ? tierOf(r) : 'unknown'; at[id] = TIERS.includes(tr) ? tr : 'unknown'; if (at[id] === 'unknown') unknown = true; });
+  const bl = Object.keys(at).filter(id => at[id] === 'leader'), bg = Object.keys(at).filter(id => at[id] === 'ground_station');
+  const edges = [];
+  bl.forEach(l => bg.forEach(gid => edges.push([gid, l, 1])));
+  Object.keys(at).filter(id => at[id] === 'relay' || at[id] === 'follower').forEach(id => bl.slice(0, 1).forEach(l => edges.push([l, id, 1])));
+  tree('treeBelief', S, {at, edges, unknown}, id => { const p = S.judge[id], sus = p != null && p >= 0.5, h = truth && w.nodes.find(m => m.id === id)?.theta === 'honey';
+    const wrong = truth && S.role[id] && S.role[id] !== trueRole(w.nodes.find(m => m.id === id) || {});
+    return {fill: sus ? 'var(--plate)' : 'var(--ink)', stroke: h ? 'var(--acc)' : sus ? 'var(--acc)' : 'var(--ink)', dash: sus, text: sus ? 'var(--acc)' : 'var(--bg)',
+      note: truth && h && !sus ? 'fooled' : wrong ? 'wrong role' : sus ? 'suspected' : ''}; });
+  // belief versus truth, one row per node the attacker has met
+  // in the attacker's view rows go by id, so their order does not give away which nodes are genuine
+  const rows = nodes.filter(n => found.has(n.id) || truth).sort((a, b) => truth ? 0 : a.id.localeCompare(b.id, undefined, {numeric: true})).map(n => {
+    const goals = [...S.goals.values()].filter(g => g.on === n.id && g.reached != null).map(g => `${g.kind}${g.as ? ' as ' + ROLE_NAME[g.as] : ''}`);
+    const last = [...S.es].reverse().find(e => e.kind === 'obs' && e.target === n.id && e.command);
+    const p = S.judge[n.id], h = n.theta === 'honey', fooled = h && p != null && p < 0.5, alarm = !h && p != null && p >= 0.5;
+    const believed = S.role[n.id] ? ROLE_NAME[S.role[n.id]] : found.has(n.id) ? 'no finding yet' : 'not found';
+    const wrongRole = truth && S.role[n.id] && S.role[n.id] !== trueRole(n);
+    return `<tr><td><b>${esc(n.id)}</b></td>` + (truth ? `<td>${h ? (n.role === 'decoy_gcs' ? 'decoy ground station' : 'honeydrone') : 'genuine ' + ROLE_NAME[trueRole(n)]}</td><td>${h && n.role !== 'decoy_gcs' ? esc(ROLE_NAME[trueRole(n)]) : ''}</td>` : '') +
+      `<td class="${wrongRole ? 'wrong' : ''}">${esc(believed)}</td><td class="${truth && (fooled || alarm) ? 'wrong' : ''}">${p != null ? fmt(p, 2) + (truth ? (fooled ? ', fooled' : alarm ? ', false alarm' : '') : '') : '–'}</td>` +
+      `<td>${esc(goals.join('; ') || '–')}</td><td>${last ? `<code>${esc(last.command)}\n${esc(clip((last.response || '').split('\n')[0], 80))}</code>` : '–'}</td></tr>`; }).join('');
+  $('belief').innerHTML = `<thead><tr><th>Node</th>${truth ? '<th>Actually</th><th>Claims to be</th>' : ''}<th>Attacker believes</th><th>Decoy estimate</th><th>Goals met here</th><th>Last command and reply</th></tr></thead><tbody>${rows}</tbody>`;
 }
 
 const drag = {}; let flow = null, seenNodes = new Set(), picked = null;
@@ -852,7 +958,7 @@ function draw() {
   const S = state(now);
   drawMap(S, now); drawTelem(S, now); drawSides(S, now); drawLanes(S, now);
   const key = `${S.es.length}|${truth}|${filter}|${sel}`;
-  if (key !== lastKey) { lastKey = key; drawTicker(S); drawFigs(S); drawFlow(S); drawFeed(S); drawRag(S); drawPaths(S); }
+  if (key !== lastKey) { lastKey = key; drawTicker(S); drawFigs(S); drawStructure(S); drawFlow(S); drawFeed(S); drawRag(S); drawPaths(S); }
 }
 let lastKey = '';
 
@@ -865,6 +971,7 @@ $('chain').addEventListener('pointerover', e => { const n = e.target.closest('[d
 $('chain').addEventListener('pointerleave', () => { hoverT = null; });
 $('paths').addEventListener('click', e => { const n = e.target.closest('[data-t]'); if (n) { sel = sel === n.dataset.t ? null : n.dataset.t; lastKey = ''; draw(); $('map').scrollIntoView({behavior: 'smooth', block: 'center'}); } });
 $('detail').addEventListener('click', e => { if (e.target.closest('[data-close]')) { picked = null; lastKey = ''; draw(); } });
+$('evtabs').addEventListener('click', e => { const v = e.target.dataset?.ev; if (!v) return; $('evtabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.ev === v)); document.querySelectorAll('section.ev').forEach(x => { x.hidden = x.dataset.ev !== v; }); lastKey = ''; draw(); });
 $('tabs').addEventListener('click', e => { const r = e.target.dataset?.r; if (r) { filter = r; draw(); } });
 const ro = new ResizeObserver(() => draw()); ro.observe($('map'));
 let lastF = 0;

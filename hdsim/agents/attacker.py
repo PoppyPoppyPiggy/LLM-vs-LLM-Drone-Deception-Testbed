@@ -141,7 +141,7 @@ class AttackerBase:
                 goal.status, goal.t_reached, goal.reached_by, goal.reached_on = "reached", now, hit.event_id, hit.target
                 goal.reached_as = bb.believed_role(hit.target) if hit.target else None
                 changes.append({"goal": goal.id, "kind": goal.kind, "change": "reached", "t": now, "on": hit.target,
-                                "by": hit.event_id})
+                                "by": hit.event_id, "as": goal.reached_as})
         kinds = {x.kind for x in g.goals.values()}
         for goal in list(g.goals.values()):
             if goal.status != "open" or self._depth(g, goal) >= SUBGOAL_DEPTH:

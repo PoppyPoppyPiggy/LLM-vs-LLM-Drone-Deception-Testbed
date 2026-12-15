@@ -66,7 +66,9 @@ class _Episode:
         self.skills = load_attack_skills()
         ratio = defender.honey_ratio if getattr(defender, "honey_ratio", None) is not None \
             else self.cfg["honey_ratio"]
-        self.world: World = build_world(int(self.cfg["n_nodes"]), float(ratio), seed, self.skills)
+        roles = self.cfg.get("honey_roles") or ("follower",)
+        roles = tuple(r.strip() for r in roles.split(",")) if isinstance(roles, str) else tuple(roles)
+        self.world: World = build_world(int(self.cfg["n_nodes"]), float(ratio), seed, self.skills, honey_roles=roles)
         self.k = Kernel(seed)
         self.atk, self.dfn = attacker, defender
         self.bb = Blackboard(graph=ExplorationGraph(), targets=[v["id"] for v in self.world.public_view()])
@@ -375,6 +377,7 @@ class _Episode:
             path = ([[0.0, 0.0]] * len(times) if n.theta == "gcs" or slot is None or slot < 0
                     else [[round(c, 1) for c in _slot_pos(w, slot, t)] for t in times])
             nodes.append({"id": n.opaque, "role": n.role, "theta": n.theta, "slot": slot,
+                          "claimed": (st.role if st else n.role) if n.theta == "honey" else None,
                           "relay_via": w.by_id(n.relay_via).opaque if n.relay_via else None, "path": path})
         for a in w.assets:      # isolated decoy network: a fixed ground point, off the swarm's route
             nodes.append({"id": a.opaque, "role": a.role, "theta": a.theta, "slot": None, "relay_via": None,
@@ -395,7 +398,8 @@ class _Episode:
         self.atk.init_goals(self.bb)
         self._world_event()
         for g in self.bb.graph.goals.values():
-            live.emit("goal", goal=g.id, goal_kind=g.kind, change="added", on=None, parent=None, card=None)
+            live.emit("goal", goal=g.id, goal_kind=g.kind, change="added", on=None, parent=None, card=None,
+                      roles=list(g.roles))
         self._goals()
         await self.wake("start")
         await self.dispatch()
