@@ -232,8 +232,11 @@ default image's reply, and replies waited 16 s on average. Changes:
 - The attacker's wait for a written reply is the model time from its token counts at the run's
   `reasoning_time` rates, like every other model time on the simulated clock. Wall time also held
   queueing behind the attacker's own model on the same GPU; it is kept as `defender_reply_wall_ms`.
-  The rates in `hd_main.yaml` (2000 prompt / 60 generated tokens per s) are still the provisional ones;
-  qwen2.5:7b measured about 16,500 / 230 on the RTX 5090.
+  Since 12/16 `hd_main.yaml` uses `reasoning_time.mode: measured`: every model time on the simulated
+  clock (planner, workers, analyst, honeydrone choice and written reply) is the compute time Ollama
+  reports for that call (prompt evaluation + generation), so a bigger model really answers later; the
+  token rates (2000 / 60 per s) apply only to a call that reports no durations. Runs are therefore not
+  bit-reproducible in timing across machines; the per-call durations are in `llm_io.jsonl`.
 
 ## Time and cost
 

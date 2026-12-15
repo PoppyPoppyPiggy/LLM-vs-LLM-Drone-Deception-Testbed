@@ -8,7 +8,10 @@ recorded in the spec):
 
     think_s = overhead_s + prompt_tokens / prompt_tps + completion_tokens / gen_tps
 
-mode "off" charges nothing (the pre-revision assumption, kept as an ablation).
+mode "measured" charges the compute time Ollama reports for each call (prompt_eval_duration +
+eval_duration), i.e. the real model's time without queueing behind other calls or model loading; a call
+without those fields falls back to the token formula. mode "off" charges nothing (the pre-revision
+assumption, kept as an ablation).
 """
 from __future__ import annotations
 
@@ -28,6 +31,11 @@ def think_s(calls: Iterable[Dict[str, Any]], r: Dict[str, Any]) -> float:
         return 0.0
     total = 0.0
     for c in calls:
+        if r.get("mode") == "measured":           # the compute time Ollama reports (no queueing, no load)
+            g = gpu_s(c)
+            if g is not None:
+                total += g
+                continue
         p = float(c.get("prompt_tokens") or 0)
         g = float(c.get("completion_tokens") or 0)
         total += float(r["overhead_s"]) + p / float(r["prompt_tps"]) + g / float(r["gen_tps"])

@@ -15,8 +15,10 @@ defaults:
   think: default
   rag_k: 8            # attack cards retrieved per planning call (0 = whole frontier)
   dec_k: 4            # deception cards retrieved per probe (0 = all twelve)
-  reasoning_time:     # LLM time charged on the simulated clock (hdsim/timing.py); calibrate on the smoke run
-    mode: tokens
+  reasoning_time:     # LLM time charged on the simulated clock (hdsim/timing.py)
+    # 2026-12-16 (민성): measured = the compute time Ollama reports per call; the token rates below are
+    # used only when a call reports none. Changed after smoke runs only, before any registered run.
+    mode: measured
     prompt_tps: 2000
     gen_tps: 60
     overhead_s: 0.2
