@@ -53,3 +53,13 @@ class ContactShareTest(unittest.TestCase):
         c = contacts(r)
         self.assertEqual(c["commands"], {"gcs": 1, "honey": 2})
         self.assertEqual(c["drones"], {"gcs": 1, "honey": 1})
+
+
+class MismatchByFieldTest(unittest.TestCase):
+    """state_mismatch compares a reply with the honeydrone's own hidden state (not visible to the attacker);
+    the report names which fields disagree so it can be read next to the attacker-visible audit."""
+
+    def test_fields_are_summed_over_episodes(self):
+        rs = [{"eval": {"defender_stats": {"console_state_mismatch_count": 2, "console_state_mismatch_lat": 1}}},
+              {"eval": {"defender_stats": {"console_state_mismatch_count": 1}}}]
+        self.assertEqual(R.mismatch_by_field(rs), {"count": 3, "lat": 1})

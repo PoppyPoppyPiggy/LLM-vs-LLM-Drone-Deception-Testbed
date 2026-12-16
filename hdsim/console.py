@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from hdsim.observe import _Emitter, _leg, SIM_EPOCH_US  # noqa: F401  (SIM_EPOCH_US re-exported)
 from hdsim.world import World, Node
@@ -424,6 +424,47 @@ def missing_fields(text: str, reference: str) -> List[str]:
 
 CLOCK_TOL_US = 5_000_000          # a written reply may round the clock, but not by more than 5 s
 _STORY_FIELDS = ("time_unix_usec", "sysid", "mission", "flight_sw_version", "firmware")
+
+
+
+IDENTITY_FIELDS = ("sysid", "compid", "type", "autopilot", "mission", "mission_id", "count", "flight_sw_version",
+                   "firmware", "board", "ssid", "bssid", "channel", "hostname", "vehicle_type")
+CLOCK_KEY = "clock_epoch_s"     # time_unix_usec minus simulated time: the clock's base, which never changes
+
+
+def identity_values(text: str, t: float = 0.0) -> Dict[str, str]:
+    """Identity fields a reply states, keyed MESSAGE.field (PARAM_VALUE.count and MISSION_COUNT.count are
+    different fields), plus the clock's base; position and battery change and are not kept."""
+    import re
+    out: Dict[str, str] = {}
+    for ln in (text or "").splitlines():
+        m = re.match(r"\s*([A-Z][A-Z0-9_]+) ?\{", ln)
+        msg = m.group(1) if m else ""
+        for k, v in re.findall(r"\b(\w+): ([^,}\]\s]+)", ln):
+            if k in IDENTITY_FIELDS:
+                out.setdefault(f"{msg}.{k}" if msg else k, v)
+            elif k == "time_unix_usec" and CLOCK_KEY not in out:
+                try:
+                    out[CLOCK_KEY] = str(int(round(int(v) / 1e6 - t)))
+                except ValueError:
+                    pass
+    return out
+
+
+def contradicts(values: Mapping[str, str], ledger: Mapping[str, str]) -> str:
+    """One definition of a self-contradiction (the defender's ledger and the offline audit both use it):
+    'field: old -> new' for the first identity value that differs from one already sent, else ''."""
+    for k, v in values.items():
+        if k not in ledger or ledger[k] == v:
+            continue
+        if k == CLOCK_KEY:
+            try:
+                if abs(int(v) - int(ledger[k])) <= CLOCK_TOL_US / 1e6:
+                    continue
+            except ValueError:
+                pass
+        return f"{k}: {ledger[k]} -> {v}"
+    return ""
 
 
 def _field_values(text: str, name: str) -> List[str]:

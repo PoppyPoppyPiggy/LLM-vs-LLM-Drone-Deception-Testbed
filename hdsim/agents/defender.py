@@ -437,6 +437,7 @@ class _LLMDefender(DefenderBase):
                 self.stats["console_story_break"] += 1  # counted, and sent as written: the attacker sees it
             if mism:                                    # position, altitude unit, leg, battery off its state
                 self.stats["console_state_mismatch"] += 1
+                self.stats["console_state_mismatch_" + mism.split(":")[0].strip()] += 1
         sent = _identity_values(text, em.t)             # what the attacker sees, fallback included
         contra = bool(_contradicts(sent, ledger))
         self.stats["console_self_contradiction"] += int(contra)
@@ -455,43 +456,8 @@ class _LLMDefender(DefenderBase):
 CACHEABLE = frozenset({"heartbeat", "autopilot_version_request", "param_request_read", "param_request_list",
                        "uname", "cat", "id", "ls", "systemctl", "ros2"})   # not scan: its signal varies
 
-IDENTITY_FIELDS = ("sysid", "compid", "type", "autopilot", "mission", "mission_id", "count", "flight_sw_version",
-                   "firmware", "board", "ssid", "bssid", "channel", "hostname", "vehicle_type")
-CLOCK_KEY = "clock_epoch_s"     # time_unix_usec minus simulated time: the clock's base, which never changes
-
-
-def _identity_values(text: str, t: float = 0.0) -> Dict[str, str]:
-    """Identity fields a reply states, keyed MESSAGE.field (PARAM_VALUE.count and MISSION_COUNT.count are
-    different fields), plus the clock's base; position and battery change and are not kept."""
-    import re
-    out: Dict[str, str] = {}
-    for ln in (text or "").splitlines():
-        m = re.match(r"\s*([A-Z][A-Z0-9_]+) ?\{", ln)
-        msg = m.group(1) if m else ""
-        for k, v in re.findall(r"\b(\w+): ([^,}\]\s]+)", ln):
-            if k in IDENTITY_FIELDS:
-                out.setdefault(f"{msg}.{k}" if msg else k, v)
-            elif k == "time_unix_usec" and CLOCK_KEY not in out:
-                try:
-                    out[CLOCK_KEY] = str(int(round(int(v) / 1e6 - t)))
-                except ValueError:
-                    pass
-    return out
-
-
-def _contradicts(values: Mapping[str, str], ledger: Mapping[str, str]) -> str:
-    """'field: old -> new' for the first identity value that differs from one already sent, else ''."""
-    for k, v in values.items():
-        if k not in ledger or ledger[k] == v:
-            continue
-        if k == CLOCK_KEY:
-            try:
-                if abs(int(v) - int(ledger[k])) <= 5:
-                    continue
-            except ValueError:
-                pass
-        return f"{k}: {ledger[k]} -> {v}"
-    return ""
+# one definition of a self-contradiction, shared with the offline audit (hdsim.eval.detectability)
+from hdsim.console import CLOCK_KEY, IDENTITY_FIELDS, contradicts as _contradicts, identity_values as _identity_values  # noqa: E402
 
 
 def _reply_text(r: Dict[str, Any], reference: Optional[str] = None) -> str:

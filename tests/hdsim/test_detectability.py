@@ -69,7 +69,7 @@ class ConsistencyTest(unittest.TestCase):
         c = D.consistency([self._res()])
         self.assertEqual(c["honey"]["replies"], 6)
         kinds = {e["kind"] for e in c["honey"]["examples"]}
-        self.assertIn("type changed", kinds)
+        self.assertIn("HEARTBEAT.type changed", kinds)
         self.assertIn("uptime went backwards", kinds)
         self.assertIn("same reply to a changing query", kinds)
         self.assertEqual(c["genuine"]["contradictions"], 0)
@@ -103,3 +103,30 @@ class MatchedControlConsistencyTest(unittest.TestCase):
         self.assertEqual(c["genuine_control"]["replies"], 2)
         self.assertEqual(c["genuine_control"]["contradictions"], 0)
         self.assertEqual(c["genuine"]["replies"], 0)
+
+
+class OneDefinitionTest(unittest.TestCase):
+    """r7 smoke: defender_self_contradiction_rate 0.184 while the audit found 0. The two used different field
+    sets (MESSAGE.field incl. counts vs bare identity fields) and clock tolerances (5 s vs 30 s). The audit now
+    uses the same definition as the defender's ledger, counts replies (not findings), and names the field."""
+
+    def test_audit_agrees_with_the_defender_ledger(self):
+        from hdsim.console import contradicts, identity_values
+        texts = [(100, f"SYSTEM_TIME {{time_unix_usec: {NOW + 100_000_000}, time_boot_ms: 9000}}"),
+                 (200, f"SYSTEM_TIME {{time_unix_usec: {NOW + 212_000_000}, time_boot_ms: 109000}}"),
+                 (210, "MISSION_COUNT {count: 4, mission: M-1}"),
+                 (220, "MISSION_COUNT {count: 5, mission: M-1}"),
+                 (230, "PARAM_VALUE {id: X, value: 1, idx: 0, count: 38}")]
+        ledger, flagged = {}, 0
+        for t, x in texts:
+            v = identity_values(x, t)
+            flagged += bool(contradicts(v, ledger))
+            for k, val in v.items():
+                ledger.setdefault(k, val)
+        tr = [row(t + 5, "d4", "mav X", x) for t, x in texts]
+        for r_, (t, _) in zip(tr, texts):
+            r_["exchanges"] = [{"command": "mav X", "response": r_["response"], "t": t}]
+        c = D.consistency([{"eval": {"theta": {"d4": "honey"}}, "trace": tr}])
+        self.assertEqual(flagged, 2)
+        self.assertEqual(c["honey"]["contradictions"], flagged)
+        self.assertEqual(set(c["honey"]["by_kind"]), {"clock base moved", "MISSION_COUNT.count changed"})

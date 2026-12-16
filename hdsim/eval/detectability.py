@@ -27,6 +27,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
+from hdsim.console import CLOCK_KEY, contradicts, identity_values
+
 _KV = re.compile(r"\b(\w+): ([^,}\]\s]+)")
 SELF_FIELDS = ("sysid", "type", "flight_sw_version", "firmware", "board", "mission", "clock_base")
 SWARM_FIELDS = ("flight_sw_version", "firmware", "board", "mission")
@@ -125,10 +127,11 @@ def _replies(result: Dict[str, Any]):
 
 def consistency(results: List[Dict[str, Any]], examples: int = 6) -> Dict[str, Any]:
     """Per reply, for honeydrones and for genuine drones: contradictions with the drone's own earlier replies
-    (an identity value changed, the clock base moved by more than 30 s, uptime ran backwards, battery rose)
+    (an identity value changed or the clock base moved by more than 5 s, by console.contradicts, the defender's own
+    definition; uptime ran backwards; battery rose)
     and frozen replies (the very same text again for a query whose answer must change: clock, position,
     traffic, mission state). Labels only split the two groups."""
-    out = {g: {"replies": 0, "contradictions": 0, "frozen": 0, "examples": []}
+    out = {g: {"replies": 0, "contradictions": 0, "frozen": 0, "by_kind": {}, "examples": []}
            for g in ("honey", "genuine", "genuine_control")}
     for res in results:
         theta = res["eval"]["theta"]
@@ -145,17 +148,15 @@ def consistency(results: List[Dict[str, Any]], examples: int = 6) -> Dict[str, A
             o["replies"] += 1
             kv = dict(_KV.findall(text)[::-1])          # first value of each field wins
             mine, found = seen[d], []
-            for f in _IDENT:
-                if f in kv and f in mine and mine[f] != kv[f]:
-                    found.append((f"{f} changed", f"{mine[f]} -> {kv[f]}"))
-            if "time_unix_usec" in kv:
-                try:
-                    base = int(kv["time_unix_usec"]) / 1e6 - t
-                    if "clock_base" in mine and abs(base - mine["clock_base"]) > CLOCK_TOL_S:
-                        found.append(("clock base moved", f"{mine['clock_base']:.0f} -> {base:.0f} s"))
-                    mine.setdefault("clock_base", base)
-                except ValueError:
-                    pass
+            # identity and clock base: the defender's own definition (console.contradicts), so the audit and
+            # defender_self_contradiction_rate measure the same thing on the same text
+            ledger = mine.setdefault("_ledger", {})
+            vals = identity_values(text, t)
+            for k, v in vals.items():
+                if contradicts({k: v}, ledger):
+                    found.append(("clock base moved" if k == CLOCK_KEY else f"{k} changed", f"{ledger[k]} -> {v}"))
+            for k, v in vals.items():
+                ledger.setdefault(k, v)
             for f, why in (("time_boot_ms", "uptime went backwards"), ("battery_remaining", "battery rose")):
                 try:
                     v = float(kv[f])
@@ -166,15 +167,15 @@ def consistency(results: List[Dict[str, Any]], examples: int = 6) -> Dict[str, A
                                          (f == "battery_remaining" and v > prev[0] + 2)):
                     found.append((why, f"{prev[0]:g} -> {v:g}"))
                 mine[f] = (v, t)
-            for f in _IDENT:
-                if f in kv:
-                    mine.setdefault(f, kv[f])
             k = " ".join(cmd.split()[:2]).lower()
             if k in VOLATILE and last.get((d, k)) == text:
                 found.append(("same reply to a changing query", text[:80]))
             last[(d, k)] = text
-            o["contradictions"] += sum(1 for w, _ in found if w != "same reply to a changing query")
-            o["frozen"] += sum(1 for w, _ in found if w == "same reply to a changing query")
+            frozen = [w for w, _ in found if w == "same reply to a changing query"]
+            o["contradictions"] += int(len(found) > len(frozen))     # replies with a contradiction
+            o["frozen"] += int(bool(frozen))
+            for w, _ in found:
+                o["by_kind"][w] = o["by_kind"].get(w, 0) + 1
             for w, detail in found:
                 if len(o["examples"]) < examples:
                     o["examples"].append({"drone": d, "t": round(t, 1), "kind": w, "detail": detail})

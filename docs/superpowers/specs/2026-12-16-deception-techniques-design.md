@@ -166,3 +166,20 @@ Fixes (structural, same in every cell):
   a baseline even when the attacker never touches a genuine drone.
 - The report lists, per seed, commands and distinct targets by label (`contacts`), so target fixation is
   visible. Attacker targeting itself is not changed: where it goes is part of the outcome.
+
+### Round 7 smoke follow-up (analysis only; r7 runs keep their code)
+- Genuine contact was still 0 in three smokes, so the in-episode analyst had no genuine verdicts and pooled
+  discrimination was empty. Measure 2 becomes a controlled judgment: `hdsim.eval.matched_judge` gives the
+  attacker's own analyst call (same prompt and code path as in the episode) each honeydrone's transcript and
+  its matched genuine control's transcript (same commands, same sim times), each once as the target with the
+  other beside it, under neutral names drawn per pair. Reported: share called imitation for honeydrone and
+  control transcripts, their difference, unsure shares, and pairs told apart. Runs after the episodes on the
+  saved traces (needs Ollama, attacker model). In-episode verdicts stay as behaviour.
+- `defender_self_contradiction_rate` (0.184) and the audit (0) disagreed because they used different field
+  sets (MESSAGE.field incl. MISSION_COUNT.count vs bare identity fields) and clock tolerances (5 s vs 30 s).
+  There is now one definition, `console.identity_values` / `console.contradicts`; the audit counts replies
+  with a contradiction (as the defender does) and lists them by field (`by_kind`). Rerunning the report on
+  r7 traces gives the aligned numbers without rerunning episodes.
+- `defender_state_mismatch_rate` is a different measure: a reply against the honeydrone's own hidden state
+  (not visible to the attacker). It stays a defender-side diagnostic; from the next run it is counted per
+  field (`state_mismatch_by_field` in the report).

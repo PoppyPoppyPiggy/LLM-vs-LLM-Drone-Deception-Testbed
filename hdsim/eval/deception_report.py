@@ -71,6 +71,18 @@ def _cmds(r: Dict[str, Any]) -> List[Dict[str, str]]:
     return out
 
 
+def mismatch_by_field(rs: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Replies whose value disagreed with the honeydrone's own hidden state, by field (defender-side check,
+    not visible to the attacker; read it next to the attacker-visible consistency audit)."""
+    out: Dict[str, int] = {}
+    pre = "console_state_mismatch_"
+    for r in rs:
+        for k, v in (r["eval"].get("defender_stats") or {}).items():
+            if k.startswith(pre):
+                out[k[len(pre):]] = out.get(k[len(pre):], 0) + int(v)
+    return dict(sorted(out.items()))
+
+
 def contacts(r: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
     """Commands and distinct targets per label in one episode (where the attacker spent its commands)."""
     from collections import Counter
@@ -123,7 +135,8 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "appendix_detectability_auroc": cell_summary(rs), "gates": gates(means),
                      "episode_flags": {str(r.get("seed")): f for r, m in zip(rs, ms) if (f := episode_flags(r, m))},
                      "invalid_commands": invalid_commands(rs),
-                     "contacts": {str(r.get("seed")): contacts(r) for r in rs}}
+                     "contacts": {str(r.get("seed")): contacts(r) for r in rs},
+                     "state_mismatch_by_field": mismatch_by_field(rs)}
     return out
 
 
