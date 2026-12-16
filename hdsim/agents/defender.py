@@ -339,7 +339,7 @@ class _LLMDefender(DefenderBase):
         malformed text falls back to the stock decoy emulator (which is detectable). With persona memory
         the model is told the identity values it already sent; with repair a rejected reply goes back to the
         model with the reason before any fallback. The attacker waits for every call made."""
-        from hdsim.console import (expected_reply, missing_fields, render_response, response_wellformed,
+        from hdsim.console import (expected_reply, message_fields, missing_fields, render_response, response_wellformed,
                                    state_mismatch, story_consistent)
         import time as _time
         from core import llm_client
@@ -356,6 +356,9 @@ class _LLMDefender(DefenderBase):
             return cache[key], 0.0
         story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
         expect = expected_reply(command)
+        need = message_fields(ref)                      # the field set the check enforces, names only (no values)
+        if need:
+            expect += " with exactly these fields: " + "; ".join(f"{n} {{{', '.join(f)}}}" for n, f in need.items())
         if self.console_prompt == "reference":          # ablation: the model sees a ready answer
             sys, user = prompts.defender_console(command.raw, story, sorted(defense.maintained), ref,
                                                  clock=em.clock())

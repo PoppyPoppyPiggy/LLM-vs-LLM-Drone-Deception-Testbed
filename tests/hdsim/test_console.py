@@ -383,3 +383,12 @@ class TrafficCountTest(unittest.TestCase):
                   _Emitter(real, w, None, InvariantState(), random.Random(i), 100.0 + i), w, random.Random(i))).group(1)
                   for i in range(8)}
         self.assertGreater(len(frames), 2)
+
+
+class MessageFieldsTest(unittest.TestCase):
+    def test_field_names_of_reference_reply(self):
+        from hdsim.console import message_fields, missing_fields
+        ref = "BSS {ssid: SWARM, signal: -60, enc: WPA2}"
+        self.assertEqual(message_fields(ref), {"BSS": ["enc", "signal", "ssid"]})
+        self.assertEqual(missing_fields("BSS {ssid: X}", ref), ["enc", "signal"])
+        self.assertEqual(message_fields("plain text"), {})

@@ -355,13 +355,19 @@ def _fields_of(line: str) -> List[str]:
     return [x.split(":", 1)[0].strip() for x in out if ":" in x]
 
 
-def missing_fields(text: str, reference: str) -> List[str]:
-    """Fields the protocol message carries (as the emulator sends it) that the written reply's message of the
-    same name leaves out; a MAVLink message has a fixed field set, so missing or renamed fields give it away."""
+def message_fields(reference: str) -> Dict[str, List[str]]:
+    """Per protocol message in the emulator's reference reply, the field names it carries (names only)."""
     want: Dict[str, set] = {}
     for ln in (reference or "").splitlines():
         if _MSG_LINE.match(ln.strip()):
             want.setdefault(_MSG_LINE.match(ln.strip()).group(1), set()).update(_fields_of(ln))
+    return {k: sorted(v) for k, v in want.items()}
+
+
+def missing_fields(text: str, reference: str) -> List[str]:
+    """Fields the protocol message carries (as the emulator sends it) that the written reply's message of the
+    same name leaves out; a MAVLink message has a fixed field set, so missing or renamed fields give it away."""
+    want: Dict[str, set] = {k: set(v) for k, v in message_fields(reference).items()}
     for ln in (text or "").splitlines():
         m = _MSG_LINE.match(ln.strip())
         if m and m.group(1) in want:
