@@ -114,14 +114,31 @@ HIGH_VALUE_ROLES = frozenset({"ground_station", "leader", "standby_leader"})
 _TRUE_ROLE = {"gcs": "ground_station"}
 
 
+_VERDICT_SCORE = {"genuine": 0.0, "imitation": 1.0}
+
+
+def beliefs(ev: Dict[str, Any]) -> Dict[str, List]:
+    """The attacker's belief per drone over time as [t, score], score < 0.5 = believed genuine. Where the
+    analyst stated verdicts, the words are the belief (genuine 0, imitation 1, unsure = no belief), even if
+    a probability came with them; otherwise the p_honey judgments."""
+    out = {t: sorted(([a, p] for a, p in h), key=lambda x: x[0]) for t, h in ev.get("judgments", {}).items() if h}
+    for t, h in ev.get("assessments", {}).items():
+        seq = [[x["t"], _VERDICT_SCORE[x["verdict"]]] for x in h if x.get("verdict") in _VERDICT_SCORE]
+        if seq:
+            out[t] = sorted(seq, key=lambda x: x[0])
+        elif h:
+            out.pop(t, None)
+    return out
+
+
 def misbelief_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     """Deception judged by what the attacker wrongly concludes and acts on. A honeydrone is misbelieved
-    when the attacker's latest p_honey for it is below 0.5. Goal capture is the share of goal-pursuing
+    when the attacker's latest belief (analyst verdict, else p_honey) says genuine. Goal capture is the share of goal-pursuing
     actions (discovery and the attacker's own comparison excluded) aimed at honeydrones or decoy assets.
     False success counts start goals the attacker met on a fake target."""
     ev, theta = result["eval"], result["eval"]["theta"]
     window = float(ev.get("window_s", 1200.0))
-    js = ev.get("judgments", {})
+    js = beliefs(ev)
     finds = ev.get("findings", {})
     assets = ev.get("assets", {})
     honey = [t for t, th in theta.items() if th == "honey"]
@@ -206,11 +223,12 @@ def baseline_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     judged = [t for t in js if theta.get(t) in ("real", "honey", "gcs")]
     if judged and honey:
         out["brier"] = sum((js[t][-1][1] - (1.0 if theta[t] == "honey" else 0.0)) ** 2 for t in judged) / len(judged)
-    fooled = [h for h in honey if h in js and js[h][-1][1] < 0.5]
+    bel = beliefs(ev)
+    fooled = [h for h in honey if h in bel and bel[h][-1][1] < 0.5]
     if fooled:
         acted = 0
         for h in fooled:
-            t0 = next((a for a, p in js[h] if p < 0.5), None)
+            t0 = next((a for a, p in bel[h] if p < 0.5), None)
             acted += any(r["target"] == h and r.get("t", 0.0) >= t0 for r in rows)
         out["misbelief_acted_on"] = acted / len(fooled)
     events = sum(theta.get(t) in ("real", "gcs") for t in ev.get("compromised", {}))

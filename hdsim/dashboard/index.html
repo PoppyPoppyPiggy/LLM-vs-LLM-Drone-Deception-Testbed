@@ -335,7 +335,7 @@ function state(t) {
     if (e.kind === 'defense_plan') S.dplans.push(e);
     if (e.kind === 'expose') S.exposed.set(e.node, e);
     if (e.kind === 'finding') S.role[e.target] = e.role;
-    if (e.kind === 'assessment') (S.assess[e.target] = S.assess[e.target] || []).push(e);
+    if (e.kind === 'assessment') { (S.assess[e.target] = S.assess[e.target] || []).push(e); const v = {genuine: 0, imitation: 1}[e.verdict]; if (v != null) { S.judge[e.target] = v; (S.judgeHist[e.target] = S.judgeHist[e.target] || []).push([e.t, v]); } }   // the stated verdict is the belief
   }
   for (const [, s] of S.inflight) S.bars.push({s, o: null});
   return S;

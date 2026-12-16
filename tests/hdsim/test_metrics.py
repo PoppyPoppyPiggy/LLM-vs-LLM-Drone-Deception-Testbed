@@ -238,3 +238,36 @@ class BaselineMetricsTest(unittest.TestCase):
 
     def test_in_episode_metrics(self):
         self.assertIn("effort_lift", episode_metrics(self._r()))
+
+
+class VerdictBeliefTest(unittest.TestCase):
+    """Live 4c117b7 seed 0: the 7B analyst gave verdicts but no probability, so judgments stayed empty and
+    misbelief_end was None although it called both honeydrones genuine. With analyst assessments, the
+    stated verdict is the belief: genuine = believed genuine, imitation = suspected, unsure = no belief."""
+
+    def _r(self):
+        r = result(trace=[{"target": "d1", "skill": "E1", "intent_id": "i0", "cost": 2.0},
+                          {"target": "d1", "skill": "E2", "intent_id": "i1", "cost": 2.0},
+                          {"target": "d3", "skill": "E1", "intent_id": "i2", "cost": 2.0}])
+        r["eval"].update(roles={}, findings={}, goals=[], assets={}, exposed={}, assessments={
+            "d1": [{"t": 10.0, "verdict": "genuine", "p": None}, {"t": 500.0, "verdict": "genuine", "p": None}],
+            "d3": [{"t": 20.0, "verdict": "genuine", "p": None}, {"t": 300.0, "verdict": "imitation", "p": None}],
+            "d2": [{"t": 30.0, "verdict": "unsure", "p": None}]})
+        return r
+
+    def test_verdicts_drive_misbelief_when_no_probability(self):
+        from hdsim.eval.metrics import misbelief_metrics
+        m = misbelief_metrics(self._r())
+        self.assertAlmostEqual(m["misbelief_end"], 0.5)          # d1 still genuine, d3 suspected at the end
+        self.assertAlmostEqual(m["t_first_doubt"], 300.0)
+
+    def test_verdict_beats_a_contradicting_probability(self):
+        from hdsim.eval.metrics import misbelief_metrics
+        r = self._r()
+        r["eval"]["assessments"]["d1"][-1]["p"] = 0.9            # says genuine, number says imitation
+        r["eval"]["judgments"] = {"d1": [[500.0, 0.9]]}
+        self.assertAlmostEqual(misbelief_metrics(r)["misbelief_end"], 0.5)
+
+    def test_acted_on_uses_verdicts(self):
+        from hdsim.eval.metrics import baseline_metrics
+        self.assertIsNotNone(baseline_metrics(self._r())["misbelief_acted_on"])
