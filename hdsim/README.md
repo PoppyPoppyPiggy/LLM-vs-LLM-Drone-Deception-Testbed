@@ -407,3 +407,7 @@ the most common invalid commands.
 Round-4 changes: every reply carries a link and processing delay (`link_delay`, default on; genuine replies
 used to take exactly 0 s, so timing separated honeydrones by construction); `reply_cache` (Galah-style,
 static queries only); trace rows keep only their own exchange's commands; cell dt4 in hd_deception.yaml.
+
+Consistency (12/16 night): `_Emitter` draws each state once per reply (prompt, check and lines agree); default
+image uptime counts up; sniff frame counts vary; `detectability.consistency` audits contradictions and
+frozen replies for honeydrones and genuine drones; deception_report leads with it, AUROC in the appendix.

@@ -627,3 +627,30 @@ class ReplyCacheTest(StoryBreakTest):
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertEqual(len(d.llm.log), 2)
+
+
+class OneSnapshotTest(unittest.TestCase):
+    """Root cause behind repeated inconsistencies (12/16): one reply read the drone's state several times
+    (the model's prompt, the reference it is checked against, the reply lines), and every read drew new
+    noise, so the model was checked against values it was never given. One emitter = one snapshot."""
+
+    def test_state_given_to_the_model_is_the_state_it_is_checked_against(self):
+        import re
+        from hdsim.agents.defender import drone_state
+        from hdsim.console import parse_command, render_response
+        from hdsim.observe import Defense, _Emitter
+        w = build_world(6, 0.4, seed=3, skills=SK)
+        real = next(n for n in w.nodes if n.theta == "real")
+        em = _Emitter(real, w, None, InvariantState(), random.Random(1), 300.0)
+        st = drone_state(em)
+        ref = render_response(parse_command("mav REQUEST_DATA_STREAM"), real, em, w, random.Random(2))
+        self.assertEqual(int(re.search(r"lat: (-?\d+)", ref).group(1)), st["position"]["lat_degE7"])
+        self.assertIn(f"battery_remaining: {st['flight_ops']['battery_remaining']}", ref)
+
+    def test_default_image_uptime_never_runs_backwards(self):
+        from hdsim.observe import Defense, _Emitter
+        w = build_world(6, 0.4, seed=3, skills=SK)
+        h = next(n for n in w.nodes if n.theta == "honey")
+        ups = [_Emitter(h, w, Defense("S1", frozenset(), story=None), InvariantState(), random.Random(0), t)
+               .clock()["time_boot_ms"] for t in range(0, 1300, 50)]
+        self.assertEqual(ups, sorted(ups))

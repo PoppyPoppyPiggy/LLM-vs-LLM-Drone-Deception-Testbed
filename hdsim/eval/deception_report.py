@@ -18,7 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
-from hdsim.eval.detectability import cell_summary
+from hdsim.eval.detectability import cell_summary, consistency
 
 MAX_MALFORMED = 0.10
 KEYS = ("assess_discrimination", "effort_lift", "goal_capture", "defender_malformed_rate",
@@ -101,10 +101,12 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
     for name, rs in sorted(cells.items()):
         ms = [r.get("_m") or episode_metrics(r) for r in rs]
         means = {k: _mean([m.get(k) for m in ms]) for k in KEYS}
-        out[name] = {"episodes": len(rs), "means": means,
+        out[name] = {"episodes": len(rs),
+                     # primary reading: does a honeydrone contradict itself or freeze, compared with genuine drones
+                     "consistency": consistency(rs), "means": means,
                      "analyst_discrimination_pooled": pooled_discrimination(rs),
                      "analyst_discrimination_ci95": bootstrap(rs, pooled_discrimination),
-                     "detectability": cell_summary(rs), "gates": gates(means),
+                     "appendix_detectability_auroc": cell_summary(rs), "gates": gates(means),
                      "episode_flags": {str(r.get("seed")): f for r, m in zip(rs, ms) if (f := episode_flags(r, m))},
                      "invalid_commands": invalid_commands(rs)}
     return out

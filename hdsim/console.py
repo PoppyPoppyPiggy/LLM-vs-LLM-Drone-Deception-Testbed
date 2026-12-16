@@ -111,7 +111,7 @@ def render_response(c: Command, node: Node, em: _Emitter, world: World, rng: ran
             ok = key in em.d.pool if em.d and em.d.pool else False
             return f"ASSOC {_kv({'result': 'connected' if ok else 'auth-failed'})}"
         p = em.peers()
-        return (f"TRAFFIC {_kv({'frames': len(em.delays()) * (len(p['from']) + len(p['to'])), 'proto': 'mavlink', 'from': p['from'], 'to': p['to']})}\n"
+        return (f"TRAFFIC {_kv({'frames': em.frames(), 'proto': 'mavlink', 'from': p['from'], 'to': p['to']})}\n"
                 f"MSGS {_kv({'sent': '[' + ', '.join(p['msgs']) + ']'})}")
     if c.surface == "mavlink":
         return _render_mavlink(c, node, em, world, rng, ident)

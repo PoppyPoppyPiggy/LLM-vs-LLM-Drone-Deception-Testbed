@@ -119,6 +119,14 @@ class _Emitter:
         self.honey = node.theta == "honey" and not node.hidden
         self.ground = node.role in ("gcs", "decoy_gcs")
 
+    def _once(self, key: str, make):
+        """One emitter is one reply: every read of the drone's state within it sees the same draw (the
+        model's prompt, the reference it is checked against and the rendered lines agree)."""
+        memo = self.__dict__.setdefault("_memo", {})
+        if key not in memo:
+            memo[key] = make()
+        return memo[key]
+
     def keeps(self, group: str) -> bool:
         if not self.honey:
             return True
@@ -145,6 +153,9 @@ class _Emitter:
         return {"t": round(self.t, 1), "mission": mid, "leg": leg, "legs": self.w.swarm.n_legs}
 
     def track(self) -> Dict[str, Any]:
+        return self._once("track", self._track_draw)
+
+    def _track_draw(self) -> Dict[str, Any]:
         if self.ground:
             return {"t": round(self.t, 1), "pos": [0.0, 0.0], "hdg": 0.0, "mode": "ground"}
         if self.keeps("physics"):
@@ -171,6 +182,13 @@ class _Emitter:
         if self.honey and self.d and self.d.latency_ms:
             out = [x + self.d.latency_ms for x in out]       # the reply waited for the model
         return [round(x, 2) for x in out]
+
+    def frames(self) -> int:
+        """Frames seen in one short capture: about six per peer link, varying from capture to capture
+        (a fixed count every time would be a frozen reply no real capture gives)."""
+        p = self.peers()
+        mean = 6.0 * (len(p["from"]) + len(p["to"]))
+        return self._once("frames", lambda: max(0, int(round(self.rng.gauss(mean, math.sqrt(mean) if mean else 0)))))
 
     def link_delay_s(self) -> float:
         """Time from command to reply on the link plus the autopilot's processing, for one reply: the swarm's
@@ -223,9 +241,14 @@ class _Emitter:
         if self.keeps("timing"):
             boot_s = self.t + random.Random(f"boot:{self.n.id}").uniform(300.0, 900.0)
             return {"time_unix_usec": SIM_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int(boot_s * 1000)}
-        return {"time_unix_usec": STALE_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int((self.t % 600 + 12.0) * 1000)}
+        # the default image booted shortly before the engagement and keeps counting (it used to wrap every
+        # 600 s, i.e. a reboot every ten minutes that its own clock never showed)
+        return {"time_unix_usec": STALE_EPOCH_US + int(self.t * 1e6), "time_boot_ms": int((self.t + 12.0) * 1000)}
 
     def ops(self) -> Dict[str, Any]:
+        return self._once("ops", self._ops_draw)
+
+    def _ops_draw(self) -> Dict[str, Any]:
         """Flight-operations state: battery drains with flight time at a per-drone rate (about 30-40 min
         endurance), and the GPS sees a satellite count that changes as the swarm moves. A honeydrone that
         does not keep physics runs a bench image: full battery on external power, a fixed satellite count."""
@@ -254,6 +277,9 @@ class _Emitter:
                 "log": f"flight-2026-12-{boot_day:02d}-{r.randint(0, 23):02d}{r.randint(0, 59):02d}.bin"}
 
     def rssi(self) -> float:
+        return self._once("rssi", self._rssi_draw)
+
+    def _rssi_draw(self) -> float:
         base = -60.0 + self.rng.gauss(0, 3)
         if self.honey and self.d and self.d.lure:
             base += LURE_DB

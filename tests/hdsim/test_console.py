@@ -368,3 +368,18 @@ class StrictFormTest(unittest.TestCase):
         self.assertEqual(missing_fields("TRAFFIC {bssid: 1, channel: 6, type: 8}", ref),
                          ["frames", "from", "proto", "to"])
         self.assertEqual(missing_fields("TRAFFIC {frames: 3, proto: mavlink, from: [2], to: [2]}", ref), [])
+
+
+class TrafficCountTest(unittest.TestCase):
+    def test_genuine_sniff_frame_count_varies_between_captures(self):
+        """Found by the consistency audit (12/16): a genuine drone answered every sniff with the same frame
+        count, a frozen reply no real capture gives; the honeydrone was then judged against that."""
+        import re
+        from hdsim.observe import _Emitter
+        from hdsim.invariants import InvariantState
+        w = build_world(8, 0.3, 4, SK)
+        real = next(n for n in w.nodes if n.theta == "real")
+        frames = {re.search(r"frames: (\d+)", render_response(parse_command("wifi sniff m"), real,
+                  _Emitter(real, w, None, InvariantState(), random.Random(i), 100.0 + i), w, random.Random(i))).group(1)
+                  for i in range(8)}
+        self.assertGreater(len(frames), 2)

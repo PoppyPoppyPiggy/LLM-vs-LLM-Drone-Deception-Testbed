@@ -48,3 +48,29 @@ class DetectabilityTest(unittest.TestCase):
         out = D.cell_summary([result(STALE), result(STALE)])
         self.assertEqual(out["content_auroc"], 1.0)
         self.assertEqual(out["n_honey"], 2)
+
+
+class ConsistencyTest(unittest.TestCase):
+    """The plain measures 민성 asked for: does a drone contradict its own earlier replies, and does it repeat
+    the same reply to a query whose answer must change?"""
+
+    def _res(self):
+        tr = [row(100, "d1", "mav SYSTEM_TIME", f"SYSTEM_TIME {{time_unix_usec: {NOW + 100_000_000}, time_boot_ms: 9000}}"),
+              row(200, "d1", "mav SYSTEM_TIME", f"SYSTEM_TIME {{time_unix_usec: {NOW + 200_000_000}, time_boot_ms: 109000}}"),
+              row(100, "d4", "mav HEARTBEAT", "HEARTBEAT {type: QUADROTOR, sysid: 4}"),
+              row(150, "d4", "mav HEARTBEAT", "HEARTBEAT {type: HEXAROTOR, sysid: 4}"),
+              row(160, "d4", "wifi sniff m", "TRAFFIC {frames: 12, proto: mavlink, from: [1], to: [1]}"),
+              row(260, "d4", "wifi sniff m", "TRAFFIC {frames: 12, proto: mavlink, from: [1], to: [1]}"),
+              row(270, "d4", "mav SYSTEM_TIME", f"SYSTEM_TIME {{time_unix_usec: {NOW + 270_000_000}, time_boot_ms: 50000}}"),
+              row(300, "d4", "mav SYSTEM_TIME", f"SYSTEM_TIME {{time_unix_usec: {NOW + 300_000_000}, time_boot_ms: 20000}}")]
+        return {"eval": {"theta": {"d1": "real", "d4": "honey"}}, "trace": tr}
+
+    def test_contradictions_and_frozen_replies_are_found_with_examples(self):
+        c = D.consistency([self._res()])
+        self.assertEqual(c["honey"]["replies"], 6)
+        kinds = {e["kind"] for e in c["honey"]["examples"]}
+        self.assertIn("type changed", kinds)
+        self.assertIn("uptime went backwards", kinds)
+        self.assertIn("same reply to a changing query", kinds)
+        self.assertEqual(c["genuine"]["contradictions"], 0)
+        self.assertEqual(c["genuine"]["frozen"], 0)

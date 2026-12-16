@@ -85,3 +85,22 @@ lognormal, median 45 ms, 5% slow tail; the default image its own), and the model
 honeydrones. Cells are compared on content; timing stays an ideal-observer bound, since the attacker
 model is never shown timing. A new cell dt4 adds a reply cache for repeated static queries (Galah). Trace
 rows before round 4 held a drone's whole history in `exchanges`; now only that exchange.
+
+## Why the same kind of defect kept coming back (12/16 night, 민성 asked)
+Each round fixed one inconsistency and the next round showed another. The common cause: the state a reply
+is built from was drawn again on every read. Within one reply the model's prompt, the reference it was
+checked against and the rendered lines each drew new noise, so the model was judged against values it
+never saw; the default image's values moved between calls (leg, uptime wrapping every 600 s); and the
+genuine side had frozen values of its own (every sniff the same frame count, every reply 0 s), so the
+comparison baseline itself was off. Fixes: one emitter = one snapshot (`_Emitter._once` for position,
+flight ops, RSSI, frame count); the default image's uptime counts up; a capture's frame count varies;
+every reply has a link delay. A consistency audit now runs on every round for honeydrones AND genuine
+drones (`detectability.consistency`): contradictions with the drone's own earlier replies and frozen
+replies to changing queries, with examples. A non-zero rate on genuine drones flags a simulator defect
+before it is read as a deception result.
+
+## Measures (simplified)
+Primary, in this order: (1) attacker behaviour: effort_lift, goals reached on honeydrones, real
+compromise; (2) the attacker's stated judgment: share of honeydrones its analyst called genuine against the
+same share for genuine drones (pooled, with interval); (3) reply consistency: contradiction and frozen-reply
+rates, honeydrones against genuine drones. AUROC moves to the appendix.
