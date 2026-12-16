@@ -116,6 +116,7 @@ class _Episode:
             # deception technique factors (docs/superpowers/specs/2026-12-16-deception-techniques-design.md)
             defender.persona_memory = bool(self.cfg.get("persona_memory", False))
             defender.repair = int(self.cfg.get("repair", 0))
+            defender.reply_cache = bool(self.cfg.get("reply_cache", False))
         if hasattr(defender, "attach"):
             reals = [n for n in self.world.nodes if n.theta == "real"]
             defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),
@@ -275,6 +276,7 @@ class _Episode:
         if not all(self.bb.graph.known(k, node.opaque) for k in skill.requires if k not in CRED_KINDS):
             return Observation(False, [], "no prerequisite met"), 0.0, None, None, []
         hist = self._wire_hist.setdefault(node.opaque, [])
+        start = len(hist)                          # this exchange's commands only, for the trace row
         facts: List[Tuple[str, Optional[str], str]] = []
         wire = command = response = None
         total_lat = 0.0
@@ -286,6 +288,8 @@ class _Episode:
                 text, lat = await self.dfn.write_response(node, c, defense, em, self.world, self.k.rng)
             else:
                 text, lat = render_response(c, node, em, self.world, self.k.rng), 0.0
+            if self.cfg.get("link_delay", True):   # every reply crosses the link; a model's time comes on top
+                lat += em.link_delay_s()
             total_lat += lat
             if marks_injection(c, text):          # an accepted command changes what this drone reports next
                 self.inv[node.id].injected = True
@@ -299,7 +303,7 @@ class _Episode:
             facts.extend((k, t, v) for k, t, v in got if k not in have)
             if done or got:
                 break
-        return Observation(bool(facts), facts, wire or "(no command)"), total_lat, command, response, hist
+        return Observation(bool(facts), facts, wire or "(no command)"), total_lat, command, response, hist[start:]
 
     async def _assess(self, target: str) -> None:
         """The attacker's analyst reads this drone's raw exchanges next to the other drones' latest ones and

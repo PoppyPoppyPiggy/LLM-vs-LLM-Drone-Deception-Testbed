@@ -577,3 +577,53 @@ class FieldSetTest(StoryBreakTest):
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertEqual(d.stats["console_malformed_wrong_fields"], 1)
         self.assertIn("frames", d.llm.log[-1]["user"].split("rejected")[-1])
+
+
+class LinkDelayTest(unittest.TestCase):
+    """Round-2 review: genuine replies came back in exactly 0 s and honeydrone replies after the model's
+    time, so a single threshold separated them (timing AUROC 1.0 by construction). Every drone's reply now
+    has a link-and-processing delay; the honeydrone's model time comes on top."""
+
+    def _ep(self, **cfg):
+        from tests.hdsim.test_episode import ep
+        return ep(atk="atk.planner_worker", dfn="def.llm_single", llm=FakeLLM(seed=2), io="protocol",
+                  window=800, n_nodes=6, honey_ratio=0.34, seed=2, **cfg)
+
+    def test_genuine_replies_take_time(self):
+        r = self._ep()
+        th = r["eval"]["theta"]
+        lat = [x["defense_latency_s"] for x in r["trace"]
+               if x.get("command") and not x["cancelled"] and th[x["target"]] == "real"]
+        self.assertTrue(lat)
+        self.assertTrue(all(0.0 < v < 2.0 for v in lat))
+
+    def test_row_keeps_only_its_own_commands(self):
+        r = self._ep(max_commands=3)
+        for x in r["trace"]:
+            self.assertLessEqual(len(x.get("exchanges") or []), 3)
+
+
+class ReplyCacheTest(StoryBreakTest):
+    """Reply cache (Galah-style): a repeated static query is answered from the honeydrone's own earlier
+    reply with no model call; volatile queries (clock, position, traffic, mission) are always written."""
+
+    def test_repeated_heartbeat_is_served_from_cache(self):
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        d.reply_cache = True
+        c = parse_command("mav HEARTBEAT")
+        d.llm.script = [{"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA",
+                                                                       "system_status": "ACTIVE", "sysid": 4}}]}]
+        a, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        b, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(a, b)
+        self.assertEqual(len(d.llm.log), 1)
+        self.assertEqual((lat, d.stats["console_cache_hits"]), (0.0, 1))
+
+    def test_clock_is_never_cached(self):
+        d, c, dfn, em, w, h = self._setup("unused")
+        d.reply_cache = True
+        d.llm.script = [{"text": "{}"}, {"text": "{}"}]
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(len(d.llm.log), 2)

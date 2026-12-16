@@ -172,6 +172,16 @@ class _Emitter:
             out = [x + self.d.latency_ms for x in out]       # the reply waited for the model
         return [round(x, 2) for x in out]
 
+    def link_delay_s(self) -> float:
+        """Time from command to reply on the link plus the autopilot's processing, for one reply: the swarm's
+        lognormal (median 45 ms, a 5% slow tail), or the default image's own tighter distribution."""
+        if self.keeps("timing") or not self.honey:
+            x = math.exp(self.rng.gauss(math.log(45.0), 0.35))
+            x = x * 6 if self.rng.random() < 0.05 else x
+        else:
+            x = math.exp(self.rng.gauss(math.log(STOCK_DELAY_MS), STOCK_DELAY_SIGMA))
+        return round(x / 1000.0, 4)
+
     def role(self) -> str:
         """The role this node shows on the wire. A honeydrone shows its claimed role only while it keeps
         cross-node agreement with the swarm; otherwise it is a stand-alone image with no swarm traffic."""

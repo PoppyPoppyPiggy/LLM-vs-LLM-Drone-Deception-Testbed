@@ -2,7 +2,7 @@
 # honeydrone's deception from the literature and choose the final technique by experiment. This file is
 # exploratory: its results choose the defender used in hd_main.yaml and are reported as such, never as a
 # confirmatory test. Design: docs/superpowers/specs/2026-12-16-deception-techniques-design.md
-spec: hdsim deception-technique comparison, round 3 (exploratory; rounds 1-2 and why they were not used to choose are in the design doc)
+spec: hdsim deception-technique comparison, round 4 (exploratory; earlier rounds and why they were not used to choose are in the design doc)
 defaults:
   mode: event
   io: wire                # protocol-level interaction
@@ -23,6 +23,8 @@ defaults:
   persona_memory: false
   repair: 0
   sticky_groups: freeze   # round 3: the configuration set at first contact holds for the engagement
+  link_delay: true        # round 4: every reply has a link and processing delay (genuine replies were 0 s)
+  reply_cache: false
   reasoning_time:
     mode: measured        # GPU compute Ollama reports per call; queueing behind the other side excluded
     prompt_tps: 2000
@@ -53,3 +55,11 @@ cells:
   defender: def.llm_single
   persona_memory: true
   repair: 1
+# + reply cache: a repeated static query gets the honeydrone's own earlier reply with no model call, so
+#   its wait is the link delay alone (Galah LLM web honeypot caches responses: github.com/0x4D31/galah)
+- name: dt4_persona-memory-repair-cache
+  block: 1
+  defender: def.llm_single
+  persona_memory: true
+  repair: 1
+  reply_cache: true

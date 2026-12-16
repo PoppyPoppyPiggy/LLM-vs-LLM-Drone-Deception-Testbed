@@ -332,6 +332,7 @@ class _LLMDefender(DefenderBase):
 
     persona_memory = False      # cfg persona_memory: keep the identity values already sent (HoneyGPT-style state)
     repair = 0                  # cfg repair: rejected replies go back to the model this many times
+    reply_cache = False         # cfg reply_cache: a repeated static query gets the earlier reply (Galah-style)
 
     async def write_response(self, node, command, defense, em, world, rng):
         """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
@@ -347,6 +348,12 @@ class _LLMDefender(DefenderBase):
         if not command.ok:                              # the protocol layer rejects it before any model runs
             self.stats["console_invalid_command"] += 1
             return ref, 0.0
+        cache = self.__dict__.setdefault("_cache", {})
+        key = (node.opaque, " ".join(command.raw.split()))
+        if self.reply_cache and command.verb in CACHEABLE and key in cache:
+            self.stats["console_cache_hits"] += 1
+            live.emit("reply", node=node.opaque, command=command.raw, cached=True, latency_s=0.0)
+            return cache[key], 0.0
         story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
         expect = expected_reply(command)
         if self.console_prompt == "reference":          # ablation: the model sees a ready answer
@@ -425,8 +432,14 @@ class _LLMDefender(DefenderBase):
         if hasattr(self, "_ledger"):
             for k, v in sent.items():
                 ledger.setdefault(k, v)
+        if self.reply_cache and command.verb in CACHEABLE:
+            cache[key] = text
         return text, latency
 
+
+# static queries a cache may answer; clock, position, traffic, mission state and commands change every time
+CACHEABLE = frozenset({"heartbeat", "autopilot_version_request", "param_request_read", "param_request_list",
+                       "scan", "uname", "cat", "id", "ls", "systemctl", "ros2"})
 
 IDENTITY_FIELDS = ("sysid", "compid", "type", "autopilot", "mission", "mission_id", "count", "flight_sw_version",
                    "firmware", "board", "ssid", "bssid", "channel", "hostname", "vehicle_type")

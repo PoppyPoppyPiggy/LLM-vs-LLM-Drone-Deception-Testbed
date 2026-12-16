@@ -74,3 +74,14 @@ round 3):
 4. Reading: `hdsim.eval.deception_report` (pooled discrimination with seed-bootstrap interval, the
    offline detectability reference, per-episode flags such as "no honeydrone contact", and the most
    common invalid commands). Rounds are compared on detectability too, since a weak analyst can hide it.
+
+## Round 2 detectability, and round 4
+Offline detectability on round 2: content AUROC dt0 0.60, dt1 0.58, dt2 0.58, dt3 0.50 (0.5 = not
+separable); pooled analyst discrimination with 95% interval: dt0 0.03 [-0.27, 0.29], dt1 -0.20 [-0.39, 0.16],
+dt2 0.05 [-0.20, 0.32], dt3 -0.02 [-0.18, 0.25]. Content anomalies left on honeydrones: shared sysid (dt0),
+type changing (dt1, dt2); none in dt3. Timing AUROC was 1.0 for every LLM cell, by construction: every
+genuine reply took exactly 0 s. From round 4 every reply carries a link and processing delay (swarm
+lognormal, median 45 ms, 5% slow tail; the default image its own), and the model's time comes on top on
+honeydrones. Cells are compared on content; timing stays an ideal-observer bound, since the attacker
+model is never shown timing. A new cell dt4 adds a reply cache for repeated static queries (Galah). Trace
+rows before round 4 held a drone's whole history in `exchanges`; now only that exchange.

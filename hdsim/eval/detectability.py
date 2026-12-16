@@ -9,8 +9,10 @@ from genuine drones? The attacker's own analyst (a 7B model) may simply be too w
   content: identity values that change across one drone's own replies (sysid, type, firmware, airframe,
            mission, clock base) plus values that differ from every other drone's (firmware, airframe,
            mission, clock base off by more than 30 s, a sysid another drone also uses).
-  timing:  the extra wait the drone's replies added (what an attacker timing replies would see; an
-           ideal-observer upper bound, since the attacker LLM is never shown timing).
+  timing:  the drone's mean reply wait (link delay for every drone from round 4, plus the model's time on
+           honeydrones). An ideal-observer upper bound: the attacker LLM is never shown timing, so cells are
+           compared on content; timing is reported as what a timing attacker could add. Traces before
+           round 4 have 0 s for every genuine reply, which makes timing separable by construction.
 
 The honeydrone labels are used only to score (AUROC honeydrones vs genuine drones, pooled over seeds);
 nothing here is ever given to an agent. 0.5 = not separable; 1.0 = perfectly separable.

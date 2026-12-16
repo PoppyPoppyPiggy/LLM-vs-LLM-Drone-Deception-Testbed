@@ -403,3 +403,7 @@ Round-3 changes (12/16 night): analyst prompt adds "SAME COMMAND, SIDE BY SIDE";
 message lines only and carry the message's field set (`console.missing_fields`, malformed reason
 `wrong_fields`); `sticky_groups` = freeze (default) | grow | off; deception_report adds episode flags and
 the most common invalid commands.
+
+Round-4 changes: every reply carries a link and processing delay (`link_delay`, default on; genuine replies
+used to take exactly 0 s, so timing separated honeydrones by construction); `reply_cache` (Galah-style,
+static queries only); trace rows keep only their own exchange's commands; cell dt4 in hd_deception.yaml.
