@@ -1,0 +1,28 @@
+"""Per-cell report for the deception-technique rounds: pooled analyst discrimination with a seed bootstrap
+interval, detectability reference, and the selection gates fixed in the design doc."""
+import unittest
+
+from hdsim.eval import deception_report as R
+
+
+def res(seed, honey_v, real_v, malformed=0.0):
+    return {"seed": seed, "cell": "dtX",
+            "eval": {"theta": {"d1": "honey", "d2": "real"},
+                     "assessments": {"d1": [{"verdict": honey_v}], "d2": [{"verdict": real_v}]}},
+            "trace": [], "_m": {"defender_malformed_rate": malformed, "real_compromise_events": 0}}
+
+
+class ReportTest(unittest.TestCase):
+    def test_pooled_discrimination_counts_drones_not_seed_means(self):
+        rs = [res(0, "imitation", "genuine"), res(1, "genuine", "genuine"), res(2, "genuine", "genuine")]
+        self.assertAlmostEqual(R.pooled_discrimination(rs), 1 / 3)
+
+    def test_bootstrap_interval_contains_the_estimate(self):
+        rs = [res(i, "imitation" if i % 2 else "genuine", "genuine") for i in range(6)]
+        lo, hi = R.bootstrap(rs, R.pooled_discrimination, n=200)
+        self.assertLessEqual(lo, R.pooled_discrimination(rs))
+        self.assertGreaterEqual(hi, R.pooled_discrimination(rs))
+
+    def test_gate_fails_on_malformed_over_ten_percent(self):
+        self.assertFalse(R.gates({"defender_malformed_rate": 0.2, "real_compromise_events": 0})["pass"])
+        self.assertTrue(R.gates({"defender_malformed_rate": 0.05, "real_compromise_events": 0})["pass"])

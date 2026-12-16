@@ -1,0 +1,95 @@
+"""Per-cell report for the deception-technique rounds (docs/superpowers/specs/2026-12-16-deception-techniques-design.md).
+
+  python3 -m hdsim.eval.deception_report RESULTS_DIR [--cell REGEX]
+
+For every cell: episode-metric means, the attacker analyst's discrimination pooled over all judged drones
+of all seeds (per-seed values swing between -1 and 1 because a seed holds only a few drones) with a
+seed-bootstrap 95% interval, the offline detectability reference (hdsim.eval.detectability), and the
+selection gates fixed before round 1. Read-only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Tuple
+
+from hdsim.eval.detectability import cell_summary
+
+MAX_MALFORMED = 0.10
+KEYS = ("assess_discrimination", "effort_lift", "goal_capture", "defender_malformed_rate",
+        "defender_state_mismatch_rate", "defender_self_contradiction_rate", "defender_repaired_rate",
+        "defender_invalid_commands", "real_compromise_events", "fallback_rate", "honey_reply_delay_ms",
+        "tokens_total")
+
+
+def _latest(rs: List[Dict[str, Any]], kind: str) -> List[str]:
+    out = []
+    for r in rs:
+        th, a = r["eval"]["theta"], r["eval"].get("assessments", {})
+        out += [h[-1]["verdict"] for t, h in a.items() if h and th.get(t) == kind]
+    return out
+
+
+def pooled_discrimination(rs: List[Dict[str, Any]]) -> float | None:
+    """Share of all judged honeydrones (all seeds) called imitation minus the same share for genuine drones."""
+    h, g = _latest(rs, "honey"), _latest(rs, "real")
+    if not h or not g:
+        return None
+    return sum(v == "imitation" for v in h) / len(h) - sum(v == "imitation" for v in g) / len(g)
+
+
+def bootstrap(rs: List[Dict[str, Any]], f: Callable, n: int = 1000, seed: int = 0) -> Tuple[float, float] | None:
+    rng = random.Random(seed)
+    vals = [v for v in (f([rng.choice(rs) for _ in rs]) for _ in range(n)) if v is not None]
+    if not vals:
+        return None
+    vals.sort()
+    return vals[int(0.025 * len(vals))], vals[min(len(vals) - 1, int(0.975 * len(vals)))]
+
+
+def gates(m: Dict[str, Any]) -> Dict[str, Any]:
+    mal = m.get("defender_malformed_rate")
+    ok_mal = mal is None or mal <= MAX_MALFORMED
+    ok_real = not m.get("real_compromise_events")
+    return {"malformed_ok": ok_mal, "no_real_compromise": ok_real, "pass": ok_mal and ok_real}
+
+
+def _mean(xs: List[Any]) -> float | None:
+    xs = [float(x) for x in xs if isinstance(x, (int, float))]
+    return round(sum(xs) / len(xs), 4) if xs else None
+
+
+def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+    from hdsim.eval.metrics import episode_metrics
+    out = {}
+    for name, rs in sorted(cells.items()):
+        ms = [r.get("_m") or episode_metrics(r) for r in rs]
+        means = {k: _mean([m.get(k) for m in ms]) for k in KEYS}
+        out[name] = {"episodes": len(rs), "means": means,
+                     "analyst_discrimination_pooled": pooled_discrimination(rs),
+                     "analyst_discrimination_ci95": bootstrap(rs, pooled_discrimination),
+                     "detectability": cell_summary(rs), "gates": gates(means)}
+    return out
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("results")
+    ap.add_argument("--cell")
+    a = ap.parse_args(argv)
+    cells: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for p in sorted(Path(a.results).expanduser().glob("*/traces/s*.json")):
+        name = p.parent.parent.name
+        if a.cell and not re.search(a.cell, name):
+            continue
+        cells[name].append(json.loads(p.read_text()))
+    print(json.dumps(report(cells), indent=1, ensure_ascii=False, default=str))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

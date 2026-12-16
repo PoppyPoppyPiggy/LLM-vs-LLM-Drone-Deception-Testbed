@@ -383,3 +383,18 @@ Round-1 fixes (12/16 evening): invalid commands answered by the protocol error w
 probes; the default image keeps one stale mission leg; `state_mismatch` checks position, altitude (mm),
 leg, count, battery and satellites against the honeydrone's state (repair-triggering;
 `defender_state_mismatch_rate`); self-contradiction is measured on the sent text and includes the clock base.
+
+## Reading a deception round (12/16 night)
+
+- `python3 -m hdsim.eval.deception_report RESULTS [--cell REGEX]`: per cell, metric means, the analyst's
+  discrimination pooled over every judged drone of every seed with a seed-bootstrap 95% interval (per-seed
+  values swing between -1 and 1 because a seed holds two or three honeydrones), the detectability
+  reference and the selection gates.
+- `python3 -m hdsim.eval.detectability RESULTS`: could any careful comparison of the replies the attacker
+  received separate honeydrones from genuine drones? Content anomalies (identity values that change within a
+  drone's replies or differ from every other drone, shared sysid, clock base off by > 30 s) and the timing
+  channel (extra reply wait; an ideal-observer bound, the attacker LLM is never shown timing) give two
+  AUROCs. Labels only score; nothing reaches an agent. Read the analyst's discrimination against it: a high
+  detectability with analyst discrimination near 0 means the attacker model is too weak to use what it saw,
+  not that the deception worked.
+- Trace rows now keep every command of a protocol exchange (`exchanges`), not only the last one.

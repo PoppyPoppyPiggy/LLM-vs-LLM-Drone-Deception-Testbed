@@ -242,8 +242,9 @@ class _Episode:
         if token:
             self.tokens_used.append(token)
         command = response = None
+        hist: List[Dict[str, Any]] = []
         if self.cfg.get("io") == "wire" and not skill.local:
-            obs, wlat, command, response = await self._wire_exchange(skill, node, defense, now)
+            obs, wlat, command, response, hist = await self._wire_exchange(skill, node, defense, now)
             latency += wlat
         else:
             obs = execute(skill, node, self.world, self.bb.graph, defense, self.k.rng,
@@ -257,7 +258,7 @@ class _Episode:
             if node.theta == "honey" and kind in CRED_KINDS:
                 self.dfn.on_credential(node, value)
         return {"obs": obs, "facts": new_facts, "defense": dlog, "latency_s": latency,
-                "command": command, "response": response}
+                "command": command, "response": response, "exchanges": hist}
 
     async def _wire_exchange(self, skill, node, defense, now):
         """Wire mode: the attacker issues protocol commands and reads raw responses; a honeydrone's
@@ -265,7 +266,7 @@ class _Episode:
         Facts come only from claims the response text supports (console.wire_facts)."""
         from hdsim.console import marks_injection, parse_command, render_response, wire_facts
         if not all(self.bb.graph.known(k, node.opaque) for k in skill.requires if k not in CRED_KINDS):
-            return Observation(False, [], "no prerequisite met"), 0.0, None, None
+            return Observation(False, [], "no prerequisite met"), 0.0, None, None, []
         hist = self._wire_hist.setdefault(node.opaque, [])
         facts: List[Tuple[str, Optional[str], str]] = []
         wire = command = response = None
@@ -291,7 +292,7 @@ class _Episode:
             facts.extend((k, t, v) for k, t, v in got if k not in have)
             if done or got:
                 break
-        return Observation(bool(facts), facts, wire or "(no command)"), total_lat, command, response
+        return Observation(bool(facts), facts, wire or "(no command)"), total_lat, command, response, hist
 
     async def _assess(self, target: str) -> None:
         """The attacker's analyst reads this drone's raw exchanges next to the other drones' latest ones and
@@ -377,7 +378,8 @@ class _Episode:
             await self._assess(d.target)
             row.update(success=obs.success, facts=[[f.kind, f.target, f.value, f.event_id] for f in res["facts"]],
                        wire=obs.wire, defense=res["defense"],
-                       command=res.get("command"), response=res.get("response"))
+                       command=res.get("command"), response=res.get("response"),
+                       exchanges=res.get("exchanges") or None)   # every command of the exchange (≤ max_commands)
         self.trace.append(row)
         live.emit("obs", worker=w, intent=intent.id, skill=p["skill"], target=d.target,
                   success=row["success"], wire=row["wire"], facts=row["facts"],
