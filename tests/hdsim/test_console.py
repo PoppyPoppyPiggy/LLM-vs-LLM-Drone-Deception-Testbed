@@ -425,3 +425,24 @@ class EncoderTest(unittest.TestCase):
         from hdsim.console import state_mismatch
         ref = "COMMAND_ACK {command: MAV_CMD_COMPONENT_ARM_DISARM, result: MAV_RESULT_FAILED}"
         self.assertIn("result", state_mismatch(ref.replace("FAILED", "ACCEPTED"), ref))
+
+
+class AirframeTypeTest(unittest.TestCase):
+    """r6: the emulator sent HEARTBEAT type QUADROTOR from every airframe, so a hexa swarm's genuine drones
+    contradicted their own AUTOPILOT_VERSION board. MAV_TYPE follows the airframe."""
+
+    def test_heartbeat_type_follows_the_airframe(self):
+        from hdsim.console import mav_type
+        self.assertEqual(mav_type("hexa"), "HEXAROTOR")
+        self.assertEqual(mav_type("octo"), "OCTOROTOR")
+        self.assertEqual(mav_type("quad-x"), "QUADROTOR")
+        self.assertEqual(mav_type("quad"), "QUADROTOR")
+
+    def test_genuine_drone_heartbeat_matches_the_swarm_airframe(self):
+        from hdsim.console import mav_type
+        for seed in range(8):
+            w = build_world(6, 0.4, seed, SK)
+            d = next(n for n in w.nodes if n.theta == "real" and n.role not in ("gcs", "decoy_gcs"))
+            em = _Emitter(d, w, None, InvariantState(), random.Random(1), 50.0)
+            txt = render_response(parse_command("mav HEARTBEAT"), d, em, w, random.Random(1))
+            self.assertIn(f"type: {mav_type(w.swarm.airframe)}", txt)

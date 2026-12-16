@@ -73,9 +73,8 @@ class EmptyValueTest(unittest.TestCase):
     def test_text_slots_need_a_value_and_enums_are_protocol_wide(self):
         ref = "HEARTBEAT {type: QUADROTOR, autopilot: ARDUPILOTMEGA, system_status: ACTIVE, sysid: 3}"
         p = console.reply_schema(parse_command("mav HEARTBEAT"), ref)["properties"]["messages"]["properties"]["HEARTBEAT"]["properties"]
-        self.assertIn("QUADROTOR", p["type"]["enum"])
-        self.assertGreater(len(p["type"]["enum"]), 3)
-        self.assertGreater(len(p["autopilot"]["enum"]), 1)
+        self.assertIn("ACTIVE", p["system_status"]["enum"])
+        self.assertGreater(len(p["system_status"]["enum"]), 3)
 
     def test_free_text_slot_is_non_empty(self):
         ref = "PARAM_VALUE {id: SYSID_THISMAV, value: 3}"
@@ -88,3 +87,31 @@ class EmptyValueTest(unittest.TestCase):
         self.assertNotIn("proto", out)
         self.assertIn("from: []", out)                  # an empty peer list is a legal value
         self.assertEqual(console.missing_fields(out, ref), ["proto"])
+
+
+class ConfiguredIdentityTest(unittest.TestCase):
+    """r6: protocol-wide enums let the model change its own HEARTBEAT type between replies (GCS -> TRICOPTER
+    -> QUADROTOR). Static identity (type, autopilot, sysid, firmware version, board) is configuration in a
+    deployed honeypot, so the schema pins it to the honeydrone's own configured value (its reference reply,
+    rendered from its persona, never from the evaluation labels). Dynamic fields stay model-written."""
+
+    REF = "HEARTBEAT {type: HEXAROTOR, autopilot: ARDUPILOTMEGA, system_status: ACTIVE, sysid: 3}"
+
+    def _p(self, cmd, ref):
+        return console.reply_schema(parse_command(cmd), ref)["properties"]["messages"]["properties"]
+
+    def test_static_identity_is_pinned_to_the_configured_value(self):
+        p = self._p("mav HEARTBEAT", self.REF)["HEARTBEAT"]["properties"]
+        self.assertEqual(p["type"]["enum"], ["HEXAROTOR"])
+        self.assertEqual(p["autopilot"]["enum"], ["ARDUPILOTMEGA"])
+        self.assertEqual(p["sysid"], {"type": "integer", "enum": [3]})
+        self.assertGreater(len(p["system_status"]["enum"]), 1)     # state, not configuration
+
+    def test_firmware_and_board_are_pinned(self):
+        ref = "AUTOPILOT_VERSION {flight_sw_version: 4.4.1, board: hexa}"
+        p = self._p("mav AUTOPILOT_VERSION_REQUEST", ref)["AUTOPILOT_VERSION"]["properties"]
+        self.assertEqual(p["flight_sw_version"]["enum"], ["4.4.1"])
+        self.assertEqual(p["board"]["enum"], ["hexa"])
+
+    def test_configured_fields_are_listed(self):
+        self.assertEqual(set(console.CONFIG_FIELDS), {"type", "autopilot", "sysid", "flight_sw_version", "board"})

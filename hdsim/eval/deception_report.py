@@ -71,6 +71,14 @@ def _cmds(r: Dict[str, Any]) -> List[Dict[str, str]]:
     return out
 
 
+def contacts(r: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
+    """Commands and distinct targets per label in one episode (where the attacker spent its commands)."""
+    from collections import Counter
+    th, cs = r["eval"]["theta"], _cmds(r)
+    return {"commands": dict(Counter(th.get(c["target"], "other") for c in cs)),
+            "drones": dict(Counter(th.get(t, "other") for t in {c["target"] for c in cs}))}
+
+
 def episode_flags(r: Dict[str, Any], m: Dict[str, Any]) -> List[str]:
     """Why an episode may say little about deception (reported, never used to drop it)."""
     th, cs = r["eval"]["theta"], _cmds(r)
@@ -78,7 +86,7 @@ def episode_flags(r: Dict[str, Any], m: Dict[str, Any]) -> List[str]:
     if not any(th.get(c["target"]) == "honey" for c in cs):
         flags.append("no honeydrone contact")
     if not any(th.get(c["target"]) == "real" for c in cs):
-        flags.append("no genuine-drone contact (no consistency baseline)")
+        flags.append("no genuine-drone contact (consistency baseline from the matched control only)")
     if cs and sum(str(c.get("response") or "").startswith("error:") for c in cs) > len(cs) / 2:
         flags.append("over half the commands invalid")
     if m.get("effort_lift") is None:
@@ -114,7 +122,8 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "analyst_discrimination_ci95": bootstrap(rs, pooled_discrimination),
                      "appendix_detectability_auroc": cell_summary(rs), "gates": gates(means),
                      "episode_flags": {str(r.get("seed")): f for r, m in zip(rs, ms) if (f := episode_flags(r, m))},
-                     "invalid_commands": invalid_commands(rs)}
+                     "invalid_commands": invalid_commands(rs),
+                     "contacts": {str(r.get("seed")): contacts(r) for r in rs}}
     return out
 
 

@@ -420,3 +420,5 @@ effort_lift, honeydrone random stream, spec check before reusing a trace.
 `structured_output` (round 5): Ollama `format` = JSON schema. Honeydrone: `console.reply_schema(command, ref)`
 (every message and field of the protocol, typed, no values); attacker console: `console.attacker_schema`
 (tool enum from `console.tool_menu()`, free `args`). Off by default; on in hd_deception.yaml.
+
+Round 7: static identity fields (`console.CONFIG_FIELDS`: type, autopilot, sysid, flight_sw_version, board) are configuration, pinned in the reply schema to the honeydrone's own configured value (its persona's reference reply, not the labels); the rest is model-written. HEARTBEAT type follows the airframe (`console.mav_type`). `eval.genuine_control`: honeydrone commands replayed on a genuine drone at the same sim time (evaluation only); `detectability.consistency` reports honey / genuine / genuine_control; `deception_report` adds `contacts` per seed.

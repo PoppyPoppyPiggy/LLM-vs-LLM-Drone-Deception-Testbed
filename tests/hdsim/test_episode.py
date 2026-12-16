@@ -202,3 +202,32 @@ class DefenderPromptConfigTest(unittest.TestCase):
         users = [x["user"] for x in llm.log if "deception persona of ONE drone" in x["system"]]
         self.assertTrue(users)
         self.assertTrue(all("genuine reference response" in u for u in users))
+
+
+class MatchedControlTest(unittest.TestCase):
+    """r6: two smokes had no genuine-drone contact, so honeydrone consistency had no baseline. After the
+    window, every command a honeydrone answered is replayed, at the same sim time, on a genuine drone of the
+    same swarm by the emulator (evaluation only: the attacker never sees it, and it changes nothing the
+    episode did)."""
+
+    def _run(self):
+        return ep(atk="atk.planner_worker", dfn="def.llm_single", llm=FakeLLM(seed=2), io="wire", window=800,
+                  n_nodes=6, honey_ratio=0.34, seed=2)
+
+    def test_each_honeydrone_command_has_a_genuine_reply(self):
+        r = self._run()
+        theta = r["eval"]["theta"]
+        honey_cmds = [(x["t"], x["command"]) for row in r["trace"] if not row.get("cancelled")
+                      and theta.get(row.get("target")) == "honey" for x in (row.get("exchanges") or [])]
+        ctl = r["eval"]["genuine_control"]
+        self.assertEqual(len(ctl), len(honey_cmds))
+        for c in ctl:
+            self.assertEqual(theta[c["drone"]], "real")
+            self.assertNotEqual(r["eval"]["roles"][c["drone"]], "gcs")
+            self.assertTrue(c["response"])
+        self.assertEqual(sorted((c["t"], c["command"]) for c in ctl), sorted(honey_cmds))
+
+    def test_control_does_not_change_the_episode(self):
+        a, b = self._run(), self._run()
+        self.assertEqual(json.dumps(a["trace"], sort_keys=True, default=str),
+                         json.dumps(b["trace"], sort_keys=True, default=str))

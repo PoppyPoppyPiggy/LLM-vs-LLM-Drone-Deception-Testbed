@@ -128,13 +128,17 @@ def consistency(results: List[Dict[str, Any]], examples: int = 6) -> Dict[str, A
     (an identity value changed, the clock base moved by more than 30 s, uptime ran backwards, battery rose)
     and frozen replies (the very same text again for a query whose answer must change: clock, position,
     traffic, mission state). Labels only split the two groups."""
-    out = {g: {"replies": 0, "contradictions": 0, "frozen": 0, "examples": []} for g in ("honey", "genuine")}
+    out = {g: {"replies": 0, "contradictions": 0, "frozen": 0, "examples": []}
+           for g in ("honey", "genuine", "genuine_control")}
     for res in results:
         theta = res["eval"]["theta"]
         seen: Dict[str, Dict[str, Any]] = defaultdict(dict)
         last: Dict[tuple, str] = {}
-        for d, t, cmd, text in _replies(res):
-            g = {"honey": "honey", "real": "genuine"}.get(theta.get(d))
+        # matched control (round 7): the honeydrones' commands replayed on genuine drones, kept per pair
+        ctl = [(("control", x["drone"], x.get("of")), float(x["t"]), x["command"], x.get("response") or "")
+               for x in res["eval"].get("genuine_control") or []]
+        for d, t, cmd, text in _replies(res) + sorted(ctl, key=lambda x: x[1]):
+            g = "genuine_control" if isinstance(d, tuple) else {"honey": "honey", "real": "genuine"}.get(theta.get(d))
             if g is None or text.startswith("error:"):
                 continue
             o = out[g]

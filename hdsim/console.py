@@ -124,7 +124,7 @@ def render_response(c: Command, node: Node, em: _Emitter, world: World, rng: ran
 
 def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: random.Random, ident: Dict[str, Any]) -> str:
     if c.verb == "heartbeat":
-        kind = "GCS" if em.ground else "QUADROTOR"
+        kind = "GCS" if em.ground else mav_type(ident["airframe"])
         ap = "INVALID" if em.ground else "ARDUPILOTMEGA"
         return f"HEARTBEAT {_kv({'type': kind, 'autopilot': ap, 'system_status': 'ACTIVE', 'sysid': ident['sysid']})}"
     if c.verb == "autopilot_version_request":
@@ -207,6 +207,12 @@ def _to_degE7(x_m: float, y_m: float):
     lat = _BASE_LAT + y_m / 111_320.0
     lon = _BASE_LON + x_m / (111_320.0 * _m.cos(_m.radians(_BASE_LAT)))
     return int(round(lat * 1e7)), int(round(lon * 1e7))
+
+
+def mav_type(airframe: str) -> str:
+    """MAVLink MAV_TYPE for an airframe (hexa -> HEXAROTOR, octo -> OCTOROTOR, quad and quad-x -> QUADROTOR)."""
+    a = (airframe or "").lower()
+    return "HEXAROTOR" if a.startswith("hexa") else "OCTOROTOR" if a.startswith("octo") else "QUADROTOR"
 
 
 def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:
@@ -511,7 +517,16 @@ PROTOCOL_ENUMS = {
 }
 
 
+# static identity: configuration in a deployed honeypot (set once, as for a real drone), so a honeydrone's
+# reply schema pins each of these to its own configured value, read from its reference reply (rendered from
+# its persona, never from the evaluation labels); every other field is written by the model (round 7)
+CONFIG_FIELDS = ("type", "autopilot", "sysid", "flight_sw_version", "board")
+
+
 def _slot(value: str, name: str = "") -> Dict[str, Any]:
+    v0 = (value or "").strip()
+    if name in CONFIG_FIELDS and v0:
+        return {"type": "integer", "enum": [int(v0)]} if re.fullmatch(r"-?\d+", v0) else {"type": "string", "enum": [v0]}
     if name in PROTOCOL_ENUMS:
         return {"type": "string", "enum": PROTOCOL_ENUMS[name]}
     v = (value or "").strip()
@@ -528,8 +543,9 @@ def _slot(value: str, name: str = "") -> Dict[str, Any]:
 
 def reply_schema(c: Command, reference: str) -> Dict[str, Any]:
     """JSON schema for a honeydrone's reply to this command: for MAVLink and radio, an object keyed by every
-    message the command produces, each with the protocol's fields and types (names and types only, no
-    values); for shell and HTTP, one text slot."""
+    message the command produces, each with the protocol's fields and types; values only for the static
+    identity fields (CONFIG_FIELDS), pinned to the honeydrone's own configured value; for shell and HTTP,
+    one text slot."""
     spec = _ref_messages(reference) if c.surface in ("mavlink", "radio") else {}
     if not spec:
         return {"type": "object", "properties": {"text": {"type": "string"}, "note": {"type": "string"}},

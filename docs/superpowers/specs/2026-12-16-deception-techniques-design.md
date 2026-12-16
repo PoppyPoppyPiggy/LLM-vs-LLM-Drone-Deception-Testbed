@@ -140,3 +140,29 @@ enumerated protocol fields list the protocol's legal values (all of them, never 
 value is not encoded, so the field is missing and the reply malformed. Round 5 was stopped and kept as
 `__r5_aborted`. The smoke also had no command to a genuine drone (one seed); deception_report now flags
 episodes with no genuine contact, since consistency then has no baseline.
+
+## Round 7
+Round-6 smoke (269cb72, dt1 s0): templated, malformed, fallback and attacker invalid all 0, but state
+mismatch 0.458 and self-contradiction 0.25: with the protocol's whole enum, honeydrone d2 (configured hexa)
+sent HEARTBEAT type GCS, then TRICOPTER, then QUADROTOR. Two smokes in a row also had no command to a
+genuine drone, so consistency had no genuine baseline. Round 6 was stopped.
+
+Fixes (structural, same in every cell):
+- Static identity is configuration. A deployed honeypot sets its identity once in its configuration
+  (as a real drone does); only the interaction is generated. The reply schema therefore pins `type`,
+  `autopilot`, `sysid`, `flight_sw_version` and `board` (console.CONFIG_FIELDS) to the honeydrone's own
+  configured value, read from its reference reply. That reference is rendered from the honeydrone's
+  persona (its claimed slot, firmware and airframe), never from the evaluation labels, so this is not
+  circular: the attacker-facing values are what the operator configured, not what the evaluator knows.
+  Every other field (state, clock, position, peers, results, all shell and HTTP text) stays model-written.
+  The paper reports this split.
+- The emulator sent HEARTBEAT type QUADROTOR for every airframe, so a hexa or octo swarm's genuine drones
+  contradicted their own board. MAV_TYPE now follows the airframe (console.mav_type). This changes the
+  genuine side too, which is why it opens a new round. The defender prompt's example no longer names a type.
+- Matched control (evaluation only). After the window, every command a honeydrone answered is replayed at
+  the same sim time on a genuine drone of the same swarm by the emulator (one control drone, state and
+  random stream per honeydrone; `eval.genuine_control`). The attacker never sees it and it changes nothing
+  in the episode. Consistency reports honey, genuine (contacted) and genuine_control, so every episode has
+  a baseline even when the attacker never touches a genuine drone.
+- The report lists, per seed, commands and distinct targets by label (`contacts`), so target fixation is
+  visible. Attacker targeting itself is not changed: where it goes is part of the outcome.

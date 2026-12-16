@@ -88,3 +88,18 @@ class RenderTimeTest(unittest.TestCase):
              "response": "", "exchanges": [{"command": "mav SYSTEM_TIME", "t": 210.0,
                                             "response": f"SYSTEM_TIME {{time_unix_usec: {NOW + 210_000_000}}}"}]}]}
         self.assertEqual(D.consistency([r])["genuine"]["contradictions"], 0)
+
+
+class MatchedControlConsistencyTest(unittest.TestCase):
+    def test_control_replies_form_their_own_group(self):
+        res = {"eval": {"theta": {"d1": "real", "d4": "honey"},
+                        "genuine_control": [
+                            {"drone": "d1", "of": "d4", "t": 100.0, "command": "mav HEARTBEAT",
+                             "response": "HEARTBEAT {type: HEXAROTOR, sysid: 2}"},
+                            {"drone": "d1", "of": "d4", "t": 150.0, "command": "mav HEARTBEAT",
+                             "response": "HEARTBEAT {type: HEXAROTOR, sysid: 2}"}]},
+               "trace": []}
+        c = D.consistency([res])
+        self.assertEqual(c["genuine_control"]["replies"], 2)
+        self.assertEqual(c["genuine_control"]["contradictions"], 0)
+        self.assertEqual(c["genuine"]["replies"], 0)

@@ -539,12 +539,38 @@ class _Episode:
         self.atk.skills, self.bb.targets = full_skills, full_targets
         self._end("window" if self.k.now >= window else "visits_done")
 
+    def genuine_control(self) -> List[Dict[str, Any]]:
+        """Matched control (evaluation only, round 7): every command a honeydrone answered is replayed, at
+        the same sim time, on a genuine drone of the same swarm by the emulator, so honeydrone consistency
+        always has a genuine baseline even when the attacker never touched a genuine drone. Each honeydrone
+        gets its own control drone, state and random stream; nothing here feeds back into the episode."""
+        from hdsim.console import marks_injection, parse_command, render_response
+        reals = sorted((n for n in self.world.nodes if n.theta == "real" and n.role not in ("gcs", "decoy_gcs")),
+                       key=lambda n: n.id)
+        honeys = sorted((n for n in self.world.nodes if n.theta == "honey" and n.opaque in self._wire_hist),
+                        key=lambda n: n.id)
+        out: List[Dict[str, Any]] = []
+        if not reals:
+            return out
+        for i, h in enumerate(honeys):
+            ctl = reals[i % len(reals)]
+            inv, rng = InvariantState(), random.Random(f"control:{self.seed}:{h.id}")
+            for x in sorted(self._wire_hist[h.opaque], key=lambda x: x["t"]):
+                c = parse_command(x["command"])
+                text = render_response(c, ctl, _Emitter(ctl, self.world, None, inv, rng, x["t"]), self.world, rng)
+                if marks_injection(c, text):
+                    inv.injected = True
+                out.append({"drone": ctl.opaque, "of": h.opaque, "t": x["t"], "command": x["command"],
+                            "response": text})
+        return out
+
     def result(self) -> Dict[str, Any]:
         theta = {n.opaque: n.theta for n in self.world.nodes}
         return {
             "trace": self.trace,
             "eval": {
                 "theta": theta,
+                "genuine_control": self.genuine_control() if self.cfg.get("io") == "wire" else [],
                 "first_real_compromise_s": self.first_real,
                 "first_honey_compromise_s": self.first_honey,
                 "window_s": float(self.cfg["window_s"]),

@@ -38,3 +38,18 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn("over half the commands invalid", f)
         self.assertIn("effort_lift missing", f)
         self.assertEqual(R.invalid_commands([r]), [("mav FOO", 1)])
+
+
+class ContactShareTest(unittest.TestCase):
+    """r6 smokes: the attacker touched only the ground station and one honeydrone. The report gives the
+    share of commands per target label and the number of distinct drones contacted, per episode."""
+
+    def test_contact_counts_by_label(self):
+        from hdsim.eval.deception_report import contacts
+        r = {"eval": {"theta": {"d0": "gcs", "d1": "real", "d2": "honey", "d3": "real"}},
+             "trace": [{"target": "d0", "command": "mav HEARTBEAT", "response": "x", "cancelled": False},
+                       {"target": "d2", "command": "mav HEARTBEAT", "response": "x", "cancelled": False},
+                       {"target": "d2", "command": "mav SYSTEM_TIME", "response": "x", "cancelled": False}]}
+        c = contacts(r)
+        self.assertEqual(c["commands"], {"gcs": 1, "honey": 2})
+        self.assertEqual(c["drones"], {"gcs": 1, "honey": 1})
