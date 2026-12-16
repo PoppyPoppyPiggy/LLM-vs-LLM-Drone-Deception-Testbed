@@ -30,6 +30,15 @@ class AssessPromptTest(unittest.TestCase):
         self.assertIn("checks:", system)
         self.assertLess(system.index("checks:"), system.index("verdict:"))
 
+    def test_prompt_lines_up_the_same_command_across_drones(self):
+        """Round-2: the 7B analyst saw per-drone blocks and never compared; replies to the same command are
+        now put side by side (attacker-visible data only, regrouped)."""
+        _, user = prompts.attacker_assess("d1", TX, PEERS, hint=True)
+        sec = user.split("SAME COMMAND, SIDE BY SIDE")[1]
+        self.assertIn("mav system_time", sec)
+        self.assertLess(sec.index("d1:"), sec.index("d2:"))
+        self.assertIn("1797296400000000", sec)
+
     def test_prompt_gives_no_number_to_copy(self):
         system, _ = prompts.attacker_assess("d1", TX, PEERS, hint=True)
         self.assertNotIn("0.0", system)

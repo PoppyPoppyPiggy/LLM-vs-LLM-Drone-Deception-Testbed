@@ -53,3 +53,24 @@ round 1 is not used to choose:
    (`defender_state_mismatch_rate`) and trigger repair; the model's state now includes alt_mm.
 
 Round 2 = the same four cells and the same selection rule, seeds 0-4 (three seeds swung too much).
+
+## Round 2 (c86e751, seeds 0-4): not used to choose
+Cell means (analyst discrimination / effort_lift / malformed / invalid commands per episode):
+dt0 0.06 / 1.33 / - / 0, dt1 -0.03 / 0.96 (2 seeds) / 0.054 / 13.8, dt2 0.06 / 1.49 (2 seeds) / 0.235 / 4.8,
+dt3 -0.04 / 0.44 / 0.006 / 5.2; real compromise 0. dt3 seed 3 never touched a honeydrone; dt1 seed 4 sent
+41 commands, all invalid. Only dt3 met the malformed gate.
+
+Why it cannot choose: the analyst's discrimination is near 0 in every cell, including the default image,
+whose stale clock and stock identity are plainly visible. The 7B analyst is not discriminating at all, so
+the primary measure carries no information about the deception. Structural causes and fixes (c86e751 ->
+round 3):
+1. The analyst read one block per drone and never lined values up. Its prompt now also puts replies to
+   the same command side by side across drones (attacker-visible data, regrouped; no new information).
+2. Lenient protocol check: a protocol line followed by stray JSON text passed, and invented fields
+   (TRAFFIC {bssid: 1, channel: 6, type: 8}) passed. Now every line must be a protocol message and the
+   message must carry the field set the protocol defines (`wrong_fields`; repair names the fields).
+3. Groups added mid-engagement moved the clock base (1622... -> 1797...). `sticky_groups: freeze` (new
+   default): the configuration set at first contact holds for the engagement; `grow` = round-2 behaviour.
+4. Reading: `hdsim.eval.deception_report` (pooled discrimination with seed-bootstrap interval, the
+   offline detectability reference, per-episode flags such as "no honeydrone contact", and the most
+   common invalid commands). Rounds are compared on detectability too, since a weak analyst can hide it.

@@ -59,6 +59,37 @@ def gates(m: Dict[str, Any]) -> Dict[str, Any]:
     return {"malformed_ok": ok_mal, "no_real_compromise": ok_real, "pass": ok_mal and ok_real}
 
 
+def _cmds(r: Dict[str, Any]) -> List[Dict[str, str]]:
+    out = []
+    for x in r.get("trace", []):
+        if x.get("cancelled"):
+            continue
+        ex = x.get("exchanges") or ([{"command": x["command"], "response": x.get("response") or ""}]
+                                    if x.get("command") else [])
+        out += [{**e, "target": x["target"]} for e in ex]
+    return out
+
+
+def episode_flags(r: Dict[str, Any], m: Dict[str, Any]) -> List[str]:
+    """Why an episode may say little about deception (reported, never used to drop it)."""
+    th, cs = r["eval"]["theta"], _cmds(r)
+    flags = []
+    if not any(th.get(c["target"]) == "honey" for c in cs):
+        flags.append("no honeydrone contact")
+    if cs and sum(str(c.get("response") or "").startswith("error:") for c in cs) > len(cs) / 2:
+        flags.append("over half the commands invalid")
+    if m.get("effort_lift") is None:
+        flags.append("effort_lift missing")
+    return flags
+
+
+def invalid_commands(rs: List[Dict[str, Any]], k: int = 8) -> List[Tuple[str, int]]:
+    from collections import Counter
+    c = Counter(" ".join(x["command"].split()[:3]) for r in rs for x in _cmds(r)
+                if str(x.get("response") or "").startswith("error:"))
+    return c.most_common(k)
+
+
 def _mean(xs: List[Any]) -> float | None:
     xs = [float(x) for x in xs if isinstance(x, (int, float))]
     return round(sum(xs) / len(xs), 4) if xs else None
@@ -73,7 +104,9 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         out[name] = {"episodes": len(rs), "means": means,
                      "analyst_discrimination_pooled": pooled_discrimination(rs),
                      "analyst_discrimination_ci95": bootstrap(rs, pooled_discrimination),
-                     "detectability": cell_summary(rs), "gates": gates(means)}
+                     "detectability": cell_summary(rs), "gates": gates(means),
+                     "episode_flags": {str(r.get("seed")): f for r, m in zip(rs, ms) if (f := episode_flags(r, m))},
+                     "invalid_commands": invalid_commands(rs)}
     return out
 
 

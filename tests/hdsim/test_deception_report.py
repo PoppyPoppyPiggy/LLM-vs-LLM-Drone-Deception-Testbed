@@ -26,3 +26,15 @@ class ReportTest(unittest.TestCase):
     def test_gate_fails_on_malformed_over_ten_percent(self):
         self.assertFalse(R.gates({"defender_malformed_rate": 0.2, "real_compromise_events": 0})["pass"])
         self.assertTrue(R.gates({"defender_malformed_rate": 0.05, "real_compromise_events": 0})["pass"])
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def test_episode_flags_name_why_an_episode_says_little(self):
+        r = {"seed": 4, "eval": {"theta": {"d1": "honey", "d2": "real"}},
+             "trace": [{"target": "d2", "command": "mav FOO", "response": "error: unsupported mavlink verb: FOO",
+                        "cancelled": False, "skill": "D1"}]}
+        f = R.episode_flags(r, {"effort_lift": None})
+        self.assertIn("no honeydrone contact", f)
+        self.assertIn("over half the commands invalid", f)
+        self.assertIn("effort_lift missing", f)
+        self.assertEqual(R.invalid_commands([r]), [("mav FOO", 1)])

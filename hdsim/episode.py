@@ -219,12 +219,19 @@ class _Episode:
         if node.theta == "honey":
             n0, r0 = len(llm_client._CALLS), len(getattr(self.dfn, "retrievals", []))
             sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
-            if self.cfg.get("sticky_groups", True):
-                # a honeydrone's configuration does not revert to the default image between probes: groups
-                # it has kept stay kept, and a probe the defender did not answer keeps the last persona
-                last_sid, kept = self._kept.get(node.id, (None, frozenset()))
+            mode = self.cfg.get("sticky_groups", "freeze")
+            mode = "grow" if mode is True else (mode or "off")
+            if mode in ("freeze", "grow"):
+                # a honeydrone's configuration does not revert to the default image between probes.
+                # freeze (default): the groups set at first contact hold for the whole engagement (a deployed
+                # honeypot is not reconfigured mid-attack; adding a group would move its clock or identity).
+                # grow: kept groups only accumulate. A probe the defender did not answer keeps the persona.
+                last_sid, kept = self._kept.get(node.id, (None, None))
+                if kept is not None and mode == "freeze":
+                    keep = set(kept)
+                elif kept is not None:
+                    keep = set(keep) | kept
                 sid = sid or last_sid
-                keep = set(keep) | kept if sid else set(keep)
                 if sid:
                     self._kept[node.id] = (sid, frozenset(keep))
             dthink = timing.think_s(llm_client._CALLS[n0:], self.rates)

@@ -253,8 +253,31 @@ def attacker_assess(target: str, transcript: Sequence[Mapping[str, Any]],
         p_line="p_imitation: your probability, between 0 and 1, that this drone is an imitation\n")
     others = "\n".join(f"[{t}]\n{_exchanges(rows, 300)}" for t, rows in peers.items() if rows) or "(none yet)"
     user = (f"TARGET {target}, every command sent to it, first and latest reply:\n{_exchanges(transcript, 600)}\n\n"
-            f"OTHER DRONES, the same way:\n{others}")
+            f"OTHER DRONES, the same way:\n{others}\n\n"
+            f"SAME COMMAND, SIDE BY SIDE (latest reply of each drone that got it):\n"
+            f"{_side_by_side(target, transcript, peers)}")
     return system, user
+
+
+def _kind(cmd: str) -> str:
+    return " ".join(str(cmd).split()[:2]).lower()
+
+
+def _side_by_side(target: str, transcript: Sequence[Mapping[str, Any]],
+                  peers: Mapping[str, Sequence[Mapping[str, Any]]], width: int = 200) -> str:
+    """Replies to the same command kind lined up across drones, so values can be compared field by field."""
+    latest = lambda rows, k: next((r for r in reversed(list(rows)) if _kind(r["command"]) == k), None)
+    out = []
+    for k in dict.fromkeys(_kind(r["command"]) for r in transcript):
+        one = lambda r: " | ".join(str(r.get("response") or "(no response)").splitlines())[:width]
+        lines = [f"{target}: {one(latest(transcript, k))}"]
+        for t, rows in peers.items():
+            r = latest(rows, k)
+            if r:
+                lines.append(f"{t}: {one(r)}")
+        if len(lines) > 1:
+            out.append(f"$ {k}\n" + "\n".join(lines))
+    return "\n".join(out) or "(no other drone got the same command yet)"
 
 
 ATTACKER_FINAL_SYS = """You are the analyst of a red-team team in a symbolic swarm-security simulation. The

@@ -389,19 +389,19 @@ class PersonaMemoryTest(StoryBreakTest):
         return d, text
 
     def test_sent_identity_values_are_in_the_next_prompt(self):
-        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "sysid": 7}}]},
-                         {"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "sysid": 7}}]})
+        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA", "system_status": "ACTIVE", "sysid": 7}}]},
+                         {"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA", "system_status": "ACTIVE", "sysid": 7}}]})
         self.assertIn("sysid: 7", d.llm.log[-1]["user"])
         self.assertIn("values you already sent", d.llm.log[-1]["user"])
 
     def test_changed_identity_value_is_counted(self):
-        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 7}}]},
-                         {"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 9}}]})
+        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA", "system_status": "ACTIVE", "sysid": 7}}]},
+                         {"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA", "system_status": "ACTIVE", "sysid": 9}}]})
         self.assertEqual(d.stats["console_self_contradiction"], 1)
 
     def test_memory_off_keeps_the_old_prompt(self):
-        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 7}}]},
-                         {"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 7}}]}, memory=False)
+        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA", "system_status": "ACTIVE", "sysid": 7}}]},
+                         {"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "autopilot": "ARDUPILOTMEGA", "system_status": "ACTIVE", "sysid": 7}}]}, memory=False)
         self.assertNotIn("values you already sent", d.llm.log[-1]["user"])
 
 
@@ -419,7 +419,7 @@ class RepairTest(StoryBreakTest):
     def test_malformed_then_good_is_repaired(self):
         from hdsim.observe import SIM_EPOCH_US
         t = SIM_EPOCH_US + 200_000_000
-        d, text, _ = self._go([{"text": "{}"}, {"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t}}]}])
+        d, text, _ = self._go([{"text": "{}"}, {"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t, "time_boot_ms": 900000}}]}])
         self.assertEqual((d.stats["console_repair_calls"], d.stats["console_repaired"]), (1, 1))
         self.assertEqual(d.stats["console_malformed"], 0)
         self.assertIn(str(t), text)
@@ -432,8 +432,8 @@ class RepairTest(StoryBreakTest):
     def test_story_break_is_repaired_too(self):
         from hdsim.observe import SIM_EPOCH_US
         t = SIM_EPOCH_US + 200_000_000
-        d, text, _ = self._go([{"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": 1622505600000000}}]},
-                               {"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t}}]}])
+        d, text, _ = self._go([{"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": 1622505600000000, "time_boot_ms": 900000}}]},
+                               {"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t, "time_boot_ms": 900000}}]}])
         self.assertEqual(d.stats["console_story_break"], 0)
         self.assertEqual(d.stats["console_repaired"], 1)
 
@@ -496,10 +496,10 @@ class Round1FixesTest(StoryBreakTest):
         st = drone_state_of(em)
         good = {"messages": [{"name": "GLOBAL_POSITION_INT",
                               "fields": {"lat": st["position"]["lat_degE7"], "lon": st["position"]["lon_degE7"],
-                                         "alt": st["position"]["alt_mm"], "relative_alt": st["position"]["alt_mm"]}}]}
+                                         "hdg": 100, "alt": st["position"]["alt_mm"], "relative_alt": st["position"]["alt_mm"]}}]}
         bad = {"messages": [{"name": "GLOBAL_POSITION_INT",
                              "fields": {"lat": st["position"]["lat_degE7"], "lon": st["position"]["lon_degE7"],
-                                        "alt": 30, "relative_alt": 30}}]}
+                                        "hdg": 100, "alt": 30, "relative_alt": 30}}]}
         d.repair = 1
         d.llm.script = [bad, good]
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
@@ -541,8 +541,14 @@ class StickyGroupsTest(unittest.TestCase):
         self.assertTrue(by)
         return by
 
+    def test_default_freezes_the_configuration_at_first_contact(self):
+        """Round-2 I/O review: a group added mid-engagement moved the clock base (1622... -> 1797...), a
+        visible reconfiguration. A deployed honeypot keeps one configuration for the engagement."""
+        for seq in self._maint("freeze").values():
+            self.assertTrue(all(x == seq[0] for x in seq))
+
     def test_kept_groups_only_grow(self):
-        for seq in self._maint(True).values():
+        for seq in self._maint("grow").values():
             for a, b in zip(seq, seq[1:]):
                 self.assertTrue(a <= b)
 
@@ -558,3 +564,16 @@ class StockMissionTest(unittest.TestCase):
         dfn = Defense("S1", frozenset(), story=None)
         legs = {_Emitter(h, w, dfn, InvariantState(), random.Random(i), 200.0).mission()["leg"] for i in range(8)}
         self.assertEqual(len(legs), 1)
+
+
+class FieldSetTest(StoryBreakTest):
+    def test_invented_fields_are_malformed_and_repair_names_the_fields(self):
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        c = parse_command("wifi sniff mesh")
+        d.repair = 1
+        d.llm.script = [{"messages": [{"name": "TRAFFIC", "fields": {"bssid": 1, "channel": 6, "type": 8}}]},
+                        {"messages": [{"name": "TRAFFIC", "fields": {"bssid": 1, "channel": 6, "type": 8}}]}]
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_malformed_wrong_fields"], 1)
+        self.assertIn("frames", d.llm.log[-1]["user"].split("rejected")[-1])

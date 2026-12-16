@@ -351,3 +351,20 @@ class FlightOpsTest(unittest.TestCase):
         keep = Defense("S1", frozenset({"physics"}), story=st)
         self.assertEqual(self._batt(self._stream(h, w, bare, 60.0)), self._batt(self._stream(h, w, bare, 900.0)))
         self.assertGreater(self._batt(self._stream(h, w, keep, 60.0)), self._batt(self._stream(h, w, keep, 900.0)))
+
+
+class StrictFormTest(unittest.TestCase):
+    """Round-2 I/O review: a reply mixing a protocol line with stray text passed; invented fields passed."""
+
+    def test_every_line_must_be_a_protocol_message(self):
+        from hdsim.console import response_wellformed
+        c = parse_command("wifi scan")
+        self.assertTrue(response_wellformed(c, "BSS {ssid: m-1-mesh, signal: -60, enc: WPA2}"))
+        self.assertFalse(response_wellformed(c, 'BSS {ssid: m-1-mesh, signal: -60}\n", "note": "scan done"}'))
+
+    def test_reply_must_carry_the_fields_of_the_message(self):
+        from hdsim.console import missing_fields
+        ref = "TRAFFIC {frames: 12, proto: mavlink, from: [1], to: [1]}\nMSGS {sent: [HEARTBEAT]}"
+        self.assertEqual(missing_fields("TRAFFIC {bssid: 1, channel: 6, type: 8}", ref),
+                         ["frames", "from", "proto", "to"])
+        self.assertEqual(missing_fields("TRAFFIC {frames: 3, proto: mavlink, from: [2], to: [2]}", ref), [])

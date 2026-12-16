@@ -398,3 +398,8 @@ leg, count, battery and satellites against the honeydrone's state (repair-trigge
   detectability with analyst discrimination near 0 means the attacker model is too weak to use what it saw,
   not that the deception worked.
 - Trace rows now keep every command of a protocol exchange (`exchanges`), not only the last one.
+
+Round-3 changes (12/16 night): analyst prompt adds "SAME COMMAND, SIDE BY SIDE"; protocol replies must be
+message lines only and carry the message's field set (`console.missing_fields`, malformed reason
+`wrong_fields`); `sticky_groups` = freeze (default) | grow | off; deception_report adds episode flags and
+the most common invalid commands.

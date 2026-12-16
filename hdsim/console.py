@@ -330,8 +330,43 @@ def response_wellformed(c: Command, text: str) -> bool:
     pat = _EXPECT.get(c.verb)
     if pat is None:
         return False
+    if c.surface in ("mavlink", "radio") and not all(_MSG_LINE.match(ln) for ln in lines):
+        return False                                    # stray text next to a message is not on the wire
     rx = re.compile(pat)
     return any(rx.match(ln) for ln in lines)
+
+
+_MSG_LINE = re.compile(r"^([A-Z][A-Z0-9_]+) ?\{.*\}$")
+
+
+def _fields_of(line: str) -> List[str]:
+    body = line[line.find("{") + 1:line.rfind("}")]
+    out, depth, cur = [], 0, ""
+    for ch in body:                                     # top-level keys only (lists may hold commas)
+        if ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [x.split(":", 1)[0].strip() for x in out if ":" in x]
+
+
+def missing_fields(text: str, reference: str) -> List[str]:
+    """Fields the protocol message carries (as the emulator sends it) that the written reply's message of the
+    same name leaves out; a MAVLink message has a fixed field set, so missing or renamed fields give it away."""
+    want: Dict[str, set] = {}
+    for ln in (reference or "").splitlines():
+        if _MSG_LINE.match(ln.strip()):
+            want.setdefault(_MSG_LINE.match(ln.strip()).group(1), set()).update(_fields_of(ln))
+    for ln in (text or "").splitlines():
+        m = _MSG_LINE.match(ln.strip())
+        if m and m.group(1) in want:
+            return sorted(want[m.group(1)] - set(_fields_of(ln)))
+    return []
 
 
 CLOCK_TOL_US = 5_000_000          # a written reply may round the clock, but not by more than 5 s

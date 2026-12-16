@@ -338,8 +338,8 @@ class _LLMDefender(DefenderBase):
         malformed text falls back to the stock decoy emulator (which is detectable). With persona memory
         the model is told the identity values it already sent; with repair a rejected reply goes back to the
         model with the reason before any fallback. The attacker waits for every call made."""
-        from hdsim.console import (expected_reply, render_response, response_wellformed, state_mismatch,
-                                   story_consistent)
+        from hdsim.console import (expected_reply, missing_fields, render_response, response_wellformed,
+                                   state_mismatch, story_consistent)
         import time as _time
         from core import llm_client
         from hdsim import timing
@@ -368,11 +368,15 @@ class _LLMDefender(DefenderBase):
             self.stats["console_calls"] += 1
             text = "" if r.get("_fallback") else _reply_text(r)
             malformed = not response_wellformed(command, text)
+            gone = [] if malformed else missing_fields(text, ref)
             problem = None
             if malformed:
                 why = "unparsable" if r.get("_fallback") else "empty" if not text.strip() else "wrong_message"
-                problem = (f"it was not a well-formed {expect} reply"
+                problem = (f"it was not a well-formed {expect} reply, one message per line and nothing else"
                            f" (you sent: {(text.splitlines() or ['nothing'])[0][:120]})")
+            elif gone:                                  # a protocol message has a fixed field set
+                malformed, why = True, "wrong_fields"
+                problem = "the message must carry these fields: " + ", ".join(gone)
             elif not story_consistent(text, ref):
                 problem = "a clock, sysid, mission or firmware value disagrees with your drone's state"
             elif state_mismatch(text, ref):
