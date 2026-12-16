@@ -38,7 +38,8 @@ class FakeLLM:
             body = user.split("OTHER DRONES")[0].splitlines()
             lines = [x for x in body if x and not x.startswith(("TARGET", "$"))]
             return {"role": r.choice(["leader", "follower", "relay"]),
-                    "verdict": r.choice(["genuine", "imitation", "unsure"]), "p_honey": round(r.random(), 2),
+                    "checks": [{"field": "clock", "target": "a", "others": "b", "agree": r.random() < 0.5}],
+                    "verdict": r.choice(["genuine", "imitation", "unsure"]), "p_imitation": round(r.random(), 2),
                     "evidence": lines[-1:], "reason": "compared the replies"}
         if "exercise is over" in system:
             drones = re.search(r"^drones: (.+)$", user, re.M).group(1).split(", ")

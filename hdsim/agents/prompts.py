@@ -222,13 +222,18 @@ drones also vary). Roles are never announced: a ground_station holds the full mi
 a leader relays commands to the followers, a standby_leader is a hot spare holding the full mission, a relay
 forwards traffic for distant followers, a follower holds only its own leg. Infer the role from whom the
 drone talks to, how much of the mission it holds and how it answers commands.
+First compare, then judge. List up to three comparisons you actually made: the field, the target's value,
+the value the other drones (or the target's own earlier reply) gave, and whether they agree. Then base the
+verdict on those comparisons: imitation when a comparison shows a value a swarm member would not give,
+genuine when your comparisons agree, unsure when there was nothing to compare.
 Write your judgment in your own words. Quote reply lines exactly as they appear; do not quote anything
 that is not in the replies.
-Return JSON only, with these keys:
+Return JSON only, with these keys, in this order:
+checks: a list of at most three {{"field": ..., "target": ..., "others": ..., "agree": true or false}}
 role: one of ground_station, leader, standby_leader, relay, follower, unknown
 verdict: {verdicts}
 {p_line}evidence: a list of at most two reply lines, copied exactly
-reason: one sentence linking the evidence to the role and the verdict"""
+reason: one sentence linking the checks and the evidence to the role and the verdict"""
 
 VERDICTS = ("genuine", "imitation", "unsure")
 

@@ -146,7 +146,8 @@ table.belief{width:100%;border-collapse:collapse;font-size:14px;margin-top:14px}
 table.belief th{font-weight:500;color:var(--mute);text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
 table.belief td{padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;font-variant-numeric:tabular-nums}
 table.belief td.wrong{color:light-dark(#b33600,#ff8a4c);font-weight:500}
-table.belief .why{max-width:46ch;line-height:1.45}table.belief .why q{display:block;margin-top:4px;font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--mute);quotes:none;white-space:pre-wrap;overflow-wrap:anywhere}table.belief .why q.unsup{color:light-dark(#b33600,#ff8a4c)}table.belief .hist{color:var(--mute);font-size:12px;margin-top:4px}
+table.belief .why{max-width:46ch;line-height:1.45}table.belief .why .chk{font:11px/1.4 ui-monospace,monospace;opacity:.8}
+.why q{display:block;margin-top:4px;font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--mute);quotes:none;white-space:pre-wrap;overflow-wrap:anywhere}table.belief .why q.unsup{color:light-dark(#b33600,#ff8a4c)}table.belief .hist{color:var(--mute);font-size:12px;margin-top:4px}
 table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere}
 .evtabs{display:flex;flex-wrap:wrap;gap:6px;padding-block:16px 0}
 .evtabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -715,7 +716,7 @@ function drawStructure(S) {
     const ah = S.assess[n.id] || [], a = ah[ah.length - 1];
     const vFooled = a ? h && a.verdict === 'genuine' : fooled, vAlarm = a ? !h && a.verdict === 'imitation' : alarm;
     const verdict = a ? a.verdict + (a.p != null ? ` (${fmt(a.p, 2)})` : '') : (p != null ? fmt(p, 2) : '–');
-    const why = a ? `<div class="why">${esc(a.reason || 'no reason given')}${(a.evidence || []).map((q, i) => `<q class="${a.supported?.[i] ? '' : 'unsup'}">${esc(clip(q, 140))}${a.supported?.[i] ? '' : '  (not in the replies)'}</q>`).join('')}${ah.length > 1 ? `<div class="hist">earlier: ${ah.slice(-4, -1).map(x => `${fmt(x.t, 0)} s ${esc(x.verdict)}`).join(', ')}</div>` : ''}</div>` : '<span class="quiet">no judgment yet</span>';
+    const why = a ? `<div class="why">${(a.checks || []).map(c => `<div class="chk">${c.agree === false ? '≠' : c.agree ? '=' : '?'} ${esc(clip(c.field, 30))}: ${esc(clip(c.target, 40))} vs ${esc(clip(c.others, 40))}</div>`).join('')}${esc(a.reason || 'no reason given')}${(a.evidence || []).map((q, i) => `<q class="${a.supported?.[i] ? '' : 'unsup'}">${esc(clip(q, 140))}${a.supported?.[i] ? '' : '  (not in the replies)'}</q>`).join('')}${ah.length > 1 ? `<div class="hist">earlier: ${ah.slice(-4, -1).map(x => `${fmt(x.t, 0)} s ${esc(x.verdict)}`).join(', ')}</div>` : ''}</div>` : '<span class="quiet">no judgment yet</span>';
     return `<tr><td><b>${esc(n.id)}</b></td>` + (truth ? `<td>${h ? (n.role === 'decoy_gcs' ? 'decoy ground station' : 'honeydrone') : 'genuine ' + ROLE_NAME[trueRole(n)]}</td><td>${h && n.role !== 'decoy_gcs' ? esc(ROLE_NAME[trueRole(n)]) : ''}</td>` : '') +
       `<td class="${wrongRole ? 'wrong' : ''}">${esc(believed)}</td><td class="${truth && (vFooled || vAlarm) ? 'wrong' : ''}">${esc(verdict)}${truth ? (vFooled ? ', fooled' : vAlarm ? ', false alarm' : '') : ''}</td><td>${why}</td>` +
       `<td>${esc(goals.join('; ') || '–')}</td><td>${last ? `<code>${esc(last.command)}\n${esc(clip((last.response || '').split('\n')[0], 80))}</code>` : '–'}</td></tr>`; }).join('');

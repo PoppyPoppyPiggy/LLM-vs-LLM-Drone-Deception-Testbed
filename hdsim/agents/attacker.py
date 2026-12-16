@@ -71,6 +71,17 @@ def _prob(x: Any) -> Optional[float]:
     return v if 0.0 <= v <= 1.0 else None
 
 
+def _check(c: Any) -> Optional[Dict[str, Any]]:
+    """One comparison the analyst says it made; agree is None when the model gave no clear yes/no."""
+    if not isinstance(c, dict) or not str(c.get("field") or "").strip():
+        return None
+    a = c.get("agree")
+    a = {"true": True, "false": False, "yes": True, "no": False}.get(str(a).strip().lower()) \
+        if not isinstance(a, bool) else a
+    return {"field": str(c["field"]).strip()[:60], "target": str(c.get("target", ""))[:80],
+            "others": str(c.get("others", ""))[:80], "agree": a}
+
+
 class AttackerBase:
     wake_kinds = frozenset({"start", "fact", "worker_done", "p_shift"})
     role_beliefs = False      # LLM attackers state role findings; goals then need a believed role
@@ -297,10 +308,15 @@ class _LLMMixin:
         self.stats["assess_evidence_total"] += len(ev)
         self.stats["assess_evidence_unsupported"] += supported.count(False)
         bb.believe(target, now, r.get("role"))
-        p = _prob(r.get("p_honey"))
+        p = _prob(r.get("p_imitation", r.get("p_honey")))
         if p is not None:
             bb.judge(target, now, p)
+        checks = [_check(c) for c in (r.get("checks") if isinstance(r.get("checks"), list) else [])][:3]
+        checks = [c for c in checks if c]
+        self.stats["assess_checks_total"] += len(checks)
+        self.stats["assess_checks_differ"] += sum(c["agree"] is False for c in checks)
         x = {"t": now, "role": bb.believed_role(target) or "unknown", "verdict": verdict, "p": p,
+             "checks": checks,
              "reason": str(r.get("reason") or "").strip()[:300], "evidence": ev, "supported": supported}
         bb.assessments.setdefault(target, []).append(x)
         live.emit("assessment", target=target, **{k: v for k, v in x.items() if k != "t"})

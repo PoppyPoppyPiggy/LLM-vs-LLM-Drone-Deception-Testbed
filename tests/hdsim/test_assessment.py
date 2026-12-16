@@ -25,6 +25,11 @@ class AssessPromptTest(unittest.TestCase):
         self.assertIn("1797296400000000", user)                          # a peer's reply to compare against
         self.assertIn("ANALYST", system)
 
+    def test_prompt_asks_for_comparisons_before_the_verdict(self):
+        system, _ = prompts.attacker_assess("d1", TX, PEERS, hint=True)
+        self.assertIn("checks:", system)
+        self.assertLess(system.index("checks:"), system.index("verdict:"))
+
     def test_prompt_gives_no_number_to_copy(self):
         system, _ = prompts.attacker_assess("d1", TX, PEERS, hint=True)
         self.assertNotIn("0.0", system)
@@ -54,6 +59,20 @@ class AssessRecordTest(unittest.TestCase):
         self.assertEqual(bb.believed_role("d1"), "leader")
         self.assertEqual(bb.latest_p("d1"), 0.7)
         self.assertEqual(a.stats["assess_calls"], 1)
+
+    def test_reads_p_imitation_the_key_the_prompt_asks_for(self):
+        _, bb = self._run({"role": "leader", "verdict": "imitation", "p_imitation": 0.8,
+                           "checks": [], "evidence": [], "reason": "r"})
+        self.assertEqual(bb.latest_p("d1"), 0.8)
+
+    def test_records_the_comparisons_made_before_the_verdict(self):
+        a, bb = self._run({"checks": [{"field": "time_unix_usec", "target": "1622505600000000",
+                                       "others": "1797296400000000", "agree": False},
+                                      {"field": "proto", "target": "mavlink", "others": "mavlink", "agree": True}],
+                           "role": "leader", "verdict": "imitation", "evidence": [], "reason": "r"})
+        x = bb.assessments["d1"][-1]
+        self.assertEqual([c["field"] for c in x["checks"]], ["time_unix_usec", "proto"])
+        self.assertEqual((a.stats["assess_checks_total"], a.stats["assess_checks_differ"]), (2, 1))
 
     def test_invented_quote_is_flagged(self):
         a, bb = self._run({"role": "follower", "verdict": "genuine", "p_honey": 0.2,
@@ -117,6 +136,21 @@ class AssessEpisodeTest(unittest.TestCase):
                               "d2": [{"verdict": "unsure"}], "d3": [{"verdict": "imitation"}]}}
         self.assertEqual(_verdict_share(ev, "honey", "genuine"), 0.5)
         self.assertEqual(_verdict_share(ev, "real", "imitation"), 1.0)
+
+    def test_discrimination_is_zero_when_every_drone_gets_the_same_verdict(self):
+        from hdsim.eval.metrics import assessment_metrics
+        ev = {"theta": {"d0": "gcs", "d1": "honey", "d2": "real"}, "attacker_stats": {}, "think": {},
+              "assessments": {t: [{"verdict": "genuine"}] for t in ("d0", "d1", "d2")}}
+        m = assessment_metrics({"eval": ev})
+        self.assertEqual(m["assess_discrimination"], 0.0)
+        self.assertEqual(m["assess_real_called_genuine"], 1.0)
+        self.assertEqual(m["assess_honey_called_imitation"], 0.0)
+
+    def test_discrimination_is_one_when_verdicts_separate_perfectly(self):
+        from hdsim.eval.metrics import assessment_metrics
+        ev = {"theta": {"d1": "honey", "d2": "real"}, "attacker_stats": {}, "think": {},
+              "assessments": {"d1": [{"verdict": "imitation"}], "d2": [{"verdict": "genuine"}]}}
+        self.assertEqual(assessment_metrics({"eval": ev})["assess_discrimination"], 1.0)
 
 
 if __name__ == "__main__":

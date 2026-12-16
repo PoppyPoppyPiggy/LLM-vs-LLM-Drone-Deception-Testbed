@@ -218,6 +218,15 @@ planning call.
   `think.analyst`; it runs beside the workers and is not added to their action time.
 - Dashboard: the belief table shows the latest verdict, the reason in the attacker's words, the quoted
   lines (flagged if not in the replies) and the earlier verdicts.
+- 12/16, after three live 7B runs in which the analyst called every drone (ground station, genuine and
+  honeydrones alike) "genuine": (1) the code read `p_honey` while the prompt asked for `p_imitation`, so
+  every probability was lost; it now reads `p_imitation` (old key still accepted). (2) The analyst must
+  first list up to three comparisons it made (`checks`: field, target value, other value, agree) and base
+  the verdict on them. The prompt names no field to check and no answer. (3) New metrics:
+  `assess_honey_called_imitation`, `assess_real_called_genuine`, `assess_discrimination` (honeydrones
+  called imitation minus genuine drones called imitation, Youden's J on the latest verdict; 0 = no
+  separation, which is what the three runs gave) and `assess_checks_differ_rate`. Misbelief results
+  are only read when discrimination is reported next to them. The dashboard shows each check.
 
 ## Honeydrone reply format and wait (after the 12/16 live runs)
 

@@ -182,7 +182,19 @@ def assessment_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
             # stated in words: share of judged honeydrones whose latest verdict is "genuine", and of judged
             # genuine drones whose latest verdict is "imitation"
             "assess_honey_called_genuine": _verdict_share(ev, "honey", "genuine"),
-            "assess_real_called_imitation": _verdict_share(ev, "real", "imitation")}
+            "assess_real_called_imitation": _verdict_share(ev, "real", "imitation"),
+            "assess_honey_called_imitation": _verdict_share(ev, "honey", "imitation"),
+            "assess_real_called_genuine": _verdict_share(ev, "real", "genuine"),
+            # stated-verdict discrimination (Youden's J on the latest verdict): share of honeydrones called
+            # imitation minus share of genuine drones called imitation; 0 = the verdict does not separate them
+            "assess_discrimination": _diff(_verdict_share(ev, "honey", "imitation"),
+                                           _verdict_share(ev, "real", "imitation")),
+            "assess_checks_differ_rate": (ats.get("assess_checks_differ", 0) / ats["assess_checks_total"])
+            if ats.get("assess_checks_total") else None}
+
+
+def _diff(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    return None if a is None or b is None else a - b
 
 
 def _verdict_share(ev: Dict[str, Any], kind: str, verdict: str) -> Optional[float]:
