@@ -271,3 +271,13 @@ class VerdictBeliefTest(unittest.TestCase):
     def test_acted_on_uses_verdicts(self):
         from hdsim.eval.metrics import baseline_metrics
         self.assertIsNotNone(baseline_metrics(self._r())["misbelief_acted_on"])
+
+
+class EffortPopulationTest(unittest.TestCase):
+    def test_effort_lift_counts_actions_on_drones_only(self):
+        """Review M1: actions on the ground station sat in the denominator only."""
+        from hdsim.eval.metrics import baseline_metrics
+        ev = {"theta": {"d0": "gcs", "d1": "honey", "d2": "real"}, "window_s": 900}
+        tr = [{"target": "d0", "skill": "S", "t": 1}, {"target": "d1", "skill": "S", "t": 2},
+              {"target": "d2", "skill": "S", "t": 3}]
+        self.assertEqual(baseline_metrics({"eval": ev, "trace": tr})["effort_lift"], 1.0)

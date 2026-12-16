@@ -260,7 +260,8 @@ def attacker_assess(target: str, transcript: Sequence[Mapping[str, Any]],
 
 
 def _kind(cmd: str) -> str:
-    return " ".join(str(cmd).split()[:2]).lower()
+    """The whole command (memory's '   [t=..]' note cut off), so different parameters stay apart."""
+    return " ".join(str(cmd).split("   [")[0].split()).lower()
 
 
 def _side_by_side(target: str, transcript: Sequence[Mapping[str, Any]],

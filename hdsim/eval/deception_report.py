@@ -23,15 +23,16 @@ from hdsim.eval.detectability import cell_summary, consistency
 MAX_MALFORMED = 0.10
 KEYS = ("assess_discrimination", "effort_lift", "goal_capture", "defender_malformed_rate",
         "defender_state_mismatch_rate", "defender_self_contradiction_rate", "defender_repaired_rate",
-        "defender_invalid_commands", "real_compromise_events", "fallback_rate", "honey_reply_delay_ms",
+        "defender_invalid_commands", "defender_templated_rate", "real_compromise_events", "fallback_rate", "honey_reply_delay_ms",
         "tokens_total")
 
 
 def _latest(rs: List[Dict[str, Any]], kind: str) -> List[str]:
+    from hdsim.eval.metrics import _decisive
     out = []
     for r in rs:
         th, a = r["eval"]["theta"], r["eval"].get("assessments", {})
-        out += [h[-1]["verdict"] for t, h in a.items() if h and th.get(t) == kind]
+        out += [v for t, h in a.items() if th.get(t) == kind and (v := _decisive(h))]
     return out
 
 

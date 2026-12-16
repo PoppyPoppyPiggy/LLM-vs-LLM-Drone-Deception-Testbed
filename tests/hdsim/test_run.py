@@ -101,3 +101,16 @@ class DeceptionSpecTest(unittest.TestCase):
     def test_main_spec_offers_the_whole_catalog(self):
         import yaml
         self.assertEqual(yaml.safe_load(open("experiments/hd_main.yaml"))["defaults"]["rag_k"], 0)
+
+
+class ReuseTest(unittest.TestCase):
+    """Review C4: an existing trace was reused without checking which spec made it."""
+
+    def test_trace_from_another_spec_is_refused(self):
+        import json, tempfile
+        from pathlib import Path
+        p = Path(tempfile.mkdtemp()) / "s0.json"
+        p.write_text(json.dumps({"config_sha256": "old"}))
+        self.assertTrue(runner.reusable(p, "old"))
+        with self.assertRaises(RuntimeError):
+            runner.reusable(p, "new")

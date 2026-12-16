@@ -25,6 +25,7 @@ defaults:
   sticky_groups: freeze   # round 3: the configuration set at first contact holds for the engagement
   link_delay: true        # round 4: every reply has a link and processing delay (genuine replies were 0 s)
   reply_cache: false
+  fallback: persona       # round 4: a malformed reply is answered from the honeydrone's own configuration
   reasoning_time:
     mode: measured        # GPU compute Ollama reports per call; queueing behind the other side excluded
     prompt_tps: 2000

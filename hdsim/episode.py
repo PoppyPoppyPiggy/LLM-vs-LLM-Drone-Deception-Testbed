@@ -10,6 +10,7 @@ Ground truth (theta, profiles) is read here only to drive the world and is writt
 """
 from __future__ import annotations
 
+import random
 import itertools
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
@@ -117,6 +118,7 @@ class _Episode:
             defender.persona_memory = bool(self.cfg.get("persona_memory", False))
             defender.repair = int(self.cfg.get("repair", 0))
             defender.reply_cache = bool(self.cfg.get("reply_cache", False))
+            defender.fallback = str(self.cfg.get("fallback", "persona"))
         if hasattr(defender, "attach"):
             reals = [n for n in self.world.nodes if n.theta == "real"]
             defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),
@@ -219,22 +221,21 @@ class _Episode:
         latency = 0.0
         if node.theta == "honey":
             n0, r0 = len(llm_client._CALLS), len(getattr(self.dfn, "retrievals", []))
-            sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
             mode = self.cfg.get("sticky_groups", "freeze")
             mode = "grow" if mode is True else (mode or "off")
-            if mode in ("freeze", "grow"):
-                # a honeydrone's configuration does not revert to the default image between probes.
-                # freeze (default): the groups set at first contact hold for the whole engagement (a deployed
-                # honeypot is not reconfigured mid-attack; adding a group would move its clock or identity).
-                # grow: kept groups only accumulate. A probe the defender did not answer keeps the persona.
-                last_sid, kept = self._kept.get(node.id, (None, None))
-                if kept is not None and mode == "freeze":
-                    keep = set(kept)
-                elif kept is not None:
+            last_sid, kept = self._kept.get(node.id, (None, None))
+            if mode == "freeze" and kept is not None:
+                # freeze (default): the configuration set at first contact holds for the engagement; the
+                # defender is not asked again, so neither its card nor its time changes the reply
+                sid, keep = last_sid, set(kept)
+            else:
+                sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
+                if mode == "grow" and kept is not None:  # kept groups only accumulate
                     keep = set(keep) | kept
-                sid = sid or last_sid
-                if sid:
-                    self._kept[node.id] = (sid, frozenset(keep))
+                if mode in ("freeze", "grow"):          # a probe the defender left unanswered keeps the persona
+                    sid = sid or last_sid
+                    if sid:
+                        self._kept[node.id] = (sid, frozenset(keep))
             dthink = timing.think_s(llm_client._CALLS[n0:], self.rates)
             # a kept timing group answers from a pre-composed script, so the model's time is not exposed
             latency = 0.0 if "timing" in keep else dthink
@@ -283,18 +284,22 @@ class _Episode:
         for _ in range(int(self.cfg.get("max_commands", 3))):
             cmd_text, done = await self.atk.console_command(skill, node.opaque, self.bb.exchanges(node.opaque), now)
             c = parse_command(cmd_text)
-            em = _Emitter(node, self.world, defense, self.inv[node.id], self.k.rng, now)
+            # honeydrones draw from their own stream, so a cell's defender cannot shift the genuine drones'
+            # noise and acceptance draws: same seed, same genuine side in every cell (review M8)
+            rng = (self.__dict__.setdefault("_hrng", {}).setdefault(node.id, random.Random(f"honey:{self.seed}:{node.id}"))
+                   if node.theta == "honey" else self.k.rng)
+            em = _Emitter(node, self.world, defense, self.inv[node.id], rng, now)
             if node.theta == "honey" and defense is not None and defense.skill_id is not None:
-                text, lat = await self.dfn.write_response(node, c, defense, em, self.world, self.k.rng)
+                text, lat = await self.dfn.write_response(node, c, defense, em, self.world, rng)
             else:
-                text, lat = render_response(c, node, em, self.world, self.k.rng), 0.0
+                text, lat = render_response(c, node, em, self.world, rng), 0.0
             if self.cfg.get("link_delay", True):   # every reply crosses the link; a model's time comes on top
                 lat += em.link_delay_s()
             total_lat += lat
             if marks_injection(c, text):          # an accepted command changes what this drone reports next
                 self.inv[node.id].injected = True
             command, response = c.raw, text
-            hist.append({"command": c.raw, "response": text})
+            hist.append({"command": c.raw, "response": text, "t": round(em.t, 3)})
             self.bb.remember(node.opaque, c.raw, text, now)
             line = text.splitlines()[0] if text else "(no response)"
             wire = f"$ {c.raw} -> {line}"

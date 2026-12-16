@@ -248,10 +248,10 @@ def drone_state(em) -> Dict[str, Any]:
     These are values, not a formatted answer to the command."""
     from hdsim.console import ALT_MM, _to_degE7
     tr = em.track()
-    lat, lon = _to_degE7(*tr["pos"]) if tr.get("mode") != "ground" else (None, None)
+    lat, lon = _to_degE7(*tr["pos"])                    # a ground station reports its position too
     m = em.mission()
     return {"identity": em.identity(), "mission": {**m, "items_held": em.mission_items()},
-            "position": {"lat_degE7": lat, "lon_degE7": lon, "alt_mm": None if lat is None else ALT_MM,
+            "position": {"lat_degE7": lat, "lon_degE7": lon, "alt_mm": ALT_MM,
                          "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": em.peers(), "flight_ops": em.ops()}
@@ -333,14 +333,15 @@ class _LLMDefender(DefenderBase):
     persona_memory = False      # cfg persona_memory: keep the identity values already sent (HoneyGPT-style state)
     repair = 0                  # cfg repair: rejected replies go back to the model this many times
     reply_cache = False         # cfg reply_cache: a repeated static query gets the earlier reply (Galah-style)
+    fallback = "persona"        # cfg fallback: a malformed reply is answered from the persona (or "stock" image)
 
     async def write_response(self, node, command, defense, em, world, rng):
         """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
         malformed text falls back to the stock decoy emulator (which is detectable). With persona memory
         the model is told the identity values it already sent; with repair a rejected reply goes back to the
         model with the reason before any fallback. The attacker waits for every call made."""
-        from hdsim.console import (expected_reply, message_fields, missing_fields, render_response, response_wellformed,
-                                   state_mismatch, story_consistent)
+        from hdsim.console import (expected_reply, missing_fields, missing_messages, render_response,
+                                   response_wellformed, state_mismatch, story_consistent)
         import time as _time
         from core import llm_client
         from hdsim import timing
@@ -355,10 +356,7 @@ class _LLMDefender(DefenderBase):
             live.emit("reply", node=node.opaque, command=command.raw, cached=True, latency_s=0.0)
             return cache[key], 0.0
         story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
-        expect = expected_reply(command)
-        need = message_fields(ref)                      # the field set the check enforces, names only (no values)
-        if need:
-            expect += " with exactly these fields: " + "; ".join(f"{n} {{{', '.join(f)}}}" for n, f in need.items())
+        expect = expected_reply(command, ref)
         if self.console_prompt == "reference":          # ablation: the model sees a ready answer
             sys, user = prompts.defender_console(command.raw, story, sorted(defense.maintained), ref,
                                                  clock=em.clock())
@@ -376,14 +374,18 @@ class _LLMDefender(DefenderBase):
         while True:
             r = await self._call("console" if not tries else "console_repair", sys, user)
             self.stats["console_calls"] += 1
-            text = "" if r.get("_fallback") else _reply_text(r)
+            text = "" if r.get("_fallback") else _reply_text(r, ref if command.surface in ("mavlink", "radio") else None)
             malformed = not response_wellformed(command, text)
+            lost = [] if malformed or command.surface not in ("mavlink", "radio") else missing_messages(text, ref)
             gone = [] if malformed else missing_fields(text, ref)
             problem = None
             if malformed:
                 why = "unparsable" if r.get("_fallback") else "empty" if not text.strip() else "wrong_message"
                 problem = (f"it was not a well-formed {expect} reply, one message per line and nothing else"
                            f" (you sent: {(text.splitlines() or ['nothing'])[0][:120]})")
+            elif lost:                                  # the command produces these messages too
+                malformed, why = True, "missing_message"
+                problem = "the reply must also carry these messages: " + ", ".join(lost)
             elif gone:                                  # a protocol message has a fixed field set
                 malformed, why = True, "wrong_fields"
                 problem = "the message must carry these fields: " + ", ".join(gone)
@@ -417,10 +419,14 @@ class _LLMDefender(DefenderBase):
             # the protocol layer can only send something well formed: the stock decoy image answers, with
             # none of the swarm story, and the attacker still waited for the model
             self.stats["console_malformed"] += 1
-            from dataclasses import replace
-            from hdsim.observe import _Emitter
-            stock = _Emitter(node, world, replace(defense, maintained=frozenset()), em.inv, rng, em.t)
-            text = render_response(command, node, stock, world, rng)
+            self.stats["console_templated"] += 1        # what the attacker gets was not written by the model
+            if self.fallback == "stock":                # factor: the default image answers (identity flips)
+                from dataclasses import replace
+                from hdsim.observe import _Emitter
+                stock = _Emitter(node, world, replace(defense, maintained=frozenset()), em.inv, rng, em.t)
+                text = render_response(command, node, stock, world, rng)
+            else:                                       # default: the honeydrone's own configuration answers
+                text = ref
         else:
             if broke:                                   # contradicts its own clock, sysid, mission or firmware
                 self.stats["console_story_break"] += 1  # counted, and sent as written: the attacker sees it
@@ -442,7 +448,7 @@ class _LLMDefender(DefenderBase):
 
 # static queries a cache may answer; clock, position, traffic, mission state and commands change every time
 CACHEABLE = frozenset({"heartbeat", "autopilot_version_request", "param_request_read", "param_request_list",
-                       "scan", "uname", "cat", "id", "ls", "systemctl", "ros2"})
+                       "uname", "cat", "id", "ls", "systemctl", "ros2"})   # not scan: its signal varies
 
 IDENTITY_FIELDS = ("sysid", "compid", "type", "autopilot", "mission", "mission_id", "count", "flight_sw_version",
                    "firmware", "board", "ssid", "bssid", "channel", "hostname", "vehicle_type")
@@ -450,18 +456,21 @@ CLOCK_KEY = "clock_epoch_s"     # time_unix_usec minus simulated time: the clock
 
 
 def _identity_values(text: str, t: float = 0.0) -> Dict[str, str]:
-    """Identity fields a reply states (first value each), plus the clock's base; position and battery
-    change and are not kept."""
+    """Identity fields a reply states, keyed MESSAGE.field (PARAM_VALUE.count and MISSION_COUNT.count are
+    different fields), plus the clock's base; position and battery change and are not kept."""
     import re
     out: Dict[str, str] = {}
-    for k, v in re.findall(r"\b(\w+): ([^,}\]\s]+)", text or ""):
-        if k in IDENTITY_FIELDS:
-            out.setdefault(k, v)
-        elif k == "time_unix_usec" and CLOCK_KEY not in out:
-            try:
-                out[CLOCK_KEY] = str(int(round(int(v) / 1e6 - t)))
-            except ValueError:
-                pass
+    for ln in (text or "").splitlines():
+        m = re.match(r"\s*([A-Z][A-Z0-9_]+) ?\{", ln)
+        msg = m.group(1) if m else ""
+        for k, v in re.findall(r"\b(\w+): ([^,}\]\s]+)", ln):
+            if k in IDENTITY_FIELDS:
+                out.setdefault(f"{msg}.{k}" if msg else k, v)
+            elif k == "time_unix_usec" and CLOCK_KEY not in out:
+                try:
+                    out[CLOCK_KEY] = str(int(round(int(v) / 1e6 - t)))
+                except ValueError:
+                    pass
     return out
 
 
@@ -480,18 +489,19 @@ def _contradicts(values: Mapping[str, str], ledger: Mapping[str, str]) -> str:
     return ""
 
 
-def _reply_text(r: Dict[str, Any]) -> str:
-    """The wire text of a model reply: structured messages rendered by the protocol layer, else raw text
-    (shell, HTTP, or an older-style "response" string or list of lines)."""
+def _reply_text(r: Dict[str, Any], reference: Optional[str] = None) -> str:
+    """The wire text of a model reply: structured messages encoded by the protocol layer (with the
+    reference: the protocol's field set, order and types), else raw text (shell, HTTP, or an older-style
+    "response" string or list of lines)."""
     from hdsim.console import render_messages
     if r.get("messages"):
-        return render_messages(r["messages"])
+        return render_messages(r["messages"], reference)
     raw = r.get("text", r.get("response"))
     if isinstance(raw, dict):                           # {NAME: {fields}}
-        return render_messages(raw)
+        return render_messages(raw, reference)
     if isinstance(raw, list):
         if raw and all(isinstance(x, dict) for x in raw):
-            return render_messages(raw)
+            return render_messages(raw, reference)
         return "\n".join(str(x) for x in raw)
     return str(raw or "")
 

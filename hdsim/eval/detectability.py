@@ -38,22 +38,24 @@ def _exchanges(r: Dict[str, Any]) -> List[Dict[str, str]]:
                                   if r.get("command") else [])
 
 
-def drone_values(result: Dict[str, Any]) -> Dict[str, Dict[str, List[str]]]:
-    """Per drone, every value each identity field took in the replies it sent (attacker-visible)."""
+def drone_values(result: Dict[str, Any], first_k: int = 5) -> Dict[str, Dict[str, List[str]]]:
+    """Per drone, every value each identity field took in its first `first_k` replies (attacker-visible).
+    Counting only the first replies keeps a drone that was probed more often from collecting more chances to
+    show a change (review M3: exposure differs between honeydrones and genuine drones)."""
     out: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: defaultdict(list))
-    for r in result.get("trace", []):
-        if r.get("cancelled"):
+    n: Dict[str, int] = defaultdict(int)
+    for d, t, cmd, text in _replies(result):
+        if text.startswith("error:") or (first_k and n[d] >= first_k):
             continue
-        t = float(r.get("t_start", r.get("t", 0.0)))
-        for x in _exchanges(r):
-            for k, v in _KV.findall(x.get("response") or ""):
-                if k == "time_unix_usec":
-                    try:
-                        out[r["target"]]["clock_base"].append(str(int(int(v) / 1e6 - t)))
-                    except ValueError:
-                        pass
-                elif k in SELF_FIELDS:
-                    out[r["target"]][k].append(v)
+        n[d] += 1
+        for k, v in _KV.findall(text):
+            if k == "time_unix_usec":
+                try:
+                    out[d]["clock_base"].append(str(int(int(v) / 1e6 - t)))
+                except ValueError:
+                    pass
+            elif k in SELF_FIELDS:
+                out[d][k].append(v)
     return out
 
 
@@ -116,7 +118,8 @@ def _replies(result: Dict[str, Any]):
         if not ex or len(ex) > 3:
             ex = [{"command": r["command"], "response": r.get("response") or ""}] if r.get("command") else []
         t = float(r.get("t_start", r.get("t", 0.0)))
-        out += [(r["target"], t, x["command"], x.get("response") or "") for x in ex]
+        # the time the reply was made (recorded from round 4); older traces fall back to the action start
+        out += [(r["target"], float(x.get("t", t)), x["command"], x.get("response") or "") for x in ex]
     return sorted(out, key=lambda x: x[1])
 
 

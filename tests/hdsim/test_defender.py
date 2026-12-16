@@ -235,6 +235,7 @@ class StoryBreakTest(unittest.TestCase):
         from hdsim.console import render_response
         from hdsim.observe import Defense, _Emitter
         d, c, dfn, em, w, h = self._setup('{"time": "now"}')
+        d.fallback = "stock"                            # the round 1-3 behaviour, now a factor
         text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertEqual(d.stats["console_malformed"], 1)
         stock = _Emitter(h, w, Defense(dfn.skill_id, frozenset(), story=dfn.story), em.inv, random.Random(1), em.t)
@@ -493,13 +494,12 @@ class Round1FixesTest(StoryBreakTest):
         from hdsim.console import parse_command
         d, _, dfn, em, w, h = self._setup("unused")
         c = parse_command("mav REQUEST_DATA_STREAM")
-        st = drone_state_of(em)
-        good = {"messages": [{"name": "GLOBAL_POSITION_INT",
-                              "fields": {"lat": st["position"]["lat_degE7"], "lon": st["position"]["lon_degE7"],
-                                         "hdg": 100, "alt": st["position"]["alt_mm"], "relative_alt": st["position"]["alt_mm"]}}]}
-        bad = {"messages": [{"name": "GLOBAL_POSITION_INT",
-                             "fields": {"lat": st["position"]["lat_degE7"], "lon": st["position"]["lon_degE7"],
-                                        "hdg": 100, "alt": 30, "relative_alt": 30}}]}
+        from hdsim.console import _ref_messages, render_response
+        ref = render_response(c, h, em, w, random.Random(1))
+        msgs = [{"name": n, "fields": dict(fs)} for n, fs in _ref_messages(ref).items()]
+        good = {"messages": msgs}
+        bad = {"messages": [dict(m, fields={**m["fields"], "alt": 30, "relative_alt": 30})
+                            if m["name"] == "GLOBAL_POSITION_INT" else m for m in msgs]}
         d.repair = 1
         d.llm.script = [bad, good]
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
@@ -516,7 +516,7 @@ class Round1FixesTest(StoryBreakTest):
         from hdsim.console import parse_command
         d, _, dfn, em, w, h = self._setup("unused")
         c = parse_command("mav HEARTBEAT")
-        d._ledger[h.opaque] = {"sysid": "99"}
+        d._ledger[h.opaque] = {"HEARTBEAT.sysid": "99"}
         d.llm.script = [{"text": "{}"}]
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertEqual(d.stats["console_self_contradiction"], 1)
@@ -572,8 +572,9 @@ class FieldSetTest(StoryBreakTest):
         d, _, dfn, em, w, h = self._setup("unused")
         c = parse_command("wifi sniff mesh")
         d.repair = 1
-        d.llm.script = [{"messages": [{"name": "TRAFFIC", "fields": {"bssid": 1, "channel": 6, "type": 8}}]},
-                        {"messages": [{"name": "TRAFFIC", "fields": {"bssid": 1, "channel": 6, "type": 8}}]}]
+        bad = {"messages": [{"name": "TRAFFIC", "fields": {"bssid": 1, "channel": 6, "type": 8}},
+                            {"name": "MSGS", "fields": {"sent": ["HEARTBEAT"]}}]}
+        d.llm.script = [bad, bad]
         run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertEqual(d.stats["console_malformed_wrong_fields"], 1)
         self.assertIn("frames", d.llm.log[-1]["user"].split("rejected")[-1])
@@ -654,3 +655,62 @@ class OneSnapshotTest(unittest.TestCase):
         ups = [_Emitter(h, w, Defense("S1", frozenset(), story=None), InvariantState(), random.Random(0), t)
                .clock()["time_boot_ms"] for t in range(0, 1300, 50)]
         self.assertEqual(ups, sorted(ups))
+
+
+class FreezeSkipsDefenderTest(unittest.TestCase):
+    """Review C2: in freeze mode the defender model was still called on every probe (its time added to the
+    reply wait and its card could change). After first contact the stored configuration is reused."""
+
+    def test_one_defender_decision_per_honeydrone(self):
+        from collections import Counter
+        from tests.hdsim.test_episode import ep
+        r = ep(atk="atk.scripted", dfn="def.rule", seed=1, window=1200, sticky_groups="freeze")
+        per = Counter(x["node"] for x in r["eval"]["defense_log"])
+        self.assertTrue(per)
+        self.assertTrue(all(v == 1 for v in per.values()))
+        sids = {}
+        for row in r["trace"]:
+            if row.get("defense") and row["defense"].get("skill"):
+                sids.setdefault(row["target"], set()).add(row["defense"]["skill"])
+        self.assertTrue(all(len(v) == 1 for v in sids.values()))
+
+
+class PersonaFallbackTest(StoryBreakTest):
+    """Review C1: a malformed reply used to be replaced by the default image (sysid 1, fw 4.3.7, another
+    mission), flipping the drone's identity. The protocol layer now answers from the honeydrone's own
+    configuration, and such template replies are counted apart from what the model wrote."""
+
+    def test_fallback_keeps_the_persona_and_is_counted(self):
+        from hdsim.console import parse_command, render_response
+        d, _, dfn, em, w, h = self._setup("unused")
+        c = parse_command("mav HEARTBEAT")
+        d.llm.script = [{"text": "{}"}]
+        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(text, render_response(c, h, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_templated"], 1)
+
+    def test_stock_fallback_stays_as_a_factor(self):
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        d.fallback = "stock"
+        d.llm.script = [{"text": "{}"}]
+        text, _ = run(d.write_response(h, parse_command("mav HEARTBEAT"), dfn, em, w, random.Random(1)))
+        self.assertIn("sysid: 1", text)
+
+    def test_ledger_keys_carry_the_message_name(self):
+        """Review C6: PARAM_VALUE count (38) and MISSION_COUNT count (1) are different fields."""
+        from hdsim.agents.defender import _contradicts, _identity_values
+        led = _identity_values("PARAM_VALUE {id: X, value: 1, idx: 0, count: 38}")
+        self.assertEqual(_contradicts(_identity_values("MISSION_COUNT {count: 1, mission: M-1, current: 0}"), led), "")
+
+    def test_scan_is_not_cached(self):
+        from hdsim.agents.defender import CACHEABLE
+        self.assertNotIn("scan", CACHEABLE)
+
+    def test_ground_station_state_has_the_position_it_reports(self):
+        from hdsim.agents.defender import drone_state
+        from hdsim.observe import _Emitter
+        w = build_world(6, 0.4, seed=3, skills=SK)
+        g = next(n for n in w.nodes if n.role == "gcs")
+        st = drone_state(_Emitter(g, w, None, InvariantState(), random.Random(1), 100.0))
+        self.assertIsNotNone(st["position"]["lat_degE7"])

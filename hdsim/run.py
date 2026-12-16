@@ -87,7 +87,7 @@ async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -
     try:
         for seed in seeds:
             path = cdir / "traces" / f"s{seed}.json"
-            if path.exists():
+            if path.exists() and reusable(path, cfg.get("config_sha256", "")):
                 print(f"skip {cfg['cell']} s{seed} (exists)")
                 continue
             llm_client.set_llm_context(cell=cfg["cell"], seed=seed)
@@ -113,6 +113,18 @@ async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -
         if llm is not None:
             await llm.close()
     write_metrics(cdir, float(cfg.get("exclusion_max", 0.2)))
+
+
+def reusable(path: Path, sha: str) -> bool:
+    """An existing trace is skipped only if the same spec made it; otherwise stop rather than mix rounds."""
+    try:
+        old = json.loads(path.read_text()).get("config_sha256", "")
+    except (OSError, ValueError):
+        old = ""
+    if old != sha:
+        raise RuntimeError(f"{path} was made with spec {old[:12] or '?'}, this run is {sha[:12]}: "
+                           f"use --tag or another --out instead of mixing rounds")
+    return True
 
 
 def write_metrics(cdir: Path, max_fallback: float) -> None:

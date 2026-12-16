@@ -74,3 +74,17 @@ class ConsistencyTest(unittest.TestCase):
         self.assertIn("same reply to a changing query", kinds)
         self.assertEqual(c["genuine"]["contradictions"], 0)
         self.assertEqual(c["genuine"]["frozen"], 0)
+
+
+class RenderTimeTest(unittest.TestCase):
+    def test_clock_base_uses_the_time_the_reply_was_made(self):
+        """Review M3: replies are made after the action starts; with t_start every genuine drone looked
+        like its clock moved."""
+        r = {"eval": {"theta": {"d1": "real"}}, "trace": [
+            {"t": 160, "t_start": 100, "target": "d1", "cancelled": False, "command": "mav SYSTEM_TIME",
+             "response": "", "exchanges": [{"command": "mav SYSTEM_TIME", "t": 150.0,
+                                            "response": f"SYSTEM_TIME {{time_unix_usec: {NOW + 150_000_000}}}"}]},
+            {"t": 260, "t_start": 200, "target": "d1", "cancelled": False, "command": "mav SYSTEM_TIME",
+             "response": "", "exchanges": [{"command": "mav SYSTEM_TIME", "t": 210.0,
+                                            "response": f"SYSTEM_TIME {{time_unix_usec: {NOW + 210_000_000}}}"}]}]}
+        self.assertEqual(D.consistency([r])["genuine"]["contradictions"], 0)

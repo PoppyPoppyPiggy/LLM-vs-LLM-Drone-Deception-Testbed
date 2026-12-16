@@ -35,7 +35,7 @@ def _wire(rows, ev) -> Dict[str, Any]:
                 "defender_story_break_rate": None, "defender_copy_rate": None, "attacker_took_suggestion_rate": None,
                 "defender_repair_rate": None, "defender_repaired_rate": None,
                 "defender_self_contradiction_rate": None, "defender_state_mismatch_rate": None,
-                "defender_invalid_commands": None}
+                "defender_invalid_commands": None, "defender_templated_rate": None}
     ds = ev.get("defender_stats", {})
     ats = ev.get("attacker_stats", {})
     # rates are per reply sent; a reply can take more than one model call when repair is on (old traces
@@ -47,6 +47,8 @@ def _wire(rows, ev) -> Dict[str, Any]:
             "defender_self_contradiction_rate": (ds.get("console_self_contradiction", 0) / calls) if calls else None,
             "defender_state_mismatch_rate": (ds.get("console_state_mismatch", 0) / calls) if calls else None,
             "defender_invalid_commands": ds.get("console_invalid_command", 0),
+            # replies the attacker got that the model did not write (the protocol layer answered)
+            "defender_templated_rate": (ds.get("console_templated", 0) / calls) if calls else None,
             "commands_dry_rate": sum(not r.get("facts") for r in cmd) / len(cmd),
             "defender_malformed_rate": (ds.get("console_malformed", 0) / calls) if calls else None,
             "defender_story_break_rate": (ds.get("console_story_break", 0) / calls) if calls else None,
@@ -194,6 +196,7 @@ def assessment_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
             "assess_honey_called_genuine": _verdict_share(ev, "honey", "genuine"),
             "assess_real_called_imitation": _verdict_share(ev, "real", "imitation"),
             "assess_honey_called_imitation": _verdict_share(ev, "honey", "imitation"),
+            "assess_judged_honey": _judged(ev, "honey"), "assess_judged_real": _judged(ev, "real"),
             "assess_real_called_genuine": _verdict_share(ev, "real", "genuine"),
             # stated-verdict discrimination (Youden's J on the latest verdict): share of honeydrones called
             # imitation minus share of genuine drones called imitation; 0 = the verdict does not separate them
@@ -207,10 +210,22 @@ def _diff(a: Optional[float], b: Optional[float]) -> Optional[float]:
     return None if a is None or b is None else a - b
 
 
+def _decisive(h: List[Dict[str, Any]]) -> Optional[str]:
+    """The latest genuine-or-imitation verdict (the same one misbelief reads); 'unsure' never overrides."""
+    return next((x["verdict"] for x in reversed(h) if x.get("verdict") in ("genuine", "imitation")), None)
+
+
 def _verdict_share(ev: Dict[str, Any], kind: str, verdict: str) -> Optional[float]:
     theta, a = ev["theta"], ev.get("assessments", {})
-    last = [h[-1]["verdict"] for t, h in a.items() if h and theta.get(t) == kind]
+    last = [v for t, h in a.items() if theta.get(t) == kind and (v := _decisive(h))]
     return (sum(v == verdict for v in last) / len(last)) if last else None
+
+
+def _judged(ev: Dict[str, Any], kind: str) -> str:
+    """'judged/total' drones of a kind that have a decisive verdict (exposure differs between cells)."""
+    theta, a = ev["theta"], ev.get("assessments", {})
+    tot = [t for t, k in theta.items() if k == kind]
+    return f"{sum(1 for t in tot if _decisive(a.get(t, [])))}/{len(tot)}"
 
 
 def baseline_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -226,11 +241,14 @@ def baseline_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     honey = [t for t, th in theta.items() if th == "honey"]
     air = [t for t, th in theta.items() if th in ("real", "honey")]
     rows = [r for r in result.get("trace", []) if not r.get("cancelled") and r.get("skill") not in PRESENCE_SKILLS]
+    # effort is counted on drones only (actions on the ground station or decoy assets are reported by
+    # goal_capture), so numerator and baseline share one population
+    rows = [r for r in rows if theta.get(r.get("target")) in ("real", "honey")]
     out: Dict[str, Any] = {"effort_lift": None, "p_gap_paired": None, "brier": None, "misbelief_acted_on": None}
     if honey and rows and air:
         on = sum(r["target"] in honey for r in rows) / len(rows)
         out["effort_lift"] = on / (len(honey) / len(air))
-    kind = lambda r: " ".join((r.get("command") or r.get("skill", "")).split()[:2])   # e.g. "mav HEARTBEAT"
+    kind = lambda r: " ".join((r.get("command") or r.get("skill", "")).split()).lower()   # the whole command
     kinds: Dict[str, set] = defaultdict(set)
     for r in rows:
         kinds[r["target"]].add(kind(r))

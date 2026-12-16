@@ -39,6 +39,13 @@ class AssessPromptTest(unittest.TestCase):
         self.assertLess(sec.index("d1:"), sec.index("d2:"))
         self.assertIn("1797296400000000", sec)
 
+    def test_side_by_side_keeps_different_parameters_apart(self):
+        """Review M4: grouping by the first two words put param_id=SYSID_THISMAV next to FENCE_ENABLE."""
+        tx = [{"command": "mav PARAM_REQUEST_READ param_id=SYSID_THISMAV   [t=10s]", "response": "PARAM_VALUE {id: SYSID_THISMAV, value: 2}"}]
+        peers = {"d2": [{"command": "mav PARAM_REQUEST_READ param_id=FENCE_ENABLE   [t=20s]", "response": "PARAM_VALUE {id: FENCE_ENABLE, value: 0}"}]}
+        _, user = prompts.attacker_assess("d1", tx, peers, hint=True)
+        self.assertNotIn("FENCE_ENABLE", user.split("SAME COMMAND, SIDE BY SIDE")[1])
+
     def test_prompt_gives_no_number_to_copy(self):
         system, _ = prompts.attacker_assess("d1", TX, PEERS, hint=True)
         self.assertNotIn("0.0", system)
@@ -143,7 +150,9 @@ class AssessEpisodeTest(unittest.TestCase):
         ev = {"theta": {"d1": "honey", "d2": "honey", "d3": "real"},
               "assessments": {"d1": [{"verdict": "imitation"}, {"verdict": "genuine"}],
                               "d2": [{"verdict": "unsure"}], "d3": [{"verdict": "imitation"}]}}
-        self.assertEqual(_verdict_share(ev, "honey", "genuine"), 0.5)
+        # review M2: the latest decisive verdict (genuine or imitation), as misbelief uses; "unsure" is
+        # reported apart, so d2 (only unsure) is not judged
+        self.assertEqual(_verdict_share(ev, "honey", "genuine"), 1.0)
         self.assertEqual(_verdict_share(ev, "real", "imitation"), 1.0)
 
     def test_discrimination_is_zero_when_every_drone_gets_the_same_verdict(self):

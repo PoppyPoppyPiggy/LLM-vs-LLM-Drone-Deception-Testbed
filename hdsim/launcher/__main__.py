@@ -140,6 +140,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if urlparse(self.path).path != "/api/start":
             return self._json({"error": "not found"}, 404)
+        origin = self.headers.get("Origin")
+        if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+            return self._json({"ok": False, "error": "start a run from the launcher page only"}, 403)
         try:
             n = int(self.headers.get("Content-Length", 0))
             form = json.loads(self.rfile.read(min(n, 10_000)) or b"{}")

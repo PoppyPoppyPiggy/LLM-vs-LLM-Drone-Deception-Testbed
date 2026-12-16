@@ -104,3 +104,19 @@ Primary, in this order: (1) attacker behaviour: effort_lift, goals reached on ho
 compromise; (2) the attacker's stated judgment: share of honeydrones its analyst called genuine against the
 same share for genuine drones (pooled, with interval); (3) reply consistency: contradiction and frozen-reply
 rates, honeydrones against genuine drones. AUROC moves to the appendix.
+
+## Code review fixes before round 4 (review of 4f086f3, tiis/code_review_4f086f3.md)
+- Fallback (C1): a malformed reply is answered from the honeydrone's own configuration, not the default
+  image (that swap flipped sysid/firmware/mission and was the main source of repeated contradictions);
+  `defender_templated_rate` reports replies the model did not write. `fallback: stock` keeps the old path.
+- Freeze (C2): after first contact the defender is not called again; card and groups stay fixed.
+- Encoder (C3, C5): the protocol layer writes only the messages the command produces, with the protocol's
+  field set, order and integer types; the model is told message and field names (no values); every
+  message and field is checked (`missing_message`, `wrong_fields`).
+- Ledger keys are MESSAGE.field (C6); a command's accept/deny result must match the drone (M6); ground
+  stations get their own position (M7); scan is not cached (M5).
+- Metrics: effort_lift counts drone targets only (M1); analyst shares use the latest decisive verdict, as
+  misbelief does, with judged/total reported (M2); consistency uses the time each reply was made and the
+  AUROC appendix uses the first five replies per drone (M3); same-command grouping uses the whole command
+  (M4). Honeydrones draw from their own random stream (M8). A trace made with another spec is not reused
+  (C4). The launcher refuses starts from other origins.

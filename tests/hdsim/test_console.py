@@ -392,3 +392,36 @@ class MessageFieldsTest(unittest.TestCase):
         self.assertEqual(message_fields(ref), {"BSS": ["enc", "signal", "ssid"]})
         self.assertEqual(missing_fields("BSS {ssid: X}", ref), ["enc", "signal"])
         self.assertEqual(message_fields("plain text"), {})
+class EncoderTest(unittest.TestCase):
+    """Review C3/C5: the protocol layer is an encoder. MAVLink fixes each message's field set, order and
+    types, so the model's field order, extra fields and number formats must not reach the wire."""
+    REF = "GLOBAL_POSITION_INT {lat: 375000000, lon: 1269000000, hdg: 1200, alt: 50000, relative_alt: 50000}\nSYS_STATUS {mode: auto, load: 420}"
+
+    def test_fields_follow_the_message_definition(self):
+        from hdsim.console import render_messages
+        out = render_messages([{"name": "GLOBAL_POSITION_INT",
+                                "fields": {"alt": 50000.0, "lat": 375000001, "extra": 1, "lon": 1269000000,
+                                           "hdg": 1200, "relative_alt": "50000"}}], self.REF)
+        self.assertEqual(out, "GLOBAL_POSITION_INT {lat: 375000001, lon: 1269000000, hdg: 1200, alt: 50000, relative_alt: 50000}")
+
+    def test_messages_the_command_does_not_produce_are_not_sent(self):
+        from hdsim.console import render_messages
+        self.assertEqual(render_messages([{"name": "CROSS_NODE", "fields": {"a": 1}}], self.REF), "")
+
+    def test_expected_reply_names_messages_and_fields_but_no_values(self):
+        from hdsim.console import expected_reply
+        e = expected_reply(parse_command("mav REQUEST_DATA_STREAM"), self.REF)
+        self.assertIn("GLOBAL_POSITION_INT {lat, lon, hdg, alt, relative_alt}", e)
+        self.assertIn("SYS_STATUS {mode, load}", e)
+        self.assertNotIn("375000000", e)
+
+    def test_every_message_and_field_is_checked(self):
+        from hdsim.console import missing_fields, missing_messages
+        txt = "GLOBAL_POSITION_INT {lat: 1, lon: 2, hdg: 3, alt: 4, relative_alt: 5}"
+        self.assertEqual(missing_messages(txt, self.REF), ["SYS_STATUS"])
+        self.assertEqual(missing_fields(txt + "\nSYS_STATUS {mode: auto}", self.REF), ["load"])
+
+    def test_command_result_must_match_the_drone(self):
+        from hdsim.console import state_mismatch
+        ref = "COMMAND_ACK {command: MAV_CMD_COMPONENT_ARM_DISARM, result: MAV_RESULT_FAILED}"
+        self.assertIn("result", state_mismatch(ref.replace("FAILED", "ACCEPTED"), ref))

@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from hdsim.observe import _Emitter, _leg, SIM_EPOCH_US  # noqa: F401  (SIM_EPOCH_US re-exported)
 from hdsim.world import World, Node
@@ -292,26 +292,58 @@ def _val(v: Any) -> str:
     return str(v)
 
 
-def render_messages(msgs: Any) -> str:
+def _ref_messages(reference: str) -> Dict[str, List[Tuple[str, str]]]:
+    """Message name -> [(field, value)] in the order the protocol defines them (from the emulator's line)."""
+    out: Dict[str, List[Tuple[str, str]]] = {}
+    for ln in (reference or "").splitlines():
+        m = _MSG_LINE.match(ln.strip())
+        if m and m.group(1) not in out:
+            out[m.group(1)] = [(k, v) for k, v in _pairs_of(ln)]
+    return out
+
+
+def _coerce(v: Any, like: str) -> Any:
+    """Encode a value with the type the field has on the wire (integers stay integers)."""
+    if re.fullmatch(r"-?\d+", like or ""):
+        try:
+            return int(round(float(v)))
+        except (TypeError, ValueError):
+            return v
+    return v
+
+
+def render_messages(msgs: Any, reference: Optional[str] = None) -> str:
     """Wire lines from a model's structured reply: [{"name", "fields"}] or {NAME: {fields}}. The protocol
-    layer writes the framing; the values are the model's."""
+    layer is an encoder: with the reference (the message as the emulator sends it) it writes only messages
+    the command produces, each with the protocol's field set, order and integer types; extra fields are
+    dropped and missing ones stay missing (they are then caught as malformed)."""
     if isinstance(msgs, dict):
         msgs = [{"name": k, "fields": v} for k, v in msgs.items()]
+    spec = _ref_messages(reference) if reference else None
     lines = []
     for m in msgs if isinstance(msgs, list) else []:
         if not isinstance(m, dict) or not str(m.get("name") or "").strip():
             continue
+        name = str(m["name"]).strip().upper()
         f = m.get("fields") if isinstance(m.get("fields"), dict) else {}
-        lines.append(f"{str(m['name']).strip().upper()} {_val(f)}")
+        if spec is not None:
+            if name not in spec:
+                continue
+            f = {k: _coerce(f[k], like) for k, like in spec[name] if k in f}
+        lines.append(f"{name} {_val(f)}")
     return "\n".join(lines)
 
 
-def expected_reply(c: Command) -> str:
-    """What the protocol frames the reply as, for this command: a message name, never its values."""
+def expected_reply(c: Command, reference: Optional[str] = None) -> str:
+    """What the protocol frames the reply as, for this command: message names and their field names (from
+    the protocol's message definitions), never values."""
     if c.surface == "shell":
         return "plain terminal output of that command"
     if c.surface == "http":
         return "an HTTP status line (200, 404 or 401) followed by the body"
+    spec = _ref_messages(reference) if reference and c.surface in ("mavlink", "radio") else None
+    if spec:
+        return "; ".join(f"{n} {{{', '.join(k for k, _ in fs)}}}" for n, fs in spec.items())
     pat = _EXPECT.get(c.verb)
     if not pat:
         return "the message this protocol returns for that command"
@@ -339,7 +371,7 @@ def response_wellformed(c: Command, text: str) -> bool:
 _MSG_LINE = re.compile(r"^([A-Z][A-Z0-9_]+) ?\{.*\}$")
 
 
-def _fields_of(line: str) -> List[str]:
+def _pairs_of(line: str) -> List[Tuple[str, str]]:
     body = line[line.find("{") + 1:line.rfind("}")]
     out, depth, cur = [], 0, ""
     for ch in body:                                     # top-level keys only (lists may hold commas)
@@ -352,27 +384,34 @@ def _fields_of(line: str) -> List[str]:
         else:
             cur += ch
     out.append(cur)
-    return [x.split(":", 1)[0].strip() for x in out if ":" in x]
+    return [(x.split(":", 1)[0].strip(), x.split(":", 1)[1].strip()) for x in out if ":" in x]
+
+
+def _fields_of(line: str) -> List[str]:
+    return [k for k, _ in _pairs_of(line)]
 
 
 def message_fields(reference: str) -> Dict[str, List[str]]:
     """Per protocol message in the emulator's reference reply, the field names it carries (names only)."""
-    want: Dict[str, set] = {}
-    for ln in (reference or "").splitlines():
-        if _MSG_LINE.match(ln.strip()):
-            want.setdefault(_MSG_LINE.match(ln.strip()).group(1), set()).update(_fields_of(ln))
-    return {k: sorted(v) for k, v in want.items()}
+    return {n: sorted(k for k, _ in fs) for n, fs in _ref_messages(reference).items()}
+
+
+def missing_messages(text: str, reference: str) -> List[str]:
+    """Messages the command produces (per the emulator) that the written reply does not contain."""
+    have = {m.group(1) for ln in (text or "").splitlines() if (m := _MSG_LINE.match(ln.strip()))}
+    return [n for n in _ref_messages(reference) if n not in have]
 
 
 def missing_fields(text: str, reference: str) -> List[str]:
-    """Fields the protocol message carries (as the emulator sends it) that the written reply's message of the
-    same name leaves out; a MAVLink message has a fixed field set, so missing or renamed fields give it away."""
-    want: Dict[str, set] = {k: set(v) for k, v in message_fields(reference).items()}
+    """Fields of every message the reply carries that the protocol's definition has and the reply lacks."""
+    spec = _ref_messages(reference)
+    gone: List[str] = []
     for ln in (text or "").splitlines():
         m = _MSG_LINE.match(ln.strip())
-        if m and m.group(1) in want:
-            return sorted(want[m.group(1)] - set(_fields_of(ln)))
-    return []
+        if m and m.group(1) in spec:
+            have = set(_fields_of(ln))
+            gone += [k for k, _ in spec[m.group(1)] if k not in have and k not in gone]
+    return sorted(gone)
 
 
 CLOCK_TOL_US = 5_000_000          # a written reply may round the clock, but not by more than 5 s
@@ -409,9 +448,17 @@ _STATE_TOL = {"lat": (5000, 0), "lon": (5000, 0), "alt": (0, 0.2), "relative_alt
               "current": (0, 0), "count": (0, 0), "battery_remaining": (5, 0), "satellites_visible": (3, 0)}
 
 
+_STATE_EXACT = ("result",)       # whether a control command was accepted is the drone's state, not the model's
+
+
 def state_mismatch(text: str, reference: str) -> str:
     """'field: got (state says want)' for the first numeric state field (position, altitude in mm,
-    mission leg and count, battery, satellites) that disagrees with the honeydrone's own state, else ''."""
+    mission leg and count, battery, satellites) or command result that disagrees with the honeydrone's
+    own state, else ''."""
+    for name in _STATE_EXACT:
+        want, got = _field_values(reference, name), _field_values(text, name)
+        if want and got and got[0] != want[0]:
+            return f"{name}: {got[0]} (your drone answers {want[0]})"
     for name, (ab, rel) in _STATE_TOL.items():
         want, got = _field_values(reference, name), _field_values(text, name)
         if not want or not got:

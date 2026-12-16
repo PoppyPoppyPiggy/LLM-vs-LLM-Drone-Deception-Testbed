@@ -411,3 +411,8 @@ static queries only); trace rows keep only their own exchange's commands; cell d
 Consistency (12/16 night): `_Emitter` draws each state once per reply (prompt, check and lines agree); default
 image uptime counts up; sniff frame counts vary; `detectability.consistency` audits contradictions and
 frozen replies for honeydrones and genuine drones; deception_report leads with it, AUROC in the appendix.
+
+Review fixes before round 4 (see the design doc): persona fallback (`fallback`), freeze skips the defender
+after first contact, protocol encoder (field set/order/types, message and field names in the prompt),
+MESSAGE.field ledger keys, command-result check, decisive-verdict shares with judged/total, drone-only
+effort_lift, honeydrone random stream, spec check before reusing a trace.
