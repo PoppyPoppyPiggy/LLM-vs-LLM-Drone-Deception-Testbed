@@ -139,7 +139,7 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
     if c.verb == "request_data_stream":
         tr, ops = em.track(), em.ops()
         lat, lon = _to_degE7(tr["pos"][0], tr["pos"][1])
-        return (f"GLOBAL_POSITION_INT {_kv({'lat': lat, 'lon': lon, 'hdg': int(tr['hdg'] * 100), 'alt': 50000, 'relative_alt': 50000})}\n"
+        return (f"GLOBAL_POSITION_INT {_kv({'lat': lat, 'lon': lon, 'hdg': int(tr['hdg'] * 100), 'alt': ALT_MM, 'relative_alt': ALT_MM})}\n"
                 f"SYS_STATUS {_kv({'mode': tr['mode'], 'load': 420, 'voltage_battery': ops['voltage_battery'], 'battery_remaining': ops['battery_remaining']})}\n"
                 f"GPS_RAW_INT {_kv({'fix_type': ops['fix_type'], 'satellites_visible': ops['satellites_visible'], 'eph': ops['eph']})}\n"
                 f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0), 'heading': int(tr['hdg'])})}")
@@ -197,6 +197,7 @@ def _render_http(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
     return "404 Not Found"
 
 
+ALT_MM = 50000                                  # cruise altitude on the wire (MAVLink alt is in mm)
 _BASE_LAT, _BASE_LON = 37.5665, 126.9780       # a plausible home reference; drones report offsets from it
 
 
@@ -359,6 +360,28 @@ def story_consistent(text: str, reference: str) -> bool:
         elif got[0] != want[0]:
             return False
     return True
+
+
+# numeric state fields a written reply must agree with (the honeydrone's own state), with the tolerance a
+# genuine drone's own jitter allows: (absolute, relative)
+_STATE_TOL = {"lat": (5000, 0), "lon": (5000, 0), "alt": (0, 0.2), "relative_alt": (0, 0.2),
+              "current": (0, 0), "count": (0, 0), "battery_remaining": (5, 0), "satellites_visible": (3, 0)}
+
+
+def state_mismatch(text: str, reference: str) -> str:
+    """'field: got (state says want)' for the first numeric state field (position, altitude in mm,
+    mission leg and count, battery, satellites) that disagrees with the honeydrone's own state, else ''."""
+    for name, (ab, rel) in _STATE_TOL.items():
+        want, got = _field_values(reference, name), _field_values(text, name)
+        if not want or not got:
+            continue
+        try:
+            w, g = float(want[0]), float(got[0])
+        except ValueError:
+            return f"{name}: {got[0]} is not a number"
+        if abs(g - w) > max(ab, rel * abs(w)):
+            return f"{name}: {got[0]} (your state says {want[0]})"
+    return ""
 
 
 def wire_facts(c: Command, text: str, allow) -> List:

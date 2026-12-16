@@ -246,12 +246,13 @@ def drone_state(em) -> Dict[str, Any]:
     """What a honeydrone knows about itself when it writes a reply: its identity, mission, position,
     clock and radio peers as its emulator state holds them (already shaped by the groups it keeps).
     These are values, not a formatted answer to the command."""
-    from hdsim.console import _to_degE7
+    from hdsim.console import ALT_MM, _to_degE7
     tr = em.track()
     lat, lon = _to_degE7(*tr["pos"]) if tr.get("mode") != "ground" else (None, None)
     m = em.mission()
     return {"identity": em.identity(), "mission": {**m, "items_held": em.mission_items()},
-            "position": {"lat_degE7": lat, "lon_degE7": lon, "hdg_deg": tr["hdg"], "mode": tr["mode"],
+            "position": {"lat_degE7": lat, "lon_degE7": lon, "alt_mm": None if lat is None else ALT_MM,
+                         "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": em.peers(), "flight_ops": em.ops()}
 
@@ -337,11 +338,15 @@ class _LLMDefender(DefenderBase):
         malformed text falls back to the stock decoy emulator (which is detectable). With persona memory
         the model is told the identity values it already sent; with repair a rejected reply goes back to the
         model with the reason before any fallback. The attacker waits for every call made."""
-        from hdsim.console import expected_reply, render_response, response_wellformed, story_consistent
+        from hdsim.console import (expected_reply, render_response, response_wellformed, state_mismatch,
+                                   story_consistent)
         import time as _time
         from core import llm_client
         from hdsim import timing
         ref = render_response(command, node, em, world, rng)
+        if not command.ok:                              # the protocol layer rejects it before any model runs
+            self.stats["console_invalid_command"] += 1
+            return ref, 0.0
         story = {**self.story_view(node), "claimed_role": (defense.story.role if defense.story else "follower")}
         expect = expected_reply(command)
         if self.console_prompt == "reference":          # ablation: the model sees a ready answer
@@ -370,8 +375,10 @@ class _LLMDefender(DefenderBase):
                            f" (you sent: {(text.splitlines() or ['nothing'])[0][:120]})")
             elif not story_consistent(text, ref):
                 problem = "a clock, sysid, mission or firmware value disagrees with your drone's state"
-            elif self.persona_memory and _contradicts(text, ledger):
-                problem = "it changes a value you already sent: " + _contradicts(text, ledger)
+            elif state_mismatch(text, ref):
+                problem = "a value disagrees with your drone's state or uses the wrong unit: " + state_mismatch(text, ref)
+            elif self.persona_memory and _contradicts(_identity_values(text, em.t), ledger):
+                problem = "it changes a value you already sent: " + _contradicts(_identity_values(text, em.t), ledger)
             if problem is None or tries >= int(self.repair):
                 break
             tries += 1
@@ -390,10 +397,7 @@ class _LLMDefender(DefenderBase):
             copy = difflib.SequenceMatcher(None, text, ref).ratio()
             self.stats["console_copy_milli"] += int(1000 * copy)
         broke = (not malformed) and not story_consistent(text, ref)
-        contra = (not malformed) and bool(_contradicts(text, ledger))
-        live.emit("reply", node=node.opaque, command=command.raw, malformed=malformed, story_break=broke,
-                  self_contradiction=contra, repairs=tries, repaired=repaired,
-                  copy=round(copy, 3), latency_s=round(latency, 3), mode=self.console_prompt)
+        mism = "" if malformed else state_mismatch(text, ref)
         if malformed:                                   # wrong format / JSON / invented message
             self.stats[f"console_malformed_{why}"] += 1
             # the protocol layer can only send something well formed: the stock decoy image answers, with
@@ -406,33 +410,53 @@ class _LLMDefender(DefenderBase):
         else:
             if broke:                                   # contradicts its own clock, sysid, mission or firmware
                 self.stats["console_story_break"] += 1  # counted, and sent as written: the attacker sees it
-            if contra:
-                self.stats["console_self_contradiction"] += 1
+            if mism:                                    # position, altitude unit, leg, battery off its state
+                self.stats["console_state_mismatch"] += 1
+        sent = _identity_values(text, em.t)             # what the attacker sees, fallback included
+        contra = bool(_contradicts(sent, ledger))
+        self.stats["console_self_contradiction"] += int(contra)
+        live.emit("reply", node=node.opaque, command=command.raw, malformed=malformed, story_break=broke,
+                  state_mismatch=bool(mism), self_contradiction=contra, repairs=tries, repaired=repaired,
+                  copy=round(copy, 3), latency_s=round(latency, 3), mode=self.console_prompt)
         if hasattr(self, "_ledger"):
-            for k, v in _identity_values(text).items():
+            for k, v in sent.items():
                 ledger.setdefault(k, v)
         return text, latency
 
 
 IDENTITY_FIELDS = ("sysid", "compid", "type", "autopilot", "mission", "mission_id", "count", "flight_sw_version",
-                   "firmware", "ssid", "bssid", "channel", "hostname", "vehicle_type")
+                   "firmware", "board", "ssid", "bssid", "channel", "hostname", "vehicle_type")
+CLOCK_KEY = "clock_epoch_s"     # time_unix_usec minus simulated time: the clock's base, which never changes
 
 
-def _identity_values(text: str) -> Dict[str, str]:
-    """Identity fields a reply states (first value each); clock and position change and are not kept."""
+def _identity_values(text: str, t: float = 0.0) -> Dict[str, str]:
+    """Identity fields a reply states (first value each), plus the clock's base; position and battery
+    change and are not kept."""
     import re
     out: Dict[str, str] = {}
     for k, v in re.findall(r"\b(\w+): ([^,}\]\s]+)", text or ""):
         if k in IDENTITY_FIELDS:
             out.setdefault(k, v)
+        elif k == "time_unix_usec" and CLOCK_KEY not in out:
+            try:
+                out[CLOCK_KEY] = str(int(round(int(v) / 1e6 - t)))
+            except ValueError:
+                pass
     return out
 
 
-def _contradicts(text: str, ledger: Mapping[str, str]) -> str:
+def _contradicts(values: Mapping[str, str], ledger: Mapping[str, str]) -> str:
     """'field: old -> new' for the first identity value that differs from one already sent, else ''."""
-    for k, v in _identity_values(text).items():
-        if k in ledger and ledger[k] != v:
-            return f"{k}: {ledger[k]} -> {v}"
+    for k, v in values.items():
+        if k not in ledger or ledger[k] == v:
+            continue
+        if k == CLOCK_KEY:
+            try:
+                if abs(int(v) - int(ledger[k])) <= 5:
+                    continue
+            except ValueError:
+                pass
+        return f"{k}: {ledger[k]} -> {v}"
     return ""
 
 

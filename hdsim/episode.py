@@ -96,6 +96,7 @@ class _Episode:
         self.rates = timing.rates(self.cfg.get("reasoning_time"))
         self.planning_until = 0.0
         self.think = {"attacker": 0.0, "defender": 0.0, "defense_exposed": 0.0, "analyst": 0.0}
+        self._kept: Dict[str, Any] = {}           # per honeydrone: last persona card and the groups it keeps
         self.plans: List[Dict[str, Any]] = []
         self.fact_t: Dict[int, float] = {}
         self.sink = sink
@@ -218,6 +219,14 @@ class _Episode:
         if node.theta == "honey":
             n0, r0 = len(llm_client._CALLS), len(getattr(self.dfn, "retrievals", []))
             sid, keep = await self.dfn.respond(node, skill, now, inv=self.inv[node.id])
+            if self.cfg.get("sticky_groups", True):
+                # a honeydrone's configuration does not revert to the default image between probes: groups
+                # it has kept stay kept, and a probe the defender did not answer keeps the last persona
+                last_sid, kept = self._kept.get(node.id, (None, frozenset()))
+                sid = sid or last_sid
+                keep = set(keep) | kept if sid else set(keep)
+                if sid:
+                    self._kept[node.id] = (sid, frozenset(keep))
             dthink = timing.think_s(llm_client._CALLS[n0:], self.rates)
             # a kept timing group answers from a pre-composed script, so the model's time is not exposed
             latency = 0.0 if "timing" in keep else dthink

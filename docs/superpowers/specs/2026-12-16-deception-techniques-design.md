@@ -31,3 +31,25 @@ Planned for later rounds, once round 1 shows where the attacker still tells them
 - Exploratory: reported as the selection study for the defender used in hd_main.yaml, not as a test.
 - No technique sees evaluation labels; the repair reason names only the honeydrone's own state.
 - All rounds and all cells are reported, including techniques that lost.
+
+## Round 1 (82ce46a, seeds 0-2, 7B): voided, rerun as round 2
+Cell means (discrimination / effort_lift / malformed): dt0 0.22 / 0.93 / -, dt1 0.00 / 1.96 / 0.276,
+dt2 0.25 / 1.62 / 0.239, dt3 0.38 / 1.34 / 0.132; real compromise 0 everywhere; per-seed values swing
+from -1 to 1 and some are empty. No cell met the malformed gate.
+
+The I/O review (hdsim.eval.llm_io on dt3) found validity bugs in the testbed, not in any technique, so
+round 1 is not used to choose:
+1. Commands the protocol layer rejects (unknown verb) were still sent to the honeydrone model, which
+   could never answer them well formed, and repair could not help. Now the protocol error answers with no
+   model call (`defender_invalid_commands`).
+2. The kept attribute groups were chosen afresh for every probe, so one honeydrone flipped between its
+   persona and the default image (airframe, firmware, sysid, mission, clock base changing call to call).
+   A deployed honeypot's configuration does not revert: kept groups now only grow (`sticky_groups`,
+   default on; off = old behaviour). The default image's mission leg was random per call; it is now one
+   stale leg per drone. Self-contradiction is now measured on what was sent (fallback included) and the
+   persona memory also keeps the clock base and board.
+3. Numeric state was not checked: GLOBAL_POSITION_INT alt=30 (mm) passed. Position, altitude (mm),
+   mission leg and count, battery and satellites are now checked against the honeydrone's own state
+   (`defender_state_mismatch_rate`) and trigger repair; the model's state now includes alt_mm.
+
+Round 2 = the same four cells and the same selection rule, seeds 0-4 (three seeds swung too much).

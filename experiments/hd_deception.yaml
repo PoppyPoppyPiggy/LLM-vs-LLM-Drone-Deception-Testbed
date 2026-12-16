@@ -2,7 +2,7 @@
 # honeydrone's deception from the literature and choose the final technique by experiment. This file is
 # exploratory: its results choose the defender used in hd_main.yaml and are reported as such, never as a
 # confirmatory test. Design: docs/superpowers/specs/2026-12-16-deception-techniques-design.md
-spec: hdsim deception-technique comparison, round 1 (exploratory)
+spec: hdsim deception-technique comparison, round 2 (exploratory; round 1 ran on 82ce46a and was voided by validity bugs, see design doc)
 defaults:
   mode: event
   io: wire                # protocol-level interaction
@@ -22,6 +22,7 @@ defaults:
   dec_k: 4
   persona_memory: false
   repair: 0
+  sticky_groups: true     # round 2: a honeydrone's kept groups never revert to the default image
   reasoning_time:
     mode: measured        # GPU compute Ollama reports per call; queueing behind the other side excluded
     prompt_tps: 2000

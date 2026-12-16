@@ -377,3 +377,9 @@ Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
   what was then sent on the wire.
 - `rag_k: 0` in hd_main.yaml: the planner sees the whole attack-technique catalog; top-8 retrieval is an
   ablation.
+
+Round-1 fixes (12/16 evening): invalid commands answered by the protocol error with no model call;
+`sticky_groups` (default on) keeps a honeydrone's kept groups from reverting to the default image between
+probes; the default image keeps one stale mission leg; `state_mismatch` checks position, altitude (mm),
+leg, count, battery and satellites against the honeydrone's state (repair-triggering;
+`defender_state_mismatch_rate`); self-contradiction is measured on the sent text and includes the clock base.

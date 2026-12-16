@@ -458,6 +458,12 @@ class RepairMetricTest(unittest.TestCase):
         self.assertEqual(m["defender_repaired_rate"], 0.5)
         self.assertEqual(m["defender_self_contradiction_rate"], 0.5)
 
+    def test_state_mismatch_and_invalid_commands_are_reported(self):
+        from hdsim.eval.metrics import _wire
+        ds = {"console_replies": 4, "console_state_mismatch": 1, "console_invalid_command": 2}
+        m = _wire([{"command": "mav HEARTBEAT", "facts": []}], {"defender_stats": ds})
+        self.assertEqual((m["defender_state_mismatch_rate"], m["defender_invalid_commands"]), (0.25, 2))
+
 
 class DeceptionFactorEpisodeTest(unittest.TestCase):
     def test_cfg_turns_on_memory_and_repair(self):
@@ -469,3 +475,86 @@ class DeceptionFactorEpisodeTest(unittest.TestCase):
         self.assertGreater(ds.get("console_replies", 0), 0)
         self.assertGreaterEqual(ds.get("console_calls", 0), ds["console_replies"])
         self.assertTrue(any("values you already sent" in x["user"] for x in llm.log))
+
+
+class Round1FixesTest(StoryBreakTest):
+    """Fixes from the round-1 I/O review (12/16)."""
+
+    def test_invalid_command_gets_the_protocol_error_without_a_model_call(self):
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        c = parse_command("wifi connect mesh key")
+        text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertTrue(text.startswith("error:"))
+        self.assertEqual(d.llm.log, [])
+        self.assertEqual(lat, 0.0)
+
+    def test_position_in_wrong_units_is_a_state_mismatch_and_is_repaired(self):
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        c = parse_command("mav REQUEST_DATA_STREAM")
+        st = drone_state_of(em)
+        good = {"messages": [{"name": "GLOBAL_POSITION_INT",
+                              "fields": {"lat": st["position"]["lat_degE7"], "lon": st["position"]["lon_degE7"],
+                                         "alt": st["position"]["alt_mm"], "relative_alt": st["position"]["alt_mm"]}}]}
+        bad = {"messages": [{"name": "GLOBAL_POSITION_INT",
+                             "fields": {"lat": st["position"]["lat_degE7"], "lon": st["position"]["lon_degE7"],
+                                        "alt": 30, "relative_alt": 30}}]}
+        d.repair = 1
+        d.llm.script = [bad, good]
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_repaired"], 1)
+        self.assertIn("alt", d.llm.log[-1]["user"].split("rejected")[-1])
+        d.repair = 0
+        d.llm.script = [bad]
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_state_mismatch"], 1)
+
+    def test_fallback_that_changes_identity_counts_as_self_contradiction(self):
+        """What the attacker sees is what counts: a default-image fallback with another sysid is a
+        contradiction even though the model did not write it."""
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        c = parse_command("mav HEARTBEAT")
+        d._ledger[h.opaque] = {"sysid": "99"}
+        d.llm.script = [{"text": "{}"}]
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(d.stats["console_self_contradiction"], 1)
+
+
+def drone_state_of(em):
+    from hdsim.agents.defender import drone_state
+    return drone_state(em)
+
+
+class StickyGroupsTest(unittest.TestCase):
+    """A honeydrone's configuration does not revert to the default image between probes: groups it has
+    kept stay kept (cfg sticky_groups, default on)."""
+
+    def _maint(self, sticky):
+        from tests.hdsim.test_episode import ep
+        r = ep(atk="atk.scripted", dfn="def.rule", seed=1, window=1200, sticky_groups=sticky)
+        by = {}
+        for row in sorted(r["trace"], key=lambda x: x["t"]):
+            if row.get("defense") and row["defense"].get("skill"):
+                by.setdefault(row["target"], []).append(set(row["defense"]["maintained"]))
+        self.assertTrue(by)
+        return by
+
+    def test_kept_groups_only_grow(self):
+        for seq in self._maint(True).values():
+            for a, b in zip(seq, seq[1:]):
+                self.assertTrue(a <= b)
+
+    def test_off_restores_per_probe_groups(self):
+        self.assertTrue(any(any(not a <= b for a, b in zip(s, s[1:])) for s in self._maint(False).values()))
+
+
+class StockMissionTest(unittest.TestCase):
+    def test_default_image_reports_the_same_leg_at_the_same_time(self):
+        from hdsim.observe import Defense, _Emitter
+        w = build_world(6, 0.4, seed=3, skills=SK)
+        h = next(n for n in w.nodes if n.theta == "honey")
+        dfn = Defense("S1", frozenset(), story=None)
+        legs = {_Emitter(h, w, dfn, InvariantState(), random.Random(i), 200.0).mission()["leg"] for i in range(8)}
+        self.assertEqual(len(legs), 1)

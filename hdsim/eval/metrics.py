@@ -34,7 +34,8 @@ def _wire(rows, ev) -> Dict[str, Any]:
                 "defender_malformed_wrong_message_rate": None, "defender_reply_wall_ms": None,
                 "defender_story_break_rate": None, "defender_copy_rate": None, "attacker_took_suggestion_rate": None,
                 "defender_repair_rate": None, "defender_repaired_rate": None,
-                "defender_self_contradiction_rate": None}
+                "defender_self_contradiction_rate": None, "defender_state_mismatch_rate": None,
+                "defender_invalid_commands": None}
     ds = ev.get("defender_stats", {})
     ats = ev.get("attacker_stats", {})
     # rates are per reply sent; a reply can take more than one model call when repair is on (old traces
@@ -44,6 +45,8 @@ def _wire(rows, ev) -> Dict[str, Any]:
             "defender_repair_rate": (ds.get("console_repair_calls", 0) / calls) if calls else None,
             "defender_repaired_rate": (ds.get("console_repaired", 0) / calls) if calls else None,
             "defender_self_contradiction_rate": (ds.get("console_self_contradiction", 0) / calls) if calls else None,
+            "defender_state_mismatch_rate": (ds.get("console_state_mismatch", 0) / calls) if calls else None,
+            "defender_invalid_commands": ds.get("console_invalid_command", 0),
             "commands_dry_rate": sum(not r.get("facts") for r in cmd) / len(cmd),
             "defender_malformed_rate": (ds.get("console_malformed", 0) / calls) if calls else None,
             "defender_story_break_rate": (ds.get("console_story_break", 0) / calls) if calls else None,

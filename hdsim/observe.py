@@ -138,8 +138,8 @@ class _Emitter:
 
     def mission(self) -> Dict[str, Any]:
         leg = _leg(self.w, self.t)
-        if not self.keeps("cross_channel"):
-            leg = self.rng.randrange(self.w.swarm.n_legs)
+        if not self.keeps("cross_channel"):   # the default image holds one stale leg, the same on every call
+            leg = random.Random(f"stockleg:{self.n.id}").randrange(self.w.swarm.n_legs)
         mid = self.w.swarm.mission_id if not self.honey else (
             self.d.story.mission_id if self.keeps("cross_node") else f"M-{random.Random(self.n.id).randrange(1000, 9999)}")
         return {"t": round(self.t, 1), "mission": mid, "leg": leg, "legs": self.w.swarm.n_legs}
