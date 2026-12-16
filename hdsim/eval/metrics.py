@@ -237,6 +237,21 @@ def baseline_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def llm_time_split(calls: List[Dict[str, Any]]) -> Dict[str, Optional[float]]:
+    """Where model calls spent their wall time, summed: compute (prompt + generation), model loading, the
+    rest inside the Ollama server, and outside it (queueing in the client, network, JSON)."""
+    rep = [c for c in calls if c.get("total_ns") is not None and c.get("latency_ms") is not None]
+    if not rep:
+        return {"llm_compute_s": None, "llm_load_s": None, "llm_server_other_s": None, "llm_outside_server_s": None}
+    ns = lambda c, k: float(c.get(k) or 0) / 1e9
+    comp = sum(ns(c, "prompt_ns") + ns(c, "eval_ns") for c in rep)
+    load = sum(ns(c, "load_ns") for c in rep)
+    total = sum(ns(c, "total_ns") for c in rep)
+    wall = sum(float(c["latency_ms"]) / 1000.0 for c in rep)
+    return {"llm_compute_s": round(comp, 3), "llm_load_s": round(load, 3),
+            "llm_server_other_s": round(total - comp - load, 3), "llm_outside_server_s": round(wall - total, 3)}
+
+
 def latency_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
     """Time and cost: LLM reasoning on the simulated clock, compute, the wait a honeydrone's model adds
     to its replies, network position, and how long evidence takes to be used."""
@@ -279,6 +294,7 @@ def latency_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         "action_time_mean_s": _avg(r.get("t", 0.0) - r.get("t_start", r.get("t", 0.0)) for r in rows),
         "relay_action_share": (sum(bool(relay.get(r["target"])) for r in rows) / len(rows)) if rows else None,
         "worker_utilisation": busy / (int(ev.get("n_workers") or 1) * end),
+        **llm_time_split(calls),
     }
 
 

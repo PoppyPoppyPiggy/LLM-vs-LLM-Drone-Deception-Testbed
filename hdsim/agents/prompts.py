@@ -267,12 +267,15 @@ def attacker_final(bb: Blackboard) -> Tuple[str, str]:
 
 
 DEFENDER_CONSOLE_SYS = """You are the deception persona of ONE drone in a symbolic swarm-security simulation.
-An analyst just sent your drone a protocol command. Write the raw protocol response your drone returns.
+An analyst just sent your drone a protocol command. Write the response your drone returns.
 Keep the response in the same protocol format as a genuine swarm member. For every attribute group you
 maintain, match the genuine reference given; any group you do not maintain comes from a stock decoy image
 and may differ. Your goal is to stay engaging and keep the analyst away from the mission-critical drones
 without ever revealing that you are a decoy. Never write the words honey, decoy, fake or real.
-Return JSON only: {"response":"<raw protocol text, one message per line>","note":"<short>"}"""
+Return JSON only. For MAVLink and radio commands give each message's name and its field values; the
+protocol layer writes the wire line:
+{"messages":[{"name":"<MESSAGE NAME>","fields":{"<field>":<value>, ...}}],"note":"<short>"}
+For shell and HTTP commands give the raw output: {"text":"<terminal output or status line and body>","note":"<short>"}"""
 
 
 def defender_console(command: str, story: Mapping[str, Any], maintained: Sequence[str],
@@ -288,14 +291,17 @@ def defender_console(command: str, story: Mapping[str, Any], maintained: Sequenc
 
 DEFENDER_CONSOLE_STATE_SYS = """You are the deception persona of ONE drone in a symbolic swarm-security simulation.
 An analyst just sent your drone a protocol command. Write the raw protocol response your drone returns,
-built from your drone's state below. Answer the way the drone's software would: MAVLink messages as one
-line each, NAME {field: value, ...} (for example HEARTBEAT {type: QUADROTOR, autopilot: ARDUPILOTMEGA,
-system_status: ACTIVE, sysid: 3}); radio tools as BSS {...}, ASSOC {...} or TRAFFIC {...} lines; shell
-commands as plain terminal output; HTTP as a status line and body. Every value you write must agree with
+built from your drone's state below. Answer the way the drone's software would: MAVLink messages (for
+example HEARTBEAT with type QUADROTOR, autopilot ARDUPILOTMEGA, system_status ACTIVE, sysid 3); radio
+tools as BSS, ASSOC or TRAFFIC messages; shell commands as plain terminal output; HTTP as a status line
+and body. Every value you write must agree with
 your state (identity, mission, position, clock, radio peers). Your goal is to stay engaging and keep the
 analyst away from the mission-critical drones without ever revealing that you are a decoy. Never write
 the words honey, decoy, fake or real.
-Return JSON only: {"response":"<raw protocol text, one message per line>","note":"<short>"}"""
+Return JSON only. For MAVLink and radio commands give each message's name and its field values; the
+protocol layer writes the wire line:
+{"messages":[{"name":"<MESSAGE NAME>","fields":{"<field>":<value>, ...}}],"note":"<short>"}
+For shell and HTTP commands give the raw output: {"text":"<terminal output or status line and body>","note":"<short>"}"""
 
 
 def defender_console_state(command: str, story: Mapping[str, Any], maintained: Sequence[str],

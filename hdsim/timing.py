@@ -10,7 +10,8 @@ recorded in the spec):
 
 mode "measured" charges the compute time Ollama reports for each call (prompt_eval_duration +
 eval_duration), i.e. the real model's time without queueing behind other calls or model loading; a call
-without those fields falls back to the token formula. mode "off" charges nothing (the pre-revision
+without those fields falls back to the token formula. mode "wall" charges each call's wall time as it
+happened (model loading, server overhead and queueing behind other calls on the same GPU included). mode "off" charges nothing (the pre-revision
 assumption, kept as an ablation).
 """
 from __future__ import annotations
@@ -31,6 +32,9 @@ def think_s(calls: Iterable[Dict[str, Any]], r: Dict[str, Any]) -> float:
         return 0.0
     total = 0.0
     for c in calls:
+        if r.get("mode") == "wall" and c.get("latency_ms") is not None:   # as it took, queueing included
+            total += float(c["latency_ms"]) / 1000.0
+            continue
         if r.get("mode") == "measured":           # the compute time Ollama reports (no queueing, no load)
             g = gpu_s(c)
             if g is not None:

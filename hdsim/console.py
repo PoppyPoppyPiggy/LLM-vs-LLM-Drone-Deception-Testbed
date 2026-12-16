@@ -283,6 +283,28 @@ _EXPECT = {
 _SHELL_OK = re.compile(r"uid=|^PID|\.service|/mavros|^Linux |NAME=|not permitted|boot/|^/")
 
 
+def _val(v: Any) -> str:
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_val(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k}: {_val(x)}" for k, x in v.items()) + "}"
+    return str(v)
+
+
+def render_messages(msgs: Any) -> str:
+    """Wire lines from a model's structured reply: [{"name", "fields"}] or {NAME: {fields}}. The protocol
+    layer writes the framing; the values are the model's."""
+    if isinstance(msgs, dict):
+        msgs = [{"name": k, "fields": v} for k, v in msgs.items()]
+    lines = []
+    for m in msgs if isinstance(msgs, list) else []:
+        if not isinstance(m, dict) or not str(m.get("name") or "").strip():
+            continue
+        f = m.get("fields") if isinstance(m.get("fields"), dict) else {}
+        lines.append(f"{str(m['name']).strip().upper()} {_val(f)}")
+    return "\n".join(lines)
+
+
 def expected_reply(c: Command) -> str:
     """What the protocol frames the reply as, for this command: a message name, never its values."""
     if c.surface == "shell":

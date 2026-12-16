@@ -187,3 +187,20 @@ class MeasuredTimeTest(unittest.TestCase):
         from hdsim import timing
         r = timing.rates({"mode": "measured", "prompt_tps": 1000.0, "gen_tps": 100.0, "overhead_s": 0.0})
         self.assertAlmostEqual(timing.think_s([{"prompt_tokens": 1000, "completion_tokens": 100}], r), 2.0)
+
+
+class WallTimeTest(unittest.TestCase):
+    def test_wall_mode_charges_each_call_as_it_took(self):
+        from hdsim import timing
+        r = timing.rates({"mode": "wall"})
+        self.assertAlmostEqual(timing.think_s([{"latency_ms": 2500.0, "prompt_ns": 1}], r), 2.5)
+
+    def test_time_split_shows_where_a_call_spent_its_time(self):
+        from hdsim.eval.metrics import llm_time_split
+        calls = [{"latency_ms": 6000.0, "total_ns": 2_000_000_000, "load_ns": 500_000_000,
+                  "prompt_ns": 200_000_000, "eval_ns": 800_000_000}]
+        s = llm_time_split(calls)
+        self.assertAlmostEqual(s["llm_compute_s"], 1.0)
+        self.assertAlmostEqual(s["llm_load_s"], 0.5)
+        self.assertAlmostEqual(s["llm_server_other_s"], 0.5)
+        self.assertAlmostEqual(s["llm_outside_server_s"], 4.0)

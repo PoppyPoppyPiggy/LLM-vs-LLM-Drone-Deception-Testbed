@@ -354,10 +354,7 @@ class _LLMDefender(DefenderBase):
         # model on a shared GPU, so it is only recorded
         latency = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
         self.stats["console_calls"] += 1
-        raw = r.get("response")
-        if isinstance(raw, list):                       # one message per element: the lines of the reply
-            raw = "\n".join(str(x) for x in raw)
-        text = str(raw or "") if not r.get("_fallback") else ""
+        text = "" if r.get("_fallback") else _reply_text(r)
         copy = 0.0
         if text:                                        # how much of the emulator's answer the reply repeats
             import difflib
@@ -381,6 +378,22 @@ class _LLMDefender(DefenderBase):
         elif broke:                                     # contradicts its own clock, sysid, mission or firmware
             self.stats["console_story_break"] += 1      # counted, and sent as written: the attacker sees it
         return text, latency
+
+
+def _reply_text(r: Dict[str, Any]) -> str:
+    """The wire text of a model reply: structured messages rendered by the protocol layer, else raw text
+    (shell, HTTP, or an older-style "response" string or list of lines)."""
+    from hdsim.console import render_messages
+    if r.get("messages"):
+        return render_messages(r["messages"])
+    raw = r.get("text", r.get("response"))
+    if isinstance(raw, dict):                           # {NAME: {fields}}
+        return render_messages(raw)
+    if isinstance(raw, list):
+        if raw and all(isinstance(x, dict) for x in raw):
+            return render_messages(raw)
+        return "\n".join(str(x) for x in raw)
+    return str(raw or "")
 
 
 class LLMSingle(_LLMDefender):

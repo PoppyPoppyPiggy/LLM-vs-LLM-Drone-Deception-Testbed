@@ -335,3 +335,40 @@ class ReplyFormatTest(StoryBreakTest):
         want = 0.5 + (len(call["user"]) // 4) / 1000.0 + 10 / 10.0      # FakeLLM reports these token counts
         self.assertAlmostEqual(lat, want, places=3)
         self.assertGreater(d.stats["console_wall_ms"], -1)
+
+
+class StructuredReplyTest(StoryBreakTest):
+    """Diagnosis 12/16: the model had to put multi-line protocol text with braces inside a JSON string (a
+    double encoding 7B often breaks: it returns an object, nested JSON or several keys). Now the model fills
+    message names and field values; the protocol layer writes the line, as in a real honeypot."""
+
+    def _run(self, out):
+        from hdsim.console import parse_command
+        d, c, dfn, em, w, h = self._setup("unused")
+        d.llm.script = [out]
+        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        return d, text
+
+    def test_messages_with_fields_are_rendered(self):
+        from hdsim.observe import SIM_EPOCH_US
+        t = SIM_EPOCH_US + 200_000_000
+        d, text = self._run({"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t, "time_boot_ms": 9}}]})
+        self.assertEqual(d.stats["console_malformed"], 0)
+        self.assertEqual(text, f"SYSTEM_TIME {{time_unix_usec: {t}, time_boot_ms: 9}}")
+
+    def test_object_keyed_by_message_name_is_rendered(self):
+        from hdsim.observe import SIM_EPOCH_US
+        t = SIM_EPOCH_US + 200_000_000
+        d, text = self._run({"response": {"SYSTEM_TIME": {"time_unix_usec": t, "time_boot_ms": 9}}})
+        self.assertEqual(d.stats["console_malformed"], 0)
+        self.assertTrue(text.startswith("SYSTEM_TIME {"))
+
+    def test_lists_render_like_the_emulator(self):
+        from hdsim.console import render_messages
+        self.assertEqual(render_messages([{"name": "MSGS", "fields": {"sent": ["HEARTBEAT", "MISSION_ITEM"]}}]),
+                         "MSGS {sent: [HEARTBEAT, MISSION_ITEM]}")
+
+    def test_prompt_asks_for_fields_not_raw_text(self):
+        d, _ = self._run({"messages": [{"name": "SYSTEM_TIME", "fields": {}}]})
+        self.assertIn('"messages"', d.llm.log[-1]["system"])
+        self.assertIn('"fields"', d.llm.log[-1]["system"])

@@ -238,6 +238,25 @@ default image's reply, and replies waited 16 s on average. Changes:
   token rates (2000 / 60 per s) apply only to a call that reports no durations. Runs are therefore not
   bit-reproducible in timing across machines; the per-call durations are in `llm_io.jsonl`.
 
+## Honeydrone reply structure, reply audit and where time goes (12/16 afternoon)
+
+- Structured replies: for MAVLink and radio commands the honeydrone model returns
+  `{"messages":[{"name": ..., "fields": {...}}]}` and the protocol layer (`console.render_messages`)
+  writes the wire line, as the protocol stack of a real honeypot frames what its model fills. Shell and
+  HTTP stay raw text (`{"text": ...}`). Before, the model had to put multi-line protocol text with braces
+  inside a JSON string, a double encoding that 7B often broke. Older-style `response` strings, lists and
+  `{NAME: {fields}}` objects are still read. Every value is still the model's; only the framing is fixed.
+- `python3 -m hdsim.eval.reply_audit RESULTS` sorts every written reply in a results folder into
+  not_json, no_reply_field, object_not_text, prose, wrong_message or ok, with examples.
+- `reasoning_time.mode: wall` charges each model call's wall time as it happened (loading, server
+  overhead and queueing behind the other side's calls on the same GPU included); `measured` (default)
+  charges compute only. Metrics `llm_compute_s`, `llm_load_s`, `llm_server_other_s`,
+  `llm_outside_server_s` show where wall time went.
+- Where retrieval (RAG, BM25) is used: (1) the attacker planner retrieves the top `rag_k` (8) of the 48
+  attack techniques for its open goals and recent facts, and only those are offered; (2) the honeydrone
+  retrieves the top `dec_k` (4) of the 14 deception techniques for the attack it just saw. It is not used
+  when the honeydrone writes a reply, nor by the attacker's analyst.
+
 ## Time and cost
 
 LLM calls take simulated time (`timing.py`): `0.2 s + prompt tokens / 2000 + output tokens / 60`,
