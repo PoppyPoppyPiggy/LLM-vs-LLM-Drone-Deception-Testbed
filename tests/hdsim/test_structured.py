@@ -114,4 +114,13 @@ class ConfiguredIdentityTest(unittest.TestCase):
         self.assertEqual(p["board"]["enum"], ["hexa"])
 
     def test_configured_fields_are_listed(self):
-        self.assertEqual(set(console.CONFIG_FIELDS), {"type", "autopilot", "sysid", "flight_sw_version", "board"})
+        self.assertEqual(set(console.CONFIG_FIELDS), {"type", "autopilot", "sysid", "flight_sw_version", "board",
+                                                      "ssid", "bssid", "channel"})
+
+    def test_network_name_is_pinned(self):
+        """r7 dt1: all 9 honeydrone contradictions were BSS.ssid changed (SwarmNet -> SWARM-123). The swarm's
+        network name is configuration too."""
+        ref = "BSS {ssid: m-4821-mesh, signal: -61, enc: WPA2}"
+        p = self._p("wifi scan", ref)["BSS"]["properties"]
+        self.assertEqual(p["ssid"]["enum"], ["m-4821-mesh"])
+        self.assertEqual(p["signal"]["type"], "integer")

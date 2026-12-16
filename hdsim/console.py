@@ -561,7 +561,7 @@ PROTOCOL_ENUMS = {
 # static identity: configuration in a deployed honeypot (set once, as for a real drone), so a honeydrone's
 # reply schema pins each of these to its own configured value, read from its reference reply (rendered from
 # its persona, never from the evaluation labels); every other field is written by the model (round 7)
-CONFIG_FIELDS = ("type", "autopilot", "sysid", "flight_sw_version", "board")
+CONFIG_FIELDS = ("type", "autopilot", "sysid", "flight_sw_version", "board", "ssid", "bssid", "channel")
 
 
 def _slot(value: str, name: str = "") -> Dict[str, Any]:

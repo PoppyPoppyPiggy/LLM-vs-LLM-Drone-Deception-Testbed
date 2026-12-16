@@ -183,3 +183,16 @@ Fixes (structural, same in every cell):
 - `defender_state_mismatch_rate` is a different measure: a reply against the honeydrone's own hidden state
   (not visible to the attacker). It stays a defender-side diagnostic; from the next run it is counted per
   field (`state_mismatch_by_field` in the report).
+
+### Round 7 partial results (dt0-dt2) and fixes for the next round
+- Genuine contact appeared (dt1 seeds 0-4: 8/59/13/18/9 commands to genuine drones). Seed 3 had no
+  honeydrone contact in any cell: same world in every cell (leader and ground station are genuine and the
+  attacker's start goals point there), so this seed shows the honeydrones not drawing the attacker. Kept,
+  reported, never dropped.
+- dt1 honeydrone contradictions (9) were all `BSS.ssid changed`: the swarm network's name, bssid and channel
+  are configuration too and join `console.CONFIG_FIELDS` from the next round.
+- dt1 frozen replies (11): identical reply to a changing query (traffic). dt1 has no memory of what it sent,
+  so this is a property of the technique, reported as such.
+- Real compromise (dt0, dt1 mean 0.2): with genuine contact, unauthenticated control commands land on a
+  genuine flight controller at accept_p 0.12, independent of the deception technique. The pre-registered gate
+  ("zero real compromise") is not changed here; how to read it is 민성's decision.
