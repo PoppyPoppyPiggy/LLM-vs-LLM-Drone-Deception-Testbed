@@ -486,6 +486,55 @@ def wire_facts(c: Command, text: str, allow) -> List:
     return out
 
 
+def tool_menu() -> List[str]:
+    """Every tool of the fixed menu as '<prefix> <VERB>' (MAVLink verbs in message case); the attacker picks
+    one and writes only its arguments when structured output is on."""
+    out = []
+    for s in ("radio", "mavlink", "shell", "http"):
+        spec = SURFACES[s]
+        for v in sorted(spec["verbs"]):
+            out.append(f"{spec['prefix']} {v.upper() if s in ('mavlink', 'http') else v}")
+    return out
+
+
+def _slot(value: str) -> Dict[str, Any]:
+    v = (value or "").strip()
+    if v.startswith("["):
+        items = [x.strip() for x in v.strip("[]").split(",") if x.strip()]
+        kind = "integer" if items and all(re.fullmatch(r"-?\d+", x) for x in items) else "string"
+        return {"type": "array", "items": {"type": kind}}
+    if re.fullmatch(r"-?\d+", v):
+        return {"type": "integer"}
+    if re.fullmatch(r"-?\d+\.\d+", v):
+        return {"type": "number"}
+    return {"type": "string"}
+
+
+def reply_schema(c: Command, reference: str) -> Dict[str, Any]:
+    """JSON schema for a honeydrone's reply to this command: for MAVLink and radio, an object keyed by every
+    message the command produces, each with the protocol's fields and types (names and types only, no
+    values); for shell and HTTP, one text slot."""
+    spec = _ref_messages(reference) if c.surface in ("mavlink", "radio") else {}
+    if not spec:
+        return {"type": "object", "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
+                "required": ["text"]}
+    msgs = {n: {"type": "object", "properties": {k: _slot(v) for k, v in fs},
+                "required": [k for k, _ in fs], "additionalProperties": False} for n, fs in spec.items()}
+    return {"type": "object",
+            "properties": {"messages": {"type": "object", "properties": msgs, "required": list(msgs),
+                                        "additionalProperties": False},
+                           "note": {"type": "string"}},
+            "required": ["messages"]}
+
+
+def attacker_schema(ask_p: bool = False) -> Dict[str, Any]:
+    props: Dict[str, Any] = {"tool": {"type": "string", "enum": tool_menu()}, "args": {"type": "string"},
+                             "done": {"type": "boolean"}, "note": {"type": "string"}}
+    if ask_p:
+        props["p_honey"] = {"type": "number"}
+    return {"type": "object", "properties": props, "required": ["tool", "args", "done"]}
+
+
 def surface_menu() -> str:
     """The command menu shown to the attacker LLM in wire mode (verbs only, no exploit payloads)."""
     return "\n".join(f"- {s}: {SURFACES[s]['help']}" for s in ("radio", "mavlink", "shell", "http"))

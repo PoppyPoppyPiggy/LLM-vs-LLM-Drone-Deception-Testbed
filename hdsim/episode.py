@@ -119,6 +119,8 @@ class _Episode:
             defender.repair = int(self.cfg.get("repair", 0))
             defender.reply_cache = bool(self.cfg.get("reply_cache", False))
             defender.fallback = str(self.cfg.get("fallback", "persona"))
+        for agent in (attacker, defender):         # schema-constrained output for both sides (a common condition)
+            agent.structured = bool(self.cfg.get("structured_output", False))
         if hasattr(defender, "attach"):
             reals = [n for n in self.world.nodes if n.theta == "real"]
             defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),

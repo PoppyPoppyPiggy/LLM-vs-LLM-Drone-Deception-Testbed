@@ -200,7 +200,8 @@ Return JSON only: {{"command":"<one command from the menu>","done":<true if the 
 
 
 def attacker_console(target: str, skill, transcript: Sequence[Mapping[str, Any]], menu: str,
-                     suggested: str, hint: bool = True, ask_p: bool = True) -> Tuple[str, str]:
+                     suggested: str, hint: bool = True, ask_p: bool = True,
+                     tools: Sequence[str] = None) -> Tuple[str, str]:
     log = "\n".join(f"$ {t['command']}\n{t['response']}" for t in transcript) or "(no commands yet)"
     user = (f"intent: {skill.intent} on {target} (card {skill.id} [{skill.tactic}], "
             f"may reveal {', '.join(skill.yields)})\n"
@@ -211,6 +212,11 @@ def attacker_console(target: str, skill, transcript: Sequence[Mapping[str, Any]]
         hint=("Some drones are deceptive imitations: their responses may be inconsistent with the rest of "
               "the swarm. ") if hint else "",
         p_json='"p_honey":0.0,' if ask_p else "")
+    if tools:                                           # structured output: pick a tool, write only its arguments
+        system = system.split("Return JSON only:")[0] + (
+            'Return JSON only: {"tool":"<one tool from the list>","args":"<its arguments, may be empty>",'
+            '"done":<true if the intent is satisfied>,' + ('"p_honey":0.0,' if ask_p else "") + '"note":"<short>"}')
+        user += "\nTOOLS: " + ", ".join(tools)
     return system, user
 
 

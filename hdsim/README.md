@@ -416,3 +416,7 @@ Review fixes before round 4 (see the design doc): persona fallback (`fallback`),
 after first contact, protocol encoder (field set/order/types, message and field names in the prompt),
 MESSAGE.field ledger keys, command-result check, decisive-verdict shares with judged/total, drone-only
 effort_lift, honeydrone random stream, spec check before reusing a trace.
+
+`structured_output` (round 5): Ollama `format` = JSON schema. Honeydrone: `console.reply_schema(command, ref)`
+(every message and field of the protocol, typed, no values); attacker console: `console.attacker_schema`
+(tool enum from `console.tool_menu()`, free `args`). Off by default; on in hd_deception.yaml.

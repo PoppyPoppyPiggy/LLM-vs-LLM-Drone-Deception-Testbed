@@ -120,3 +120,14 @@ rates, honeydrones against genuine drones. AUROC moves to the appendix.
   AUROC appendix uses the first five replies per drone (M3); same-command grouping uses the whole command
   (M4). Honeydrones draw from their own random stream (M8). A trace made with another spec is not reused
   (C4). The launcher refuses starts from other origins.
+
+## Round 5: structured output as a common condition
+Round-4 smoke (66f0330, dt1 s0): 36.5% of honeydrone replies were templated (13 of 52 had a wrong field
+set even with the field names given) and 29 of 52 attacker commands were invalid. Both are format
+compliance of a 7B model, not deception or attack skill, and they differ by seed and cell, so they
+confound the comparison. Round 5 sets `structured_output: true` for every cell: the honeydrone's reply is
+decoded through a JSON schema of the protocol's messages, fields and types (names and types only, no
+values; `console.reply_schema`), and the attacker picks a tool from the fixed menu and writes only its
+arguments (`console.attacker_schema`). This mirrors a real honeypot's encoder and a real operator's
+tool set. What still differs between cells is what the values say. Reported: templated rate, attacker
+invalid rate (`attacker_invalid_rate`), so any remaining format failures stay visible.

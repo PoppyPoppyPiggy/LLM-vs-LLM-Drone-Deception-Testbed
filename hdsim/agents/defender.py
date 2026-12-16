@@ -287,10 +287,10 @@ class _LLMDefender(DefenderBase):
         hist.append(skill.id)
         return ev
 
-    async def _call(self, subrole: str, system: str, user: str) -> Dict[str, Any]:
+    async def _call(self, subrole: str, system: str, user: str, schema: Any = None) -> Dict[str, Any]:
         set_llm_context(role="defender", subrole=subrole)
         self.stats["calls"] += 1
-        r = await self.llm.chat(self.model, system, user, format="json",
+        r = await self.llm.chat(self.model, system, user, format=schema or "json",
                                 temperature=self.temperature, timeout=self.timeout,
                                 options={"seed": self.seed, "num_ctx": getattr(self, "num_ctx", 16384)})
         live.llm("defender", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
@@ -334,6 +334,7 @@ class _LLMDefender(DefenderBase):
     repair = 0                  # cfg repair: rejected replies go back to the model this many times
     reply_cache = False         # cfg reply_cache: a repeated static query gets the earlier reply (Galah-style)
     fallback = "persona"        # cfg fallback: a malformed reply is answered from the persona (or "stock" image)
+    structured = False          # cfg structured_output: the reply is decoded through the protocol's JSON schema
 
     async def write_response(self, node, command, defense, em, world, rng):
         """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
@@ -372,7 +373,11 @@ class _LLMDefender(DefenderBase):
         t0 = _time.perf_counter()
         tries, repaired = 0, False
         while True:
-            r = await self._call("console" if not tries else "console_repair", sys, user)
+            schema = None
+            if self.structured:                         # the model fills the protocol's slots (names/types only)
+                from hdsim.console import reply_schema
+                schema = reply_schema(command, ref)
+            r = await self._call("console" if not tries else "console_repair", sys, user, schema)
             self.stats["console_calls"] += 1
             text = "" if r.get("_fallback") else _reply_text(r, ref if command.surface in ("mavlink", "radio") else None)
             malformed = not response_wellformed(command, text)

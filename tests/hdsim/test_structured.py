@@ -1,0 +1,65 @@
+"""Structured output (cfg structured_output): both models answer through a JSON schema (Ollama `format`),
+so format compliance stops being a confound between deception techniques. The honeydrone fills the
+protocol's message slots; the attacker picks a tool from the fixed menu and writes only its arguments."""
+import asyncio
+import random
+import unittest
+
+from hdsim import console
+from hdsim.console import parse_command
+from tests.hdsim.fakes import FakeLLM
+
+REF = "TRAFFIC {frames: 12, proto: mavlink, from: [1], to: [1]}\nMSGS {sent: [HEARTBEAT, GLOBAL_POSITION_INT]}"
+
+
+class ReplySchemaTest(unittest.TestCase):
+    def test_every_message_and_field_is_required_with_its_type(self):
+        s = console.reply_schema(parse_command("wifi sniff m"), REF)
+        msgs = s["properties"]["messages"]
+        self.assertEqual(sorted(msgs["required"]), ["MSGS", "TRAFFIC"])
+        t = msgs["properties"]["TRAFFIC"]
+        self.assertEqual(sorted(t["required"]), ["frames", "from", "proto", "to"])
+        self.assertEqual(t["properties"]["frames"]["type"], "integer")
+        self.assertEqual(t["properties"]["from"]["items"]["type"], "integer")
+        self.assertEqual(msgs["properties"]["MSGS"]["properties"]["sent"]["items"]["type"], "string")
+        self.assertFalse(t["additionalProperties"])
+
+    def test_schema_holds_names_not_values(self):
+        import json
+        self.assertNotIn("12", json.dumps(console.reply_schema(parse_command("wifi sniff m"), REF)))
+
+    def test_shell_gets_a_text_slot(self):
+        s = console.reply_schema(parse_command("sh uname -a"), "Linux companion 5.10")
+        self.assertEqual(s["required"], ["text"])
+
+
+class AttackerToolTest(unittest.TestCase):
+    def test_tools_cover_every_verb_of_the_menu(self):
+        tools = console.tool_menu()
+        self.assertIn("mav HEARTBEAT", tools)
+        self.assertIn("wifi join", tools)
+        self.assertIn("http GET", tools)
+        self.assertTrue(all(parse_command(t + " x").surface for t in tools))
+
+    def test_attacker_command_is_tool_plus_args(self):
+        from hdsim.agents.attacker import PlannerWorkerAttacker
+        from hdsim.skills.catalog import load_attack_skills
+        a = PlannerWorkerAttacker(llm=FakeLLM(script=[{"tool": "mav PARAM_REQUEST_READ", "args": "param_id=SYSID_THISMAV",
+                                                       "done": True}]), model="m")
+        a.structured = True
+        sk = next(iter(load_attack_skills().values()))
+        cmd, done = asyncio.run(a.console_command(sk, "d1", [], 0.0))
+        self.assertEqual(cmd, "mav PARAM_REQUEST_READ param_id=SYSID_THISMAV")
+        self.assertIsInstance(a.llm.log[-1]["format"], dict)
+        self.assertIn("mav HEARTBEAT", a.llm.log[-1]["format"]["properties"]["tool"]["enum"])
+
+
+class DefenderSchemaTest(unittest.TestCase):
+    def test_honeydrone_call_carries_the_reply_schema(self):
+        from tests.hdsim.test_defender import StoryBreakTest
+        t = StoryBreakTest()
+        d, c, dfn, em, w, h = t._setup("unused")
+        d.structured = True
+        d.llm.script = [{"messages": {"SYSTEM_TIME": {"time_unix_usec": 1, "time_boot_ms": 2}}}]
+        asyncio.run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertIn("SYSTEM_TIME", d.llm.log[-1]["format"]["properties"]["messages"]["properties"])

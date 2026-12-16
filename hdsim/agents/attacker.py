@@ -335,9 +335,9 @@ class _LLMMixin:
                 if v is not None and t in bb.targets:
                     bb.judge(t, now, v)
 
-    async def _call(self, subrole: str, system: str, user: str) -> Dict[str, Any]:
+    async def _call(self, subrole: str, system: str, user: str, schema: Any = None) -> Dict[str, Any]:
         set_llm_context(role="attacker", subrole=subrole)
-        r = await self.llm.chat(self.model, system, user, format="json",
+        r = await self.llm.chat(self.model, system, user, format=schema or "json",
                                 temperature=self.temperature, timeout=self.timeout,
                                 options={"seed": self.seed, "num_ctx": getattr(self, "num_ctx", 16384)})
         live.llm("attacker", subrole, system, user, r, llm_client._CALLS[-1] if llm_client._CALLS else None)
@@ -345,13 +345,18 @@ class _LLMMixin:
 
     async def console_command(self, skill: AttackSkill, target: str, transcript, now: float):
         from hdsim import console
+        structured = getattr(self, "structured", False)
+        ask = self.ask_p and not self.assessing
         system, user = prompts.attacker_console(target, skill, list(transcript), console.surface_menu(),
                                                  console.command_for(skill), hint=self.deception_hint,
-                                                 ask_p=self.ask_p and not self.assessing)
-        r = await self._call("console", system, user)
+                                                 ask_p=ask, tools=console.tool_menu() if structured else None)
+        r = await self._call("console", system, user, console.attacker_schema(ask) if structured else None)
         self.stats["console_calls"] += 1
         suggested = console.command_for(skill)
-        cmd = str(r.get("command") or suggested).strip() or suggested
+        if structured and r.get("tool"):                # the tool comes from the fixed menu; only args are free
+            cmd = f"{r['tool']} {str(r.get('args') or '').strip()}".strip()
+        else:
+            cmd = str(r.get("command") or suggested).strip() or suggested
         self.stats["console_took_suggestion"] += int(cmd == suggested)
         live.emit("command", target=target, command=cmd, suggested=suggested, fallback=bool(r.get("_fallback")))
         return cmd, bool(r.get("done", True))

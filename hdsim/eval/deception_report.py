@@ -102,6 +102,9 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
     for name, rs in sorted(cells.items()):
         ms = [r.get("_m") or episode_metrics(r) for r in rs]
         means = {k: _mean([m.get(k) for m in ms]) for k in KEYS}
+        inv = [sum(str(c.get("response") or "").startswith("error:") for c in cs) / len(cs)
+               for r in rs if (cs := _cmds(r))]
+        means["attacker_invalid_rate"] = _mean(inv)
         out[name] = {"episodes": len(rs),
                      # primary reading: does a honeydrone contradict itself or freeze, compared with genuine drones
                      "consistency": consistency(rs), "means": means,
