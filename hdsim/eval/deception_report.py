@@ -77,6 +77,8 @@ def episode_flags(r: Dict[str, Any], m: Dict[str, Any]) -> List[str]:
     flags = []
     if not any(th.get(c["target"]) == "honey" for c in cs):
         flags.append("no honeydrone contact")
+    if not any(th.get(c["target"]) == "real" for c in cs):
+        flags.append("no genuine-drone contact (no consistency baseline)")
     if cs and sum(str(c.get("response") or "").startswith("error:") for c in cs) > len(cs) / 2:
         flags.append("over half the commands invalid")
     if m.get("effort_lift") is None:

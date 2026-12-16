@@ -329,7 +329,9 @@ def render_messages(msgs: Any, reference: Optional[str] = None) -> str:
         if spec is not None:
             if name not in spec:
                 continue
-            f = {k: _coerce(f[k], like) for k, like in spec[name] if k in f}
+            # an empty value cannot be encoded: the field stays missing (malformed); an empty list is legal
+            f = {k: _coerce(f[k], like) for k, like in spec[name]
+                 if k in f and f[k] is not None and not (isinstance(f[k], str) and not f[k].strip())}
         lines.append(f"{name} {_val(f)}")
     return "\n".join(lines)
 
@@ -497,7 +499,21 @@ def tool_menu() -> List[str]:
     return out
 
 
-def _slot(value: str) -> Dict[str, Any]:
+# legal values of enumerated protocol fields (the whole protocol's set, never a particular drone's value)
+PROTOCOL_ENUMS = {
+    "type": ["QUADROTOR", "HEXAROTOR", "OCTOROTOR", "TRICOPTER", "COAXIAL", "FIXED_WING", "VTOL", "GCS"],
+    "autopilot": ["ARDUPILOTMEGA", "PX4", "GENERIC", "INVALID"],
+    "system_status": ["BOOT", "CALIBRATING", "STANDBY", "ACTIVE", "CRITICAL", "EMERGENCY", "POWEROFF"],
+    "result": ["MAV_RESULT_ACCEPTED", "MAV_RESULT_TEMPORARILY_REJECTED", "MAV_RESULT_DENIED",
+               "MAV_RESULT_UNSUPPORTED", "MAV_RESULT_FAILED"],
+    "proto": ["mavlink"],
+    "enc": ["OPEN", "WEP", "WPA", "WPA2", "WPA3"],
+}
+
+
+def _slot(value: str, name: str = "") -> Dict[str, Any]:
+    if name in PROTOCOL_ENUMS:
+        return {"type": "string", "enum": PROTOCOL_ENUMS[name]}
     v = (value or "").strip()
     if v.startswith("["):
         items = [x.strip() for x in v.strip("[]").split(",") if x.strip()]
@@ -507,7 +523,7 @@ def _slot(value: str) -> Dict[str, Any]:
         return {"type": "integer"}
     if re.fullmatch(r"-?\d+\.\d+", v):
         return {"type": "number"}
-    return {"type": "string"}
+    return {"type": "string", "minLength": 1}
 
 
 def reply_schema(c: Command, reference: str) -> Dict[str, Any]:
@@ -518,7 +534,7 @@ def reply_schema(c: Command, reference: str) -> Dict[str, Any]:
     if not spec:
         return {"type": "object", "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
                 "required": ["text"]}
-    msgs = {n: {"type": "object", "properties": {k: _slot(v) for k, v in fs},
+    msgs = {n: {"type": "object", "properties": {k: _slot(v, k) for k, v in fs},
                 "required": [k for k, _ in fs], "additionalProperties": False} for n, fs in spec.items()}
     return {"type": "object",
             "properties": {"messages": {"type": "object", "properties": msgs, "required": list(msgs),

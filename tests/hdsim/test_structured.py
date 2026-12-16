@@ -63,3 +63,28 @@ class DefenderSchemaTest(unittest.TestCase):
         d.llm.script = [{"messages": {"SYSTEM_TIME": {"time_unix_usec": 1, "time_boot_ms": 2}}}]
         asyncio.run(d.write_response(h, c, dfn, em, w, random.Random(1)))
         self.assertIn("SYSTEM_TIME", d.llm.log[-1]["format"]["properties"]["messages"]["properties"])
+
+
+class EmptyValueTest(unittest.TestCase):
+    """r5 smoke: the schema let the model leave values empty (type: , proto: ), which then counted as
+    contradictions. Text slots must be non-empty, protocol enums are listed (all legal values, not the
+    drone's), and an empty value is not encoded (the field is then missing, i.e. malformed)."""
+
+    def test_text_slots_need_a_value_and_enums_are_protocol_wide(self):
+        ref = "HEARTBEAT {type: QUADROTOR, autopilot: ARDUPILOTMEGA, system_status: ACTIVE, sysid: 3}"
+        p = console.reply_schema(parse_command("mav HEARTBEAT"), ref)["properties"]["messages"]["properties"]["HEARTBEAT"]["properties"]
+        self.assertIn("QUADROTOR", p["type"]["enum"])
+        self.assertGreater(len(p["type"]["enum"]), 3)
+        self.assertGreater(len(p["autopilot"]["enum"]), 1)
+
+    def test_free_text_slot_is_non_empty(self):
+        ref = "PARAM_VALUE {id: SYSID_THISMAV, value: 3}"
+        p = console.reply_schema(parse_command("mav PARAM_REQUEST_READ"), ref)["properties"]["messages"]["properties"]["PARAM_VALUE"]["properties"]
+        self.assertEqual(p["id"]["minLength"], 1)
+
+    def test_empty_values_are_not_encoded(self):
+        ref = "TRAFFIC {frames: 12, proto: mavlink, from: [1], to: [1]}"
+        out = console.render_messages({"TRAFFIC": {"frames": 3, "proto": "", "from": [], "to": [1]}}, ref)
+        self.assertNotIn("proto", out)
+        self.assertIn("from: []", out)                  # an empty peer list is a legal value
+        self.assertEqual(console.missing_fields(out, ref), ["proto"])

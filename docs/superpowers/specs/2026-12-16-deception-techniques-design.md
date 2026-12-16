@@ -131,3 +131,12 @@ values; `console.reply_schema`), and the attacker picks a tool from the fixed me
 arguments (`console.attacker_schema`). This mirrors a real honeypot's encoder and a real operator's
 tool set. What still differs between cells is what the values say. Reported: templated rate, attacker
 invalid rate (`attacker_invalid_rate`), so any remaining format failures stay visible.
+
+## Round 6
+Round-5 smoke (2084a0b, dt1 s0): the schema was accepted, templated 0.049, attacker invalid 0, but state
+mismatch rose to 0.317 and self-contradiction to 0.220 because the schema allowed empty values
+(`type: `, `proto: `), which then read as changes. Fixes: text slots need at least one character;
+enumerated protocol fields list the protocol's legal values (all of them, never the drone's own); an empty
+value is not encoded, so the field is missing and the reply malformed. Round 5 was stopped and kept as
+`__r5_aborted`. The smoke also had no command to a genuine drone (one seed); deception_report now flags
+episodes with no genuine contact, since consistency then has no baseline.
