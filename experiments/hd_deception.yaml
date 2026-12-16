@@ -1,0 +1,54 @@
+# Deception-technique comparison (exploratory, round 1). Written 2026-12-16 after 민성 asked to improve the
+# honeydrone's deception from the literature and choose the final technique by experiment. This file is
+# exploratory: its results choose the defender used in hd_main.yaml and are reported as such, never as a
+# confirmatory test. Design: docs/superpowers/specs/2026-12-16-deception-techniques-design.md
+spec: hdsim deception-technique comparison, round 1 (exploratory)
+defaults:
+  mode: event
+  io: wire                # protocol-level interaction
+  window_s: 900
+  budget: 200
+  n_nodes: 8
+  honey_ratio: 0.35
+  n_workers: 3
+  min_gap_s: 60
+  temperature: 0.7
+  timeout: 120
+  defender_model: qwen2.5:7b
+  attacker_model: qwen2.5:7b
+  attacker: atk.planner_worker
+  think: "off"
+  rag_k: 0                # the whole attack-technique catalog (48) is offered; no retrieval cut
+  dec_k: 4
+  persona_memory: false
+  repair: 0
+  reasoning_time:
+    mode: measured        # GPU compute Ollama reports per call; queueing behind the other side excluded
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+  seeds: 0-4
+exclusion:
+  metric: fallback_rate
+  max: 0.2
+cells:
+# default honeypot image, scripted emulation only (HoneyDrone, Daubert et al., NOMS 2018)
+- name: dt0_default-image
+  block: 1
+  defender: def.dummy
+# LLM writes every reply from the drone's state (shelLM, Sladic et al., EuroS&PW 2024)
+- name: dt1_llm-persona
+  block: 1
+  defender: def.llm_single
+# + session state: identity values already sent are kept (HoneyGPT, Wang et al., arXiv 2406.01882)
+- name: dt2_persona-memory
+  block: 1
+  defender: def.llm_single
+  persona_memory: true
+# + protocol conformance: a rejected reply goes back once before the default image answers
+#   (protocol deviations fingerprint honeypots: Vetterl and Clayton, WOOT 2018)
+- name: dt3_persona-memory-repair
+  block: 1
+  defender: def.llm_single
+  persona_memory: true
+  repair: 1

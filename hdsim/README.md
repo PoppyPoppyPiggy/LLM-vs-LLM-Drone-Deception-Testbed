@@ -360,3 +360,20 @@ Design: `docs/superpowers/specs/2026-12-15-misbelief-evaluation-design.md`.
   `misbelief_high_value` only as a difference from a cell without role claims.
 - Label-free check: `python3 -m hdsim.eval.blind_pairs RESULTS --out pairs.jsonl --key key.json`, then
   `--score answers.json --key key.json`.
+
+## Deception techniques, real model I/O, whole catalog (12/16)
+
+- Honeydrone factors: `persona_memory` (the identity values a honeydrone already sent, such as sysid,
+  type, firmware, mission, are listed in its next prompt; changing one is counted as
+  `defender_self_contradiction_rate`) and `repair` (a malformed, story-breaking or self-contradicting
+  reply goes back to the model with the reason, up to `repair` times, before the default honeypot image
+  answers; `defender_repair_rate`, `defender_repaired_rate`). Both off by default. Every call is on the
+  attacker's clock. Rates are now per reply sent (`console_replies`), not per model call.
+- Comparison spec `experiments/hd_deception.yaml` (dt0 default image, dt1 LLM persona, dt2 + memory,
+  dt3 + memory + repair), each tied to a paper; selection rule fixed in
+  `docs/superpowers/specs/2026-12-16-deception-techniques-design.md`.
+- Real input and output: `python3 -m hdsim.eval.llm_io RESULTS [--cell REGEX] [--role defender] --out io.md`
+  writes every model call's system prompt (once each), input and raw output, and for honeydrone replies
+  what was then sent on the wire.
+- `rag_k: 0` in hd_main.yaml: the planner sees the whole attack-technique catalog; top-8 retrieval is an
+  ablation.

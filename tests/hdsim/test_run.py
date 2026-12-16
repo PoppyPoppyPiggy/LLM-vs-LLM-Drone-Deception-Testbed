@@ -86,3 +86,18 @@ class TagTest(unittest.TestCase):
     def test_no_tag_keeps_the_spec_name(self):
         spec = {"defaults": {}, "cells": [{"name": "b3_x__y", "attacker": "a", "defender": "d"}]}
         self.assertEqual(runner.cell_config(spec, spec["cells"][0], {}, "sha")["cell"], "b3_x__y")
+
+
+class DeceptionSpecTest(unittest.TestCase):
+    def test_cells_carry_the_technique_factors(self):
+        import yaml
+        from hdsim.run import cell_config, select_cells
+        spec = yaml.safe_load(open("experiments/hd_deception.yaml"))
+        cells = {c["name"]: c for c in select_cells(spec, None, False)}
+        cfg = cell_config(spec, cells["dt3_persona-memory-repair"], {}, "x")
+        self.assertEqual((cfg["persona_memory"], cfg["repair"], cfg["io"], cfg["rag_k"]), (True, 1, "wire", 0))
+        self.assertFalse(cell_config(spec, cells["dt1_llm-persona"], {}, "x")["persona_memory"])
+
+    def test_main_spec_offers_the_whole_catalog(self):
+        import yaml
+        self.assertEqual(yaml.safe_load(open("experiments/hd_main.yaml"))["defaults"]["rag_k"], 0)

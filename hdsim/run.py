@@ -155,7 +155,8 @@ def main(argv: List[str] | None = None) -> List[Dict[str, Any]]:
     seeds = parse_seeds(a.seeds or spec["defaults"].get("seeds", "0-15"))
     if a.dry_run:
         for c in cells:
-            print(f"{c['name']}\t{c['attacker']}\t{c['defender']}\t{c.get('attacker_model', '')}")
+            d = {**spec["defaults"], **c}             # a cell may take its agents from the defaults
+            print(f"{c['name']}\t{d.get('attacker')}\t{d.get('defender')}\t{d.get('attacker_model', '')}")
         print(f"{len(cells)} cells x {len(seeds)} seeds = {len(cells) * len(seeds)} episodes; spec sha256 {sha[:12]}")
         return cells
     out = Path(a.out)

@@ -112,6 +112,9 @@ class _Episode:
         _console.ACCEPT_P = float(self.cfg.get("accept_p", 0.12))     # set every episode: no carry-over
         if hasattr(defender, "console_prompt"):
             defender.console_prompt = str(self.cfg.get("defender_prompt", "state"))
+            # deception technique factors (docs/superpowers/specs/2026-12-16-deception-techniques-design.md)
+            defender.persona_memory = bool(self.cfg.get("persona_memory", False))
+            defender.repair = int(self.cfg.get("repair", 0))
         if hasattr(defender, "attach"):
             reals = [n for n in self.world.nodes if n.theta == "real"]
             defender.attach([n for n in self.world.nodes if n.theta == "honey"], self.world.swarm.public(),

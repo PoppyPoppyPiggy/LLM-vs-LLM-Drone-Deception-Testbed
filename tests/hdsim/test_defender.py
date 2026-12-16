@@ -372,3 +372,100 @@ class StructuredReplyTest(StoryBreakTest):
         d, _ = self._run({"messages": [{"name": "SYSTEM_TIME", "fields": {}}]})
         self.assertIn('"messages"', d.llm.log[-1]["system"])
         self.assertIn('"fields"', d.llm.log[-1]["system"])
+
+
+class PersonaMemoryTest(StoryBreakTest):
+    """Persona memory (HoneyGPT-style session state): a honeydrone remembers the identity values it already
+    sent and is told to keep them; a reply that changes one is a self-contradiction."""
+
+    def _two(self, first, second, memory=True):
+        d, c, dfn, em, w, h = self._setup("unused")
+        from hdsim.console import parse_command
+        c = parse_command("mav HEARTBEAT")          # the replies below are HEARTBEATs
+        d.persona_memory = memory
+        d.llm.script = [first, second]
+        run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        return d, text
+
+    def test_sent_identity_values_are_in_the_next_prompt(self):
+        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "sysid": 7}}]},
+                         {"messages": [{"name": "HEARTBEAT", "fields": {"type": "QUADROTOR", "sysid": 7}}]})
+        self.assertIn("sysid: 7", d.llm.log[-1]["user"])
+        self.assertIn("values you already sent", d.llm.log[-1]["user"])
+
+    def test_changed_identity_value_is_counted(self):
+        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 7}}]},
+                         {"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 9}}]})
+        self.assertEqual(d.stats["console_self_contradiction"], 1)
+
+    def test_memory_off_keeps_the_old_prompt(self):
+        d, _ = self._two({"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 7}}]},
+                         {"messages": [{"name": "HEARTBEAT", "fields": {"sysid": 7}}]}, memory=False)
+        self.assertNotIn("values you already sent", d.llm.log[-1]["user"])
+
+
+class RepairTest(StoryBreakTest):
+    """One repair pass: a rejected reply goes back to the model once with the reason; only if the second
+    answer is still malformed does the default honeypot image answer. Both waits count."""
+
+    def _go(self, outs, repair=1):
+        d, c, dfn, em, w, h = self._setup("unused")
+        d.repair = repair
+        d.llm.script = list(outs)
+        text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        return d, text, lat
+
+    def test_malformed_then_good_is_repaired(self):
+        from hdsim.observe import SIM_EPOCH_US
+        t = SIM_EPOCH_US + 200_000_000
+        d, text, _ = self._go([{"text": "{}"}, {"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t}}]}])
+        self.assertEqual((d.stats["console_repair_calls"], d.stats["console_repaired"]), (1, 1))
+        self.assertEqual(d.stats["console_malformed"], 0)
+        self.assertIn(str(t), text)
+        self.assertIn("rejected", d.llm.log[-1]["user"])
+
+    def test_still_malformed_falls_back(self):
+        d, _, _ = self._go([{"text": "{}"}, {"text": "{}"}])
+        self.assertEqual((d.stats["console_repair_calls"], d.stats["console_malformed"]), (1, 1))
+
+    def test_story_break_is_repaired_too(self):
+        from hdsim.observe import SIM_EPOCH_US
+        t = SIM_EPOCH_US + 200_000_000
+        d, text, _ = self._go([{"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": 1622505600000000}}]},
+                               {"messages": [{"name": "SYSTEM_TIME", "fields": {"time_unix_usec": t}}]}])
+        self.assertEqual(d.stats["console_story_break"], 0)
+        self.assertEqual(d.stats["console_repaired"], 1)
+
+    def test_repair_wait_counts_both_calls(self):
+        _, _, one = self._go([{"text": "{}"}, {"text": "{}"}], repair=0)
+        _, _, two = self._go([{"text": "{}"}, {"text": "{}"}], repair=1)
+        self.assertGreater(two, one)
+
+    def test_repair_off_is_the_default(self):
+        d, _, _ = self._go([{"text": "{}"}], repair=0)
+        self.assertEqual(d.stats["console_repair_calls"], 0)
+
+
+class RepairMetricTest(unittest.TestCase):
+    def test_rates_are_per_reply_not_per_model_call(self):
+        from hdsim.eval.metrics import _wire
+        ds = {"console_calls": 4, "console_replies": 2, "console_malformed": 1, "console_repair_calls": 2,
+              "console_repaired": 1, "console_self_contradiction": 1}
+        m = _wire([{"command": "mav HEARTBEAT", "facts": []}], {"defender_stats": ds})
+        self.assertEqual(m["defender_malformed_rate"], 0.5)
+        self.assertEqual(m["defender_repair_rate"], 1.0)
+        self.assertEqual(m["defender_repaired_rate"], 0.5)
+        self.assertEqual(m["defender_self_contradiction_rate"], 0.5)
+
+
+class DeceptionFactorEpisodeTest(unittest.TestCase):
+    def test_cfg_turns_on_memory_and_repair(self):
+        from tests.hdsim.test_episode import ep
+        llm = FakeLLM(seed=2)
+        r = ep(atk="atk.planner_worker", dfn="def.llm_single", llm=llm, io="protocol", window=800, n_nodes=6,
+               honey_ratio=0.34, seed=2, persona_memory=True, repair=1)
+        ds = r["eval"]["defender_stats"]
+        self.assertGreater(ds.get("console_replies", 0), 0)
+        self.assertGreaterEqual(ds.get("console_calls", 0), ds["console_replies"])
+        self.assertTrue(any("values you already sent" in x["user"] for x in llm.log))

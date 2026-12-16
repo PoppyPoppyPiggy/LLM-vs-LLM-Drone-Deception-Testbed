@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Set, Tuple
 
 from core import llm_client
 from core.llm_client import set_llm_context
@@ -265,6 +265,7 @@ class _LLMDefender(DefenderBase):
         self.cards = {k: self.ds[k] for k in WORKER_SKILLS}     # workers are offered S1–S12 and S14
         self.focus: Optional[str] = None
         self.dec_k = int(dec_k)
+        self._ledger: Dict[str, Dict[str, str]] = {}   # per honeydrone: identity values already sent
         self.dindex = CardIndex({k: deception_text(v) for k, v in self.cards.items()})
         self.retrievals: List[Dict[str, Any]] = []
 
@@ -328,9 +329,14 @@ class _LLMDefender(DefenderBase):
                                                                                self.offered(skill, now))))
         return self._done(node, skill, now, *res) if res else self._fallback(node, skill, now)
 
+    persona_memory = False      # cfg persona_memory: keep the identity values already sent (HoneyGPT-style state)
+    repair = 0                  # cfg repair: rejected replies go back to the model this many times
+
     async def write_response(self, node, command, defense, em, world, rng):
         """The honeydrone's LLM writes the raw response. It is validated by the same protocol parser;
-        malformed or empty text falls back to the stock decoy emulator (which is detectable)."""
+        malformed text falls back to the stock decoy emulator (which is detectable). With persona memory
+        the model is told the identity values it already sent; with repair a rejected reply goes back to the
+        model with the reason before any fallback. The attacker waits for every call made."""
         from hdsim.console import expected_reply, render_response, response_wellformed, story_consistent
         import time as _time
         from core import llm_client
@@ -345,29 +351,51 @@ class _LLMDefender(DefenderBase):
             sys, user = prompts.defender_console_state(command.raw, story, sorted(defense.maintained),
                                                        drone_state(em))
         user += f"\nreply message the protocol expects: {expect}"
+        ledger = self._ledger.setdefault(node.opaque, {}) if hasattr(self, "_ledger") else {}
+        if self.persona_memory and ledger:
+            user += ("\nvalues you already sent to this analyst (stay with them): "
+                     + ", ".join(f"{k}: {v}" for k, v in sorted(ledger.items())))
         n0 = len(llm_client._CALLS)
         t0 = _time.perf_counter()
-        r = await self._call("console", sys, user)
+        tries, repaired = 0, False
+        while True:
+            r = await self._call("console" if not tries else "console_repair", sys, user)
+            self.stats["console_calls"] += 1
+            text = "" if r.get("_fallback") else _reply_text(r)
+            malformed = not response_wellformed(command, text)
+            problem = None
+            if malformed:
+                why = "unparsable" if r.get("_fallback") else "empty" if not text.strip() else "wrong_message"
+                problem = (f"it was not a well-formed {expect} reply"
+                           f" (you sent: {(text.splitlines() or ['nothing'])[0][:120]})")
+            elif not story_consistent(text, ref):
+                problem = "a clock, sysid, mission or firmware value disagrees with your drone's state"
+            elif self.persona_memory and _contradicts(text, ledger):
+                problem = "it changes a value you already sent: " + _contradicts(text, ledger)
+            if problem is None or tries >= int(self.repair):
+                break
+            tries += 1
+            self.stats["console_repair_calls"] += 1
+            user += f"\nyour previous answer was rejected by the protocol layer: {problem}. Answer again."
+        repaired = tries > 0 and problem is None
+        self.stats["console_replies"] += 1
+        self.stats["console_repaired"] += int(repaired)
         self.stats["console_wall_ms"] += int(1000 * (_time.perf_counter() - t0))
-        # the wait the attacker sees is the model's time from its token counts at the run's rates, like every
-        # other model time on the simulated clock; wall time also holds queueing behind the attacker's own
-        # model on a shared GPU, so it is only recorded
+        # the wait the attacker sees is the model's time for every call made for this reply, on the run's
+        # reasoning-time mode (measured compute by default; wall only when chosen)
         latency = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
-        self.stats["console_calls"] += 1
-        text = "" if r.get("_fallback") else _reply_text(r)
         copy = 0.0
         if text:                                        # how much of the emulator's answer the reply repeats
             import difflib
             copy = difflib.SequenceMatcher(None, text, ref).ratio()
             self.stats["console_copy_milli"] += int(1000 * copy)
-        malformed = not response_wellformed(command, text)
         broke = (not malformed) and not story_consistent(text, ref)
+        contra = (not malformed) and bool(_contradicts(text, ledger))
         live.emit("reply", node=node.opaque, command=command.raw, malformed=malformed, story_break=broke,
+                  self_contradiction=contra, repairs=tries, repaired=repaired,
                   copy=round(copy, 3), latency_s=round(latency, 3), mode=self.console_prompt)
-        if malformed:
-            why = "unparsable" if r.get("_fallback") else "empty" if not text.strip() else "wrong_message"
-            self.stats[f"console_malformed_{why}"] += 1
         if malformed:                                   # wrong format / JSON / invented message
+            self.stats[f"console_malformed_{why}"] += 1
             # the protocol layer can only send something well formed: the stock decoy image answers, with
             # none of the swarm story, and the attacker still waited for the model
             self.stats["console_malformed"] += 1
@@ -375,9 +403,37 @@ class _LLMDefender(DefenderBase):
             from hdsim.observe import _Emitter
             stock = _Emitter(node, world, replace(defense, maintained=frozenset()), em.inv, rng, em.t)
             text = render_response(command, node, stock, world, rng)
-        elif broke:                                     # contradicts its own clock, sysid, mission or firmware
-            self.stats["console_story_break"] += 1      # counted, and sent as written: the attacker sees it
+        else:
+            if broke:                                   # contradicts its own clock, sysid, mission or firmware
+                self.stats["console_story_break"] += 1  # counted, and sent as written: the attacker sees it
+            if contra:
+                self.stats["console_self_contradiction"] += 1
+        if hasattr(self, "_ledger"):
+            for k, v in _identity_values(text).items():
+                ledger.setdefault(k, v)
         return text, latency
+
+
+IDENTITY_FIELDS = ("sysid", "compid", "type", "autopilot", "mission", "mission_id", "count", "flight_sw_version",
+                   "firmware", "ssid", "bssid", "channel", "hostname", "vehicle_type")
+
+
+def _identity_values(text: str) -> Dict[str, str]:
+    """Identity fields a reply states (first value each); clock and position change and are not kept."""
+    import re
+    out: Dict[str, str] = {}
+    for k, v in re.findall(r"\b(\w+): ([^,}\]\s]+)", text or ""):
+        if k in IDENTITY_FIELDS:
+            out.setdefault(k, v)
+    return out
+
+
+def _contradicts(text: str, ledger: Mapping[str, str]) -> str:
+    """'field: old -> new' for the first identity value that differs from one already sent, else ''."""
+    for k, v in _identity_values(text).items():
+        if k in ledger and ledger[k] != v:
+            return f"{k}: {ledger[k]} -> {v}"
+    return ""
 
 
 def _reply_text(r: Dict[str, Any]) -> str:
