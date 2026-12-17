@@ -185,8 +185,10 @@ class DefenseLedger:
         for x in self.lures:
             if x.carrier != opaque or x.id in self.shown:
                 continue
-            if (x.name and len(x.name) >= 4 and x.name.lower() in low) or (self.decoy_key and self.decoy_key in x.text and self.decoy_key in text) \
-                    or (self.decoy and self.decoy in x.text and re.search(rf"\b{re.escape(self.decoy)}\b", text)):
+            # its own name or its own text, not merely the station it names: one STATUSTEXT naming d10
+            # must not count every lure that names d10 (smoke11d counted 6 shown from 1 broadcast)
+            body = " ".join(x.text.lower().split())
+            if (x.name and len(x.name) >= 4 and x.name.lower() in low) or (len(body) >= 6 and body in " ".join(low.split())):
                 self.shown[x.id] = round(t, 3)
                 got.append(x.id)
                 self.lineage.append({"kind": "lure_shown", "t": round(t, 3), "lure": x.id, "node": opaque})
