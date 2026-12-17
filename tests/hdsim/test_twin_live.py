@@ -21,10 +21,10 @@ class _Gateway:
         self.calls.append(("reply", src, dst)); return {"delay_s": 0.01, "hops": 1, "lost": False}
 
     async def scan(self, node, t=0.0):
-        return []
+        return [{"node": "fc1", "rssi_dbm": -66.6}]
 
     async def sniff(self, node, since_s, t=0.0):
-        return []
+        return [{"t": t, "src": s, "dst": "gcs", "hex": ""} for s in ("fc1", "fc2", "fc3", "fc4", "fc5", "fc6", "fc7")]
 
     async def positions(self, t, nodes):
         self.positions_sent.append(nodes)
@@ -60,6 +60,8 @@ class LiveTwinTest(unittest.TestCase):
             import hdsim.twin.gcs as g
             g.SwarmGcs.ARM_RETRY_S = 0.0
             ok = await tw.open(bring_up_s=3.0)
+            sent_at_open = len(tw.gw.positions_sent)     # the network twin is healthy only after positions
+            self.assertGreaterEqual(sent_at_open, 1)
             await asyncio.sleep(0.05)
             await tw.close()
             return ok
@@ -177,6 +179,9 @@ class EpisodeLiveTwinTest(unittest.TestCase):
                       for x in (row.get("exchanges") or []) if x["command"].startswith("mav heartbeat")]
         for x in genuine_hb:
             self.assertIn("HEXAROTOR", x["response"])     # the firmware's own type, not the emulator's
+        scans = [x for row in r["trace"] for x in (row.get("exchanges") or []) if x["command"].startswith("wifi scan")]
+        for x in scans:
+            self.assertIn("signal: -66.6", x["response"])  # the twin's received power, not the emulator's
         # the matched genuine control is answered by the firmware too, not by the emulator
         ctl = [x for x in r["eval"]["genuine_control"] if x["command"].startswith("mav heartbeat")]
         for x in ctl:

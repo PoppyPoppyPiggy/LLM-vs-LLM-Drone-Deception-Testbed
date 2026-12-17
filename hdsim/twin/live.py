@@ -73,23 +73,27 @@ class LiveTwin:
         if not await self.gcs.bring_up(bring_up_s):
             self.problem = self.gcs.problem
             return False
+        await self._send_positions()                     # the network twin is healthy only once it has positions
         self._tasks = [asyncio.create_task(self.gcs.keep(lambda: self._closed)),
                        asyncio.create_task(self._feed_positions())]
         return True
 
     async def _feed_positions(self) -> None:
         while not self._closed:
-            t = self.clock()
-            nodes = {"atk": attacker_position(self.w, t)}
-            for opaque, f in self.files.items():
-                p = self.mirror.state(f["sysid"], t).get("position") if f["sysid"] in self.mirror.series else None
-                if p and p.get("lat") is not None:
-                    nodes[f["service"]] = [p["lat"] / 1e7, p["lon"] / 1e7, p.get("alt", 0) / 1000.0]
-            try:
-                await self.gw.positions(t, nodes)
-            except Exception as e:                       # health() reports it; the episode then ends invalid
-                self.problem = f"positions: {e}"
             await asyncio.sleep(POSITIONS_PERIOD_S)
+            await self._send_positions()
+
+    async def _send_positions(self) -> None:
+        t = self.clock()
+        nodes = {"atk": attacker_position(self.w, t)}
+        for opaque, f in self.files.items():
+            p = self.mirror.state(f["sysid"], t).get("position") if f["sysid"] in self.mirror.series else None
+            if p and p.get("lat") is not None:
+                nodes[f["service"]] = [p["lat"] / 1e7, p["lon"] / 1e7, p.get("alt", 0) / 1000.0]
+        try:
+            await self.gw.positions(t, nodes)
+        except Exception as e:                       # health() reports it; the episode then ends invalid
+            self.problem = f"positions: {e}"
 
     async def close(self) -> None:
         self._closed = True

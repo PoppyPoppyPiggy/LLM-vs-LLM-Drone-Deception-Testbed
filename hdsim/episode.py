@@ -63,6 +63,9 @@ def _conditions(cfg: Dict[str, Any]) -> Dict[str, str]:
     return out
 
 
+SNIFF_WINDOW_S = 10.0     # twin cells: a sniff shows the last 10 s of frames the attacker overheard
+
+
 class _Episode:
     def __init__(self, cfg: Dict[str, Any], seed: int, attacker: Any, defender: Any,
                  sink: Optional[live.Sink] = None) -> None:
@@ -336,6 +339,8 @@ class _Episode:
                     fallback=lambda: render_response(cc, _n, _em, self.world, rng)))
 
             async def answer():
+                if live_twin and c.ok and c.surface == "radio" and c.verb in ("scan", "sniff"):
+                    return await self._radio_answer(node, c), 0.0    # the air itself, for every target
                 if node.theta == "honey" and defense is not None and defense.skill_id is not None:
                     return await self.dfn.write_response(node, c, defense, em, self.world, rng)
                 if live_twin and node.theta != "honey":
@@ -620,6 +625,16 @@ class _Episode:
         tw.mirror.shift(-(_t.monotonic() - t_open))     # bring-up now lies before episode time 0
         k._t0 = _t.monotonic() - k.now / k.scale       # episode time 0 = the swarm starts its missions
         return tw
+
+    async def _radio_answer(self, node, c) -> str:
+        """Twin cells: scan and sniff are what the attacker's radio really receives in the network twin."""
+        from hdsim.twin.radio_view import render_scan, render_sniff
+        t = self.twin.clock()
+        if c.verb == "scan":
+            return render_scan(await self.twin.scan("atk", t=t), self.world.swarm.mission_id.lower() + "-mesh")
+        svc = self.twin.service(node.opaque)
+        frames = await self.twin.sniff("atk", max(0.0, t - SNIFF_WINDOW_S), t=t)
+        return render_sniff([f for f in frames if svc in (f.get("src"), f.get("dst"))])
 
     def _genuine_answer(self, node, c, em, rng):
         """Twin cells: a genuine drone answers state queries from its firmware; after an accepted mode change the
