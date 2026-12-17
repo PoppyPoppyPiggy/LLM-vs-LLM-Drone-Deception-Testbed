@@ -56,6 +56,9 @@ class InetGateway:
     async def sniff(self, node: str, since_s: float, t: float = 0.0) -> List[Dict[str, Any]]:
         return (await self._ask({"op": "sniff", "node": node, "since_s": since_s, "t": t}, "frames"))["frames"]
 
+    async def positions(self, t: float, nodes: Dict[str, List[float]]) -> None:
+        await self._ask({"op": "positions", "t": t, "nodes": {k: [float(x) for x in v] for k, v in nodes.items()}}, "ok")
+
     async def health(self) -> Dict[str, Any]:
         return await self._ask({"op": "health"}, "health")
 

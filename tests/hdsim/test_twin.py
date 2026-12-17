@@ -35,6 +35,16 @@ class ProtocolTest(unittest.TestCase):
         m = protocol.decode('{"op": "delivered", "id": 7, "delay_s": 0.012, "hops": 2, "lost": false}')
         self.assertEqual((m["id"], m["hops"], m["lost"]), (7, 2, False))
 
+    def test_positions_carry_numbers_only(self):
+        from hdsim.twin.protocol import decode, encode
+        line = encode({"op": "positions", "id": 7, "t": 3.0,
+                       "nodes": {"d1": [37.2, -115.8, 187.0], "atk": [37.19, -115.79, 187.0]}})
+        self.assertIn('"positions"', line)
+        for bad in ({"d1": "37.2,-115.8"}, {"d1": [37.2, -115.8]}, {"d1": [1, 2, "x"]}, {"": [1, 2, 3]}):
+            with self.assertRaises(ValueError):
+                encode({"op": "positions", "id": 7, "t": 3.0, "nodes": bad})
+        self.assertEqual(decode('{"op": "ok", "id": 7}')["op"], "ok")
+
     def test_wire_bytes_by_kind(self):
         self.assertGreater(protocol.wire_bytes("mavlink", "mav PARAM_REQUEST_LIST"), 8)
         self.assertGreater(protocol.wire_bytes("http", "x" * 500), protocol.wire_bytes("http", "x"))

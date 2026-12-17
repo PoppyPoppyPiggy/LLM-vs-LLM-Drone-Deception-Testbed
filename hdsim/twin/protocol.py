@@ -18,6 +18,9 @@ REQUESTS = {
     "scan": ({"id", "node"}, {"t"}),
     "sniff": ({"id", "node", "since_s"}, {"t"}),
     "health": ({"id"}, set()),
+    # live positions (lat deg, lon deg, alt m AMSL) for the twin's mobility: drones from the mirror, the
+    # simulated attacker from hdsim (spec 4a item 3)
+    "positions": ({"id", "t", "nodes"}, set()),
 }
 ANSWERS = {
     "delivered": ({"id", "delay_s", "hops", "lost"}, set()),
@@ -25,6 +28,7 @@ ANSWERS = {
     "bss": ({"id", "bss"}, set()),
     "frames": ({"id", "frames"}, set()),
     "health": ({"id", "ok"}, {"reason", "rt_lag_p99_ms", "mirror_age_s"}),
+    "ok": ({"id"}, set()),
 }
 
 
@@ -42,6 +46,13 @@ def _check(m: Dict[str, Any], table: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError(f"{op}: kind {m['kind']!r}")
     if "bytes" in m and (not isinstance(m["bytes"], int) or not 0 < m["bytes"] <= 65535):
         raise ValueError(f"{op}: bytes {m['bytes']!r}")
+    if "nodes" in m:
+        nodes = m["nodes"]
+        if not isinstance(nodes, dict) or not all(
+                isinstance(k, str) and k and isinstance(v, list) and len(v) == 3
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)
+                for k, v in nodes.items()):
+            raise ValueError(f"{op}: nodes must map names to [lat, lon, alt]")
     return m
 
 
