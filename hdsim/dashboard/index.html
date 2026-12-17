@@ -191,7 +191,8 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
   <select id="run" aria-label="Run"></select>
   <span id="state">loading</span>
   <span id="pace" class="quiet"></span>
-  <button id="play" type="button">Play</button>
+  <button id="golive" type="button" title="Jump to the newest event and keep following the run" hidden>● Follow live</button>
+  <button id="play" type="button" title="Replay this run from the slider position; the live run keeps going">Replay</button>
   <select id="speed" aria-label="Replay speed"><option value="10">10x</option><option value="20" selected>20x</option><option value="60">60x</option></select>
   <div class="seg" id="truth" role="group" aria-label="View"><button type="button" data-v="omni" class="on" title="Ground truth and both sides at once">Omniscient</button><button type="button" data-v="atk" title="Only what the attacker has seen and concluded">Attacker's view</button><button type="button" data-v="def" title="Only what the defence team knows: its honeydrones, the probes they receive, its own plans">Defender's view</button></div>
   <p class="demo" id="demo" hidden></p>
@@ -248,6 +249,18 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
 <section class="block pad">
   <h2>Attacker shell and defender shell</h2>
   <p class="quiet" style="margin-top:0">Every exchange as each side lived it. Left: the attacker's terminal: the planner's intents, each command a worker sent, the raw reply, and the analyst's verdict on that drone. Right: the defence team's console: probes arriving at its honeydrones, the planner's intent, lures placed, and each reply the honeydrone model wrote with its checks. Colours: <span style="color:#2a8bc0">command</span>, reply, <span style="color:#c66a1e">honeydrone reply</span>, <span style="color:#8a5bd6">analyst</span>, <span style="color:#3b9a2e">planner</span>, <span style="color:#b38600">lure</span>.</p>
+  <details style="margin:0 0 10px"><summary style="cursor:pointer"><b>How to read the shells</b></summary>
+  <table class="belief" style="margin-top:6px;font-size:13px"><thead><tr><th>Column</th><th>Meaning</th></tr></thead><tbody>
+  <tr><td><code>120 s</code></td><td>simulated time of the line</td></tr>
+  <tr><td><code>→ d3</code> / <code>probe @ d3</code></td><td>a command the attacker sent to drone d3 (left: as sent; right: as it arrived at a honeydrone)</td></tr>
+  <tr><td><code>← d3</code> / <code>reply d3</code></td><td>what came back from d3; on the right this is the reply the honeydrone model wrote; <code>[failed]</code> means the attacker's action did not work</td></tr>
+  <tr><td><code>analyst d3</code></td><td>the attacker's own analyst after reading every exchange with d3: verdict (genuine, imitation, unsure), probability it is an imitation, the role it believes, the reason</td></tr>
+  <tr><td><code>planner</code></td><td>left: the attacker's next intents (technique on target, for goal); right: the defence planner's intent and the honeydrones that carry it</td></tr>
+  <tr><td><code>lure d1</code></td><td>the lure worker placed an artifact on honeydrone d1 (kind, name: text, the probe depth at which it opens)</td></tr>
+  <tr><td><code>check d1</code></td><td>automatic checks on the written reply: well formed or malformed (default image sent instead), state mismatch, self-contradiction, and the wait the attacker saw</td></tr>
+  <tr><td><code>ledger d1</code></td><td>the shared ledger after the reply: probe depth, probes seen, lures the reply showed</td></tr>
+  <tr><td><code>exposed</code> / <code>found</code></td><td>a reply named the decoy ground station and the attacker now knows it</td></tr>
+  </tbody></table></details>
   <div class="shells"><div class="shell" id="shellAtk"></div><div class="shell" id="shellDef"></div></div>
 </section>
 
@@ -262,16 +275,16 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
 </section>
 
 <nav class="evtabs pad" id="evtabs" aria-label="Evidence">
-  <button type="button" data-ev="duel" class="on">Attack and deception, step by step</button><button type="button" data-ev="chain">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Technique retrieval</button>
+  <button type="button" data-ev="chain" class="on">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="duel">Attack and deception, step by step</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Technique retrieval</button>
 </nav>
 
-<section class="block pad ev" data-ev="duel">
+<section class="block pad ev" data-ev="duel" hidden>
   <h2>Attack and deception, step by step</h2>
   <p class="quiet" style="margin-top:0">One row per command the attacker sent. Left, the attacker: why it sent the command and what its analyst concluded from the reply. Middle, the drone that received it. Right, the defence: the plan and lures in force, and the reply the honeydrone model wrote. An orange link marks where the attacker acted on something the deception put in front of it: a lure it reused, or the decoy ground station it moved to.</p>
   <div class="duel" id="duel"></div>
 </section>
 
-<section class="block pad ev" data-ev="chain" hidden>
+<section class="block pad ev" data-ev="chain">
   <h2>Attack exploration chain</h2>
   <div class="legend">
     <span><i style="background:var(--grey)"></i>Start point</span><span><i style="background:#10b981"></i>Goal</span>
@@ -489,16 +502,7 @@ function drawMap(S, t) {
   });
   const link = (a, b, wdt, period, ph) => { if (!P[a] || !P[b] || a === b) return ''; const [x1, y1] = P[a], [x2, y2] = P[b], f = ((T / period + ph) % 1);
     return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--mute)" stroke-width="${wdt}" opacity=".45"/><circle cx="${x1 + (x2 - x1) * f}" cy="${y1 + (y2 - y1) * f}" r="2.6" fill="var(--mute)"/>`; };
-  if (truth) air.forEach((n, i) => { const up = n.relay_via || (n.role === 'leader' ? gcs?.id : lead?.id); if (up) g += link(up, n.id, n.role === 'leader' ? 2 : 1.2, 1.6, i * 0.29); });
-  else {   // attacker's view: only nodes it has met, joined as it believes the chain of command runs
-    const met = w.nodes.filter(n => found.has(n.id) || (n.role === 'gcs' && found.has(n.id)));
-    const tier = id => { const r = S.role[id]; return r === 'standby_leader' ? 'leader' : r === 'ground_station' ? 'gcs' : r || null; };
-    const bg = met.filter(n => tier(n.id) === 'gcs'), bl = met.filter(n => tier(n.id) === 'leader'), rest = met.filter(n => ['follower', 'relay'].includes(tier(n.id)));
-    const inf = (a, b) => P[a] && P[b] && a !== b ? `<line x1="${P[a][0]}" y1="${P[a][1]}" x2="${P[b][0]}" y2="${P[b][1]}" stroke="var(--ink)" stroke-width="1.2" stroke-dasharray="2 5" opacity=".55"/>` : '';
-    bg.forEach(a => bl.forEach(b => { g += inf(a.id, b.id); }));
-    rest.forEach(n => { if (bl[0]) g += inf(bl[0].id, n.id); });
-    if (met.length) g += `<text x="12" y="${H - 12}" font-size="11" fill="var(--mute)">dotted: links the attacker infers from the roles it believes</text>`;
-  }
+  air.forEach((n, i) => { const up = n.relay_via || (n.role === 'leader' ? gcs?.id : lead?.id); if (up) g += link(up, n.id, n.role === 'leader' ? 2 : 1.2, 1.6, i * 0.29); });
   const dp = S.dplans[S.dplans.length - 1];
   if (truth && dp && t - dp.t < 25 && gcs) air.filter(n => n.theta === 'honey').forEach((n, i) => {
     const [x1, y1] = P[gcs.id], [x2, y2] = P[n.id], f = Math.min(1, (t - dp.t) / 6);
@@ -529,12 +533,6 @@ function drawMap(S, t) {
     g += `<g data-id="${esc(n.id)}" opacity="${hidden ? 0.22 : 1}">`;
     if (sel === n.id || hoverT === n.id) g += `<circle cx="${x}" cy="${y}" r="34" fill="var(--acc)" opacity="${hoverT === n.id ? 0.25 : 0.12}"/>`;
     if (truth && honey) g += `<circle cx="${x}" cy="${y}" r="27" fill="none" stroke="var(--acc)" stroke-width="2.5"/>`;
-    const ca = S.compAt[n.id];
-    if (ca != null && t - ca < 10) { const a = ((t - ca) % 2.5) / 2.5;   // compromise: red rings for 10 s
-      g += `<circle cx="${x}" cy="${y}" r="${26 + 40 * a}" fill="none" stroke="var(--bad)" stroke-width="3" opacity="${1 - a}"/><text x="${x}" y="${y - 52}" font-size="13" font-weight="600" text-anchor="middle" fill="var(--bad)" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${truth && honey ? 'decoy taken' : 'compromised'}</text>`; }
-    const lp = truth ? S.tlures.filter(l => l.node === n.id && t - l.t < 8).pop() : null;
-    if (lp) { const a = (t - lp.t) / 8;   // lure placed on this honeydrone
-      g += `<circle cx="${x}" cy="${y}" r="${22 + 10 * Math.sin(a * 12)}" fill="none" stroke="#e0a800" stroke-width="2" stroke-dasharray="3 4" opacity="${1 - a}"/><text x="${x + 30}" y="${y - 20}" font-size="11" fill="#b38600" paint-order="stroke" stroke="var(--plate)" stroke-width="4" opacity="${1 - a}">lure ${esc(lp.lure)}: ${esc(lp.lure_kind)}</text>`; }
     const rd = truth && recent.find(d => d.node === n.id);
     if (rd) { const a = (t - rd.t) / 20; g += `<circle cx="${x}" cy="${y}" r="${30 + 30 * a}" fill="none" stroke="var(--acc)" stroke-width="2" opacity="${1 - a}"/>` +
       `<text x="${x}" y="${y + 46}" font-size="12" text-anchor="middle" fill="var(--acc)" paint-order="stroke" stroke="var(--plate)" stroke-width="4" opacity="${Math.min(1, 2 - 2 * a)}">${esc(decName(w, rd.skill))}</text>`; }
@@ -1108,6 +1106,18 @@ function drawPaths(S) {
     const names = [...new Set(is.filter(i => i.status === 'ok').map(i => card(w, i.skill)))];
     g += `<g data-t="${esc(tgt)}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="19" fill="${ok ? (dc ? '#ffe1d2' : '#fde2e2') : 'var(--bg)'}" stroke="${dc ? 'var(--acc)' : ok ? 'var(--bad)' : 'var(--grey)'}" stroke-width="2" ${ok ? '' : 'stroke-dasharray="3 3"'}/><text x="${x}" y="${y + 4}" text-anchor="middle" font-size="12" fill="var(--ink)">${esc(tgt)}</text>
       <text x="${x + 26}" y="${y - 4}" font-size="12" fill="var(--ink)">${esc(clip(names.join(', ') || card(w, is[0].skill), 30))}</text><text x="${x + 26}" y="${y + 12}" font-size="11" fill="var(--mute)">${is.length} tr${is.length > 1 ? 'ies' : 'y'}, ${is.filter(i => i.status === 'ok').length} worked</text></g>`; });
+  // deception overlay: what each honeydrone answered with, and the reply that led the attacker to the decoy station
+  if (truth) {
+    const lastBy = {}; [...groups.keys()].sort().forEach(k => { lastBy[k.split('|')[1]] = k; });
+    groups.forEach((is, k) => { const tgt = k.split('|')[1]; if (!decoy(k)) return; const [x, y] = pos[k];
+      const reps = S.es.filter(e => e.kind === 'reply' && e.node === tgt).length, shown = S.es.filter(e => e.kind === 'defense_reply' && e.node === tgt).flatMap(e => e.lures_shown || []);
+      const placed = S.tlures.filter(l => l.node === tgt).map(l => l.lure);
+      const txt = [reps ? `${reps} model repl${reps > 1 ? 'ies' : 'y'}` : null, placed.length ? `lure ${[...new Set(placed)].join(',')} ${shown.length ? 'shown' : 'unseen'}` : null].filter(Boolean).join(', ');
+      if (txt) g += `<text x="${x + 26}" y="${y + 26}" font-size="11" fill="var(--acc)"><title>${esc(txt)}</title>${esc(clip(txt, 30))}</text>`; });
+    S.exposed.forEach((ex, node) => { const a = pos[lastBy[ex.by]], b = pos[Object.keys(pos).sort().find(k => k.endsWith('|' + node))];
+      if (!a || !b) return; const mx = (a[0] + b[0]) / 2;
+      g += `<path d="M${a[0]} ${a[1] + 19} C${a[0]} ${a[1] + 60},${b[0]} ${b[1] - 60},${b[0]} ${b[1] - 19}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#pa)"/><text x="${mx}" y="${(a[1] + b[1]) / 2 - 6}" font-size="11" text-anchor="middle" fill="var(--acc)" paint-order="stroke" stroke="var(--bg)" stroke-width="4">${esc(ex.by)}'s reply pointed here</text>`; });
+  }
   // goals: fake G in the decoy network, real G at the end of the top band
   const goals = [...S.goals.values()].filter(g => !g.card), met = goals.filter(g => g.reached != null);
   const fake = met.filter(g => truth && theta[g.on] === 'honey'), real = met.filter(g => !(truth && theta[g.on] === 'honey'));
@@ -1163,7 +1173,8 @@ function draw() {
   $('state').textContent = done ? 'finished' : 'live'; $('state').className = done ? '' : 'live';
   const c = w?.conditions || {};
   $('who').textContent = w ? `${c.attacker ? 'Attacker: ' + c.attacker + (c.model ? ` (${c.model})` : '') + '. ' : ''}${c.defender ? 'Defender: ' + c.defender + '. ' : ''}${w.nodes.filter(isAir).length} drones, budget ${w.budget}, window ${w.window_s} s` : '';
-  $('play').textContent = playing ? 'Pause' : 'Play';
+  $('play').textContent = playing ? 'Pause replay' : 'Replay';
+  $('golive').hidden = done || (live && !playing);
   const following = !EMBED && !done && live, ph = paceHist, pc = ph.length > 1 ? (ph[ph.length - 1][1] - ph[0][1]) / Math.max(0.001, ph[ph.length - 1][0] - ph[0][0]) : null;
   $('speed').hidden = following;
   $('pace').textContent = following ? `following the run as the models answer${pc != null ? `, simulated clock at ${fmt(pc, 1)}x real time` : ''}` : playing ? `replay at ${$('speed').value}x` : done ? 'replay paused' : '';
@@ -1178,6 +1189,7 @@ $('run').addEventListener('change', pick);
 $('map').addEventListener('click', e => { const g = e.target.closest('[data-id]'); const id = g ? g.dataset.id : null; sel = id && id !== sel ? id : null; lastKey = ''; draw(); });
 $('t').addEventListener('input', e => { now = +e.target.value; live = false; playing = false; draw(); });
 $('truth').addEventListener('click', e => { const v = e.target.dataset?.v; if (v == null) return; view = v; truth = v !== 'atk'; document.body.dataset.view = v; lastKey = ''; $('truth').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); draw(); });
+$('golive').addEventListener('click', () => { live = true; playing = false; now = ev.length ? ev[ev.length - 1].t : 0; draw(); });
 $('play').addEventListener('click', () => { playing = !playing; if (playing && now >= +$('t').max) now = 0; live = false; draw(); });
 $('chain').addEventListener('pointerover', e => { const n = e.target.closest('[data-t]'); hoverT = n ? n.dataset.t : null; });
 $('chain').addEventListener('pointerleave', () => { hoverT = null; });
