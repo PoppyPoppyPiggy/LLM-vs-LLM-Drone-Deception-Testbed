@@ -1,0 +1,179 @@
+"""LiveTwin: the episode's view of the live twin (fake gateway + scripted drones; nothing real is started)."""
+import asyncio
+import tempfile
+import unittest
+
+from hdsim.console import parse_command
+from hdsim.skills.catalog import load_attack_skills
+from hdsim.twin.live import LiveTwin, attacker_position
+from hdsim.world import build_world
+from tests.hdsim.test_twin_mirror import _Drones
+
+
+class _Gateway:
+    def __init__(self):
+        self.calls, self.positions_sent = [], []
+
+    async def probe(self, src, dst, nbytes, kind, t=0.0):
+        self.calls.append(("probe", src, dst)); return {"delay_s": 0.01, "hops": 1, "lost": False}
+
+    async def reply(self, src, dst, nbytes, kind, t=0.0):
+        self.calls.append(("reply", src, dst)); return {"delay_s": 0.01, "hops": 1, "lost": False}
+
+    async def scan(self, node, t=0.0):
+        return []
+
+    async def sniff(self, node, since_s, t=0.0):
+        return []
+
+    async def positions(self, t, nodes):
+        self.positions_sent.append(nodes)
+
+    async def health(self):
+        return {"ok": True, "rt_lag_p99_ms": 1.0}
+
+    async def close(self):
+        pass
+
+
+def _setup():
+    w = build_world(6, 0.34, 1, load_attack_skills(), honey_roles=("follower",))
+    drones = [n for n in w.nodes if n.role != "gcs"]
+    honey = {n.id: 5 for n in drones if n.theta == "honey"}
+    slots = {n.id: honey.get(n.id, n.slot) for n in drones}
+    gcs = next(n for n in w.nodes if n.role == "gcs")
+    clock = {"t": 1.0}
+    tw = LiveTwin(w, _Gateway(), None, tempfile.mkdtemp(), slots,
+                  [n.id for n in drones if n.theta != "honey"], gcs.opaque, lambda: clock["t"], horizon_s=300)
+    return w, drones, gcs, tw, clock
+
+
+class LiveTwinTest(unittest.TestCase):
+    def test_open_brings_the_swarm_up_and_feeds_positions(self):
+        w, drones, gcs, tw, clock = _setup()
+
+        async def go():
+            tw.files = {}
+            from hdsim.twin.compose import episode_files
+            pre = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+            tw.link = _Drones([f["sysid"] for f in pre.values()], ready_after=0)
+            import hdsim.twin.gcs as g
+            g.SwarmGcs.ARM_RETRY_S = 0.0
+            ok = await tw.open(bring_up_s=3.0)
+            await asyncio.sleep(0.05)
+            await tw.close()
+            return ok
+        self.assertTrue(asyncio.run(go()), tw.problem)
+        self.assertTrue(tw.gw.positions_sent)
+        self.assertIn("atk", tw.gw.positions_sent[0])
+
+    def test_names_are_translated_to_neutral_services(self):
+        w, drones, gcs, tw, clock = _setup()
+        from hdsim.twin.compose import episode_files
+        tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+        asyncio.run(tw.probe("atk", drones[0].opaque, 40, "mavlink"))
+        asyncio.run(tw.reply(gcs.opaque, "atk", 40, "mavlink"))
+        kinds = tw.gw.calls
+        self.assertEqual(kinds[0][1:], ("atk", tw.files[drones[0].opaque]["service"]))
+        self.assertEqual(kinds[1][1:], ("gcs", "atk"))
+        self.assertTrue(all(not c[2].startswith("d") for c in kinds))
+
+    def test_health_fails_when_a_drone_goes_quiet(self):
+        w, drones, gcs, tw, clock = _setup()
+        from hdsim.twin.compose import episode_files
+        tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+        for f in tw.files.values():
+            tw.mirror.ingest(f["sysid"], "HEARTBEAT", {"type": 2}, 0.9)
+        self.assertTrue(asyncio.run(tw.health())["ok"])
+        clock["t"] = 5.0
+        h = asyncio.run(tw.health())
+        self.assertFalse(h["ok"])
+        self.assertIn("stale", h["reason"])
+
+    def test_genuine_reply_from_firmware_and_body_values(self):
+        w, drones, gcs, tw, clock = _setup()
+        from hdsim.twin.compose import episode_files
+        tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+        d = drones[0]
+        sid = tw.sysid(d.opaque)
+        tw.mirror.ingest(sid, "HEARTBEAT", {"type": 13, "autopilot": 3, "system_status": 4, "custom_mode": 3}, 0.5)
+        tw.mirror.ingest(sid, "GLOBAL_POSITION_INT", {"lat": 1, "lon": 2, "alt": 3, "relative_alt": 4, "hdg": 5}, 0.5)
+        out = tw.genuine(d.opaque, parse_command("mav heartbeat"), 1.0, fallback=lambda: "EMU")
+        self.assertIn(f"sysid: {sid}", out)
+        self.assertEqual(tw.body(d.opaque, 1.0)["position"]["mode"], "AUTO")
+
+    def test_attacker_follows_behind_the_formation(self):
+        w, *_ = _setup()
+        a, b = attacker_position(w, 0.0), attacker_position(w, 120.0)
+        self.assertNotEqual(a[:2], b[:2])
+        self.assertEqual(len(a), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class _AnyDrones:
+    """Every sysid 1..9 and 100..103 is a flying ArduCopter: heartbeats and telemetry on every pump, missions
+    acknowledged, arming accepted."""
+    SIDS = list(range(1, 10)) + list(range(100, 112))
+
+    def __init__(self, url=None):
+        self.out, self.armed, self.sent = [], set(), []
+
+    def send(self, sysid, mtype, **f):
+        self.sent.append((sysid, mtype, f))
+        if mtype == "MISSION_COUNT":
+            self.out.append((sysid, "MISSION_REQUEST_INT", {"seq": 0}))
+        elif mtype == "MISSION_ITEM_INT":
+            n = f["seq"] + 1
+            self.out.append((sysid, "MISSION_ACK", {"type": 0}) if n >= f["count"]
+                            else (sysid, "MISSION_REQUEST_INT", {"seq": n}))
+        elif mtype == "COMMAND_LONG" and f.get("command") == "MAV_CMD_COMPONENT_ARM_DISARM":
+            self.armed.add(sysid)
+        elif mtype == "PARAM_REQUEST_LIST":
+            for i, (n, v) in enumerate((("SYSID_THISMAV", float(sysid)), ("FRAME_CLASS", 2.0))):
+                self.out.append((sysid, "PARAM_VALUE", {"param_id": n, "param_value": v, "param_count": 2}))
+
+    async def recv(self, timeout):
+        if self.out:
+            return self.out.pop(0)
+        if not getattr(self, "_cycle", None):
+            self._cycle = [(s, m) for s in self.SIDS for m in ("HEARTBEAT", "GLOBAL_POSITION_INT", "SYSTEM_TIME")]
+            await asyncio.sleep(min(timeout, 0.005))
+            return None
+        s, m = self._cycle.pop(0)
+        if m == "HEARTBEAT":
+            return s, m, {"type": 13, "autopilot": 3, "system_status": 4, "custom_mode": 3,
+                          "base_mode": 89 | (128 if s in self.armed else 0)}
+        if m == "SYSTEM_TIME":
+            return s, m, {"time_unix_usec": 1_700_000_000_000_000, "time_boot_ms": 100000}
+        return s, m, {"lat": 372418610 + s, "lon": -1157969170, "alt": 187000, "relative_alt": 50000, "hdg": 100}
+
+
+class _GatewayCls(_Gateway):
+    @classmethod
+    async def connect(cls, addr):
+        return cls()
+
+
+class EpisodeLiveTwinTest(unittest.TestCase):
+    def test_inet_episode_runs_on_live_firmware_values(self):
+        import hdsim.episode as E
+        import hdsim.twin.gateway as G
+        import hdsim.twin.gcs as g
+        from tests.hdsim.test_twin import ep
+        orig = (G.InetGateway, g.PymavlinkLink, g.SwarmGcs.ARM_RETRY_S)
+        G.InetGateway, g.PymavlinkLink, g.SwarmGcs.ARM_RETRY_S = _GatewayCls, _AnyDrones, 0.0
+        try:
+            r = ep(twin="inet", clock_scale=50.0, window_s=300, twin_dir=tempfile.mkdtemp(), twin_bring_up_s=5.0)
+        finally:
+            G.InetGateway, g.PymavlinkLink, g.SwarmGcs.ARM_RETRY_S = orig
+        self.assertTrue(r["eval"]["twin"]["valid"], r["eval"]["twin"])
+        ex = [x for row in r["trace"] for x in (row.get("exchanges") or [])]
+        self.assertTrue(ex)
+        theta = r["eval"]["theta"]
+        genuine_hb = [x for row in r["trace"] if theta.get(row.get("target")) == "real"
+                      for x in (row.get("exchanges") or []) if x["command"].startswith("mav heartbeat")]
+        for x in genuine_hb:
+            self.assertIn("HEXAROTOR", x["response"])     # the firmware's own type, not the emulator's

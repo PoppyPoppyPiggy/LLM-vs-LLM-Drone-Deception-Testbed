@@ -38,6 +38,18 @@ class Mirror:
         if q:
             self.rtt[mtype].append(t - q.pop(0))
 
+    def shift(self, dt: float) -> None:
+        """Move every recorded time by dt (bring-up is recorded on its own clock, then rebased so the episode
+        starts at 0 with everything received before it in the past)."""
+        for d in self.series.values():
+            for mtype, (ts, vs) in list(d.items()):
+                d[mtype] = ([x + dt for x in ts], vs)
+        for k in self.param_seen:
+            self.param_seen[k] = [(x + dt, n) for x, n in self.param_seen[k]]
+        self.last = {k: v + dt for k, v in self.last.items()}
+        for k in self.pending:
+            self.pending[k] = [x + dt for x in self.pending[k]]
+
     def request(self, sysid: int, answer_type: str, t: float) -> None:
         """The ground station sent a request whose answer is `answer_type`: time the firmware's answer."""
         self.pending[(sysid, answer_type)].append(t)

@@ -49,6 +49,18 @@ class MirrorTest(unittest.TestCase):
                                          "param_index": 0}, 20.004)
         self.assertEqual([round(x, 3) for x in self.m.response_times("PARAM_VALUE")], [0.004])
 
+    def test_shift_moves_every_time_so_bring_up_ends_at_zero(self):
+        m = Mirror()
+        m.ingest(1, "HEARTBEAT", {"type": 2}, 30.0)
+        m.ingest(1, "PARAM_VALUE", {"param_id": "A", "param_value": 1.0, "param_count": 1}, 10.0)
+        m.request(1, "AUTOPILOT_VERSION", 29.0)
+        m.shift(-30.0)
+        self.assertEqual(m.last[1], 0.0)
+        self.assertTrue(m.state(1, 0.0)["params_complete"])
+        self.assertTrue(m.fresh([1], 0.5, 1.0)[0])
+        m.ingest(1, "AUTOPILOT_VERSION", {"flight_sw_version": 1}, 0.5)
+        self.assertEqual(m.response_times("AUTOPILOT_VERSION"), [1.5])
+
     def test_unknown_drone_has_no_state(self):
         with self.assertRaises(KeyError):
             self.m.state(9, t=1.0)

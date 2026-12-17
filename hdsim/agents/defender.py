@@ -367,7 +367,8 @@ class _LLMDefender(DefenderBase):
         import time as _time
         from core import llm_client
         from hdsim import timing
-        ref = render_response(command, node, em, world, rng)
+        ref_fn = getattr(em, "ref_fn", None)          # twin cells: reference from the honeydrone's own body
+        ref = ref_fn(command) if ref_fn else render_response(command, node, em, world, rng)
         if not command.ok:                              # the protocol layer rejects it before any model runs
             self.stats["console_invalid_command"] += 1
             return ref, 0.0
