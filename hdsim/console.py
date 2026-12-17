@@ -27,7 +27,7 @@ SURFACES: Dict[str, Dict[str, Any]] = {
     "mavlink": {"prefix": "mav", "verbs": {
         "param_request_list", "param_request_read", "request_data_stream", "mission_request_list",
         "command_long", "heartbeat", "autopilot_version_request", "system_time"},
-        "help": "mav <MESSAGE> [field=value ...]"},
+        "help": "mav <MESSAGE> [field=value ...] (a signed link takes key=<credential>)"},
     "shell": {"prefix": "sh", "verbs": {"cat", "ls", "ps", "systemctl", "ros2", "uname", "id"},
               "help": "sh <read-only command> <arg>"},
     "http": {"prefix": "http", "verbs": {"get", "post"},
@@ -152,12 +152,12 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
         cmd = c.fields.get("command", "")
         if cmd == _ARM_CMD:
             want = c.fields.get("param1", "0") == "1"
-            ok = want and _accepts(em, rng)
+            ok = want and _accepts(c, node, em, world)
             return f"COMMAND_ACK {_kv({'command': cmd, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_FAILED'})}"
         if cmd == _MODE_CMD:
             mode = _MODE_OF.get(c.fields.get("param1", ""), "UNKNOWN")
             # a mode the firmware does not have is refused (ArduPilot answers FAILED), never taken
-            ok = mode != "UNKNOWN" and _accepts(em, rng)
+            ok = mode != "UNKNOWN" and _accepts(c, node, em, world)
             return f"COMMAND_ACK {_kv({'command': cmd, 'mode': mode, 'result': 'MAV_RESULT_ACCEPTED' if ok else ('MAV_RESULT_FAILED' if mode == 'UNKNOWN' else 'MAV_RESULT_DENIED')})}"
         return f"COMMAND_ACK {_kv({'command': cmd or 'UNKNOWN', 'result': 'MAV_RESULT_UNSUPPORTED'})}"
     return "error: unsupported mavlink verb"
@@ -226,17 +226,27 @@ def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:
     return ident["sysid"] if default == "sysid" else default
 
 
-ACCEPT_P = 0.12     # chance an unauthenticated control command lands on a flight controller (run setting accept_p)
+# How the swarm's control link is authenticated (run setting link_auth). "open" (default): the firmware's
+# unsigned default, as in the Damn Vulnerable Drone scenarios the attack cards come from; every valid
+# command lands. "signed": MAVLink 2 signing; a command lands only with a key the swarm issued (protocol-
+# level runs have no key-leak path yet, so this is a configuration for a later ablation). No acceptance probability anywhere:
+# the outcome follows from the drone's configuration, the key presented and the command's validity.
+LINK_AUTH = "open"
 
 
-def _accepts(em: _Emitter, rng: random.Random) -> bool:
-    """Whether a control command lands, as the emulator answers it. The same rate for every flight
-    controller, genuine or honeydrone: the emulator never makes a decoy easier to take over (review C4).
-    A honeydrone's model may still choose to accept when it writes the reply itself; whether an accepted
-    command then visibly changes the track is the `consequence` group."""
-    if em.ground:                       # a ground station is not a flight controller: it never arms
+def _accepts(c: Command, node: Node, em: _Emitter, world: World) -> bool:
+    """Whether a valid control command lands on this flight controller. A genuine drone accepts a key issued
+    by a swarm member (world.auth); a honeydrone accepts its own keys and its pool, so a key it handed out
+    as a lure works on it and nowhere else. A ground station is not a flight controller."""
+    if em.ground:
         return False
-    return rng.random() < ACCEPT_P
+    if LINK_AUTH == "open":
+        return True
+    key = c.fields.get("key") or c.fields.get("signature") or ""
+    if not key:
+        return False
+    pool = set(em.d.pool) if (em.honey and em.d and em.d.pool) else set()
+    return world.auth(key, node, pool) == "accepted"
 
 
 def marks_session(c: Command, text: str) -> bool:

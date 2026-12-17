@@ -226,3 +226,17 @@ smoke8 by field (59 honeydrone replies): relative_alt 17, result 15.
 - result: whether a control command lands is decided by the simulator (consequence invariant, accept_p),
   and the model was never told the outcome, so it guessed. COMMAND_ACK result and mode are now pinned in
   the schema to the drone's own outcome (console.OUTCOME_FIELDS), like configuration.
+
+## Round 10: acceptance from the drone's configuration, no probability (민성 12/17)
+민성: control acceptance must not be a percentage; the defence's effect is read from actual outcomes.
+- `accept_p` (0.12, a per-command coin flip) is removed. A flight controller decides from its link
+  configuration and the command: `link_auth: open` (default; the firmware's unsigned default, as in the
+  Damn Vulnerable Drone scenarios the attack cards come from) accepts every valid control command;
+  `signed` accepts only a key issued by a swarm member (a honeydrone's key works only on that honeydrone).
+  Invalid commands (a mode the firmware does not have) fail either way; a ground station never arms.
+  Protocol-level runs have no key-leak path yet, so `signed` is kept for a later ablation only.
+- Honeydrones follow the same rule as genuine drones (review C4 holds: the emulator never makes a decoy
+  easier to take over); the reply's result is pinned to that outcome.
+- Effect is read from outcomes: `takeovers` per cell (genuine drones vs honeydrones taken over, honeydrone
+  share), with `real_compromise_sources`, `contacts` and consistency. Round 9 (2ec6639) ran with the old
+  coin flip and was stopped for round 10.

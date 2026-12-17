@@ -102,6 +102,15 @@ def compromise_sources(rs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def takeovers(rs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Drones actually taken over in the cell (outcome of the commands sent, no probability): genuine drones
+    against honeydrones, and the honeydrones' share of all takeovers."""
+    g = sum(r["eval"]["theta"].get(d) == "real" for r in rs for d in (r["eval"].get("compromised") or {}))
+    h = sum(r["eval"]["theta"].get(d) == "honey" for r in rs for d in (r["eval"].get("compromised") or {}))
+    return {"genuine": g, "honeydrone": h, "episodes": len(rs),
+            "honeydrone_share": round(h / (g + h), 4) if g + h else None}
+
+
 def _cmds(r: Dict[str, Any]) -> List[Dict[str, str]]:
     out = []
     for x in r.get("trace", []):
@@ -179,6 +188,7 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "invalid_commands": invalid_commands(rs),
                      "contacts": {str(r.get("seed")): contacts(r) for r in rs},
                      "state_mismatch_by_field": mismatch_by_field(rs),
+                     "takeovers": takeovers(rs),
                      "real_compromise_sources": (src := compromise_sources(rs)),
                      "real_compromise_rescored": sum(x["counts_under_fixed_rule"] is not False for x in src)}
     return out

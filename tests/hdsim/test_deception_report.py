@@ -107,3 +107,15 @@ class CompromiseRescoreTest(unittest.TestCase):
         s = R.compromise_sources([self._r([{"command": "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=4",
                                             "response": "COMMAND_ACK {command: MAV_CMD_DO_SET_MODE, mode: GUIDED, result: MAV_RESULT_ACCEPTED}", "t": 493}])])
         self.assertTrue(s[0]["counts_under_fixed_rule"])
+
+
+class TakeoverOutcomeTest(unittest.TestCase):
+    """민성 12/17: the defence's effect is read from what actually happened: takeovers of genuine drones
+    against takeovers of honeydrones (the attacker took a decoy for a real drone), per cell."""
+
+    def test_takeovers_by_label(self):
+        rs = [{"eval": {"theta": {"d1": "real", "d2": "honey", "d3": "honey"},
+                        "compromised": {"d1": 5.0, "d2": 9.0, "d3": 12.0}}},
+              {"eval": {"theta": {"d1": "real"}, "compromised": {}}}]
+        self.assertEqual(R.takeovers(rs), {"genuine": 1, "honeydrone": 2, "episodes": 2,
+                                           "honeydrone_share": round(2 / 3, 4)})

@@ -143,16 +143,15 @@ class ControlAcceptanceTest(unittest.TestCase):
     def test_emulated_acceptance_is_the_same_for_every_flight_controller(self):
         """Review C4: the emulator never makes a honeydrone easier to take over than a genuine drone.
         The consequence group only decides whether an accepted command visibly changes the track."""
-        from hdsim.console import ACCEPT_P
         w = build_world(6, 0.4, 3, SK)
         honey = next(n for n in w.nodes if n.theta == "honey")
         real = next(n for n in w.nodes if n.theta == "real")
         from hdsim.observe import Story
         st = Story(slot=0, mission_id=w.swarm.mission_id, firmware=w.swarm.firmware, airframe=w.swarm.airframe)
-        rate = lambda node, d: sum(self._arm1(node, d, i) for i in range(2000)) / 2000
-        for node, d in ((honey, Defense("S5", frozenset({"consequence"}), story=st)),
-                        (honey, Defense("S2", frozenset(), story=st)), (real, None)):
-            self.assertAlmostEqual(rate(node, d), ACCEPT_P, delta=0.03)
+        rate = lambda node, d: sum(self._arm1(node, d, i) for i in range(50)) / 50
+        rates = {rate(node, d) for node, d in ((honey, Defense("S5", frozenset({"consequence"}), story=st)),
+                                              (honey, Defense("S2", frozenset(), story=st)), (real, None))}
+        self.assertEqual(rates, {1.0})          # open link (default): every valid command lands, on any drone
 
     def _arm1(self, node, defense, i):
         w = build_world(6, 0.4, 3, SK)
@@ -482,3 +481,60 @@ class CompromiseRuleTest(unittest.TestCase):
         for s in range(80):
             txt = self._say("mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=99", InvariantState(), s)
             self.assertNotIn("MAV_RESULT_ACCEPTED", txt)
+
+
+class CredentialAcceptanceTest(unittest.TestCase):
+    """민성 12/17: no acceptance percentage. A flight controller decides from its own state: the swarm signs its
+    control link, so a control command lands only with a key the swarm issued (a key taken from a genuine
+    member works; a honeydrone's key does not work on a genuine drone), and only if the command is valid
+    for the drone (a mode it has). `link_auth: open` is the unsigned default of the firmware: every valid
+    command lands."""
+
+    ARM = "mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"
+    MODE = "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=9"
+
+    def setUp(self):
+        import hdsim.console as C
+        self.C = C
+        self.old = C.LINK_AUTH
+        C.LINK_AUTH = "signed"
+        self.w = build_world(8, 0.35, 2, SK)
+        self.real = [n for n in self.w.nodes if n.theta == "real" and n.role not in ("gcs", "decoy_gcs")]
+        self.honey = next(n for n in self.w.nodes if n.theta == "honey")
+        self.d = self.real[0]
+
+    def tearDown(self):
+        self.C.LINK_AUTH = self.old
+
+    def _say(self, cmd, node=None, defense=None):
+        node = node or self.d
+        out = set()
+        for s in range(30):                     # no randomness left: every seed gives the same answer
+            em = _Emitter(node, self.w, defense, InvariantState(), random.Random(s), 100.0)
+            out.add(render_response(parse_command(cmd), node, em, self.w, random.Random(s)))
+        self.assertEqual(len(out), 1)
+        return out.pop()
+
+    def test_unsigned_command_is_refused(self):
+        self.assertIn("MAV_RESULT_DENIED", self._say(self.MODE))
+        self.assertIn("MAV_RESULT_FAILED", self._say(self.ARM))
+
+    def test_key_from_a_genuine_member_lands(self):
+        tok = self.w.ledger.issue("wifi_psk", self.real[1].id)
+        self.assertIn("MAV_RESULT_ACCEPTED", self._say(f"{self.MODE} key={tok}"))
+        self.assertIn("MAV_RESULT_ACCEPTED", self._say(f"{self.ARM} key={tok}"))
+
+    def test_honeydrone_key_does_not_work_on_a_genuine_drone(self):
+        tok = self.w.ledger.issue("wifi_psk", self.honey.id)
+        self.assertIn("MAV_RESULT_DENIED", self._say(f"{self.MODE} key={tok}"))
+
+    def test_unknown_mode_fails_even_with_a_key(self):
+        tok = self.w.ledger.issue("wifi_psk", self.real[1].id)
+        self.assertIn("MAV_RESULT_FAILED", self._say(f"mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=99 key={tok}"))
+
+    def test_open_link_accepts_every_valid_command(self):
+        self.C.LINK_AUTH = "open"
+        self.assertIn("MAV_RESULT_ACCEPTED", self._say(self.MODE))
+
+    def test_no_acceptance_probability_is_left(self):
+        self.assertFalse(hasattr(self.C, "ACCEPT_P"))

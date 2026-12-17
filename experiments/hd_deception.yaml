@@ -2,7 +2,7 @@
 # honeydrone's deception from the literature and choose the final technique by experiment. This file is
 # exploratory: its results choose the defender used in hd_main.yaml and are reported as such, never as a
 # confirmatory test. Design: docs/superpowers/specs/2026-12-16-deception-techniques-design.md
-spec: hdsim deception-technique comparison, round 7 (exploratory; earlier rounds and why they were not used to choose are in the design doc)
+spec: hdsim deception-technique comparison, round 10 (exploratory; earlier rounds and why they were not used to choose are in the design doc)
 defaults:
   mode: event
   io: wire                # protocol-level interaction
@@ -26,6 +26,7 @@ defaults:
   link_delay: true        # round 4: every reply has a link and processing delay (genuine replies were 0 s)
   reply_cache: false
   fallback: persona       # round 4: a malformed reply is answered from the honeydrone's own configuration
+  link_auth: open          # control acceptance from the drone's link configuration (DVD default: unsigned), no probability
   structured_output: true # round 5: both models answer through a JSON schema (protocol slots / tool menu)
   reasoning_time:
     mode: measured        # GPU compute Ollama reports per call; queueing behind the other side excluded

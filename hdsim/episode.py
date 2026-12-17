@@ -111,7 +111,7 @@ class _Episode:
             agent.num_ctx = int(self.cfg.get("num_ctx", 16384))
         defender.rates = self.rates                # a written reply's wait comes from its tokens
         import hdsim.console as _console
-        _console.ACCEPT_P = float(self.cfg.get("accept_p", 0.12))     # set every episode: no carry-over
+        _console.LINK_AUTH = str(self.cfg.get("link_auth", "open"))   # set every episode: no carry-over
         if hasattr(defender, "console_prompt"):
             defender.console_prompt = str(self.cfg.get("defender_prompt", "state"))
             # deception technique factors (docs/superpowers/specs/2026-12-16-deception-techniques-design.md)
