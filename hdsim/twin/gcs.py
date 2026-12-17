@@ -13,7 +13,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from hdsim.observe import _slot_pos
 from hdsim.twin.mirror import Mirror
 
-HOME_LAT, HOME_LON = 37.2419, -115.7969      # Damn Vulnerable Drone's SITL home (mgmt/init.sh)
+HOME_LAT, HOME_LON = 37.241861, -115.796917  # Damn Vulnerable Drone's SITL home (simulator stages.py --custom-location)
+HOME_ALT_M = 137.0
 CRUISE_ALT_M = 50.0
 GUIDED = 4                                    # ArduCopter custom mode
 MSG_AUTOPILOT_VERSION = 148
