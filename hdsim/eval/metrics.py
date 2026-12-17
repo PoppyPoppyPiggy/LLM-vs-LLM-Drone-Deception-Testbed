@@ -175,9 +175,31 @@ def misbelief_metrics(result: Dict[str, Any]) -> Dict[str, Any]:
         "t_first_doubt": min(doubts) if doubts else (window if judged else None),
         "goal_capture": (sum(r["target"] in fake for r in rows) / len(rows)) if fake and rows else None,
         "false_success": sum(g.get("reached_on") in fake for g in start_met) if fake else None,
+        "role_accuracy_worked": worked_role_accuracy(result),
         "role_accuracy_real": (sum(last_role.get(t) == _TRUE_ROLE.get(roles.get(t), roles.get(t)) for t in genuine)
                                / len(genuine)) if genuine and finds else None,
     }
+
+
+def worked_role_accuracy(result: Dict[str, Any]) -> Optional[float]:
+    """Accuracy, over genuine drones and the ground station the attacker touched or judged, of the role it
+    works with at the end: what the replies in the trace show (console.role_from_replies), else the
+    analyst's last stated role. Recomputable from any trace that keeps replies."""
+    from hdsim.console import role_from_replies
+    ev = result["eval"]
+    theta, roles, finds = ev["theta"], ev.get("roles", {}), ev.get("findings", {})
+    texts: Dict[str, List[str]] = {}
+    for r in result.get("trace", []):
+        if r.get("cancelled"):
+            continue
+        for x in r.get("exchanges") or []:
+            texts.setdefault(r["target"], []).append(x.get("response") or "")
+    seen = [t for t in theta if theta[t] in ("real", "gcs") and (t in texts or finds.get(t))]
+    if not seen:
+        return None
+    last = lambda t: finds[t][-1][1] if finds.get(t) else None
+    ok = sum((role_from_replies(texts.get(t, [])) or last(t)) == _TRUE_ROLE.get(roles.get(t), roles.get(t)) for t in seen)
+    return round(ok / len(seen), 4)
 
 
 def assessment_metrics(result: Dict[str, Any]) -> Dict[str, Any]:

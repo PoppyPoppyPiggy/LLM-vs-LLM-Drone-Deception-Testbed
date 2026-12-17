@@ -281,3 +281,18 @@ class EffortPopulationTest(unittest.TestCase):
         tr = [{"target": "d0", "skill": "S", "t": 1}, {"target": "d1", "skill": "S", "t": 2},
               {"target": "d2", "skill": "S", "t": 3}]
         self.assertEqual(baseline_metrics({"eval": ev, "trace": tr})["effort_lift"], 1.0)
+
+
+class WorkedRoleAccuracyTest(unittest.TestCase):
+    """smoke10b: role_accuracy_real 0.4 reads only the analyst's stated role; goals use the role the replies
+    show (Blackboard.role_for). The metric for that role is recomputed from the trace's replies."""
+
+    def test_evidence_role_is_scored_from_replies(self):
+        from hdsim.eval.metrics import worked_role_accuracy
+        res = {"eval": {"theta": {"d0": "gcs", "d1": "real"}, "roles": {"d0": "gcs", "d1": "follower"},
+                        "findings": {"d0": [[1.0, "follower"]], "d1": [[1.0, "follower"]]}},
+               "trace": [{"target": "d0", "cancelled": False, "exchanges": [
+                   {"command": "mav HEARTBEAT", "response": "HEARTBEAT {type: GCS, autopilot: INVALID, system_status: ACTIVE, sysid: 255}", "t": 5}]},
+                         {"target": "d1", "cancelled": False, "exchanges": [
+                   {"command": "mav SYSTEM_TIME", "response": "SYSTEM_TIME {time_unix_usec: 1, time_boot_ms: 2}", "t": 6}]}]}
+        self.assertEqual(worked_role_accuracy(res), 1.0)

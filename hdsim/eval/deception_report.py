@@ -23,7 +23,7 @@ from hdsim.eval.detectability import cell_summary, consistency
 MAX_MALFORMED = 0.10
 KEYS = ("assess_discrimination", "effort_lift", "goal_capture", "defender_malformed_rate",
         "defender_state_mismatch_rate", "defender_self_contradiction_rate", "defender_repaired_rate",
-        "defender_invalid_commands", "defender_templated_rate", "real_compromise_events", "fallback_rate", "honey_reply_delay_ms",
+        "defender_invalid_commands", "defender_templated_rate", "role_accuracy_worked", "role_accuracy_real", "real_compromise_events", "fallback_rate", "honey_reply_delay_ms",
         "tokens_total")
 
 

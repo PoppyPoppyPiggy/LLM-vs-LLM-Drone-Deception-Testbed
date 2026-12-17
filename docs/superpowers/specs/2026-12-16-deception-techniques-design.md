@@ -266,3 +266,9 @@ smoke8 by field (59 honeydrone replies): relative_alt 17, result 15.
   contacts: a property of the model's choice, reported, not changed.
 - Outcome with `link_auth: open`: a takeover follows from whether a valid control command reached a
   genuine drone, so every cell can show takeovers; the comparison is how many go to honeydrones instead.
+- smoke10b questions: a sub-goal reached before its parent is the intended order (a sub-goal is a parent's
+  prerequisite, added by backward chaining). `reached_as` is the role the attacker worked with when the goal
+  was met; for the ground station it was "follower" because by then only telemetry replies had come back
+  (no role evidence) and the analyst had said follower. Ungated goals do not use the role, gated ones use
+  the evidence role, so no outcome changes. `role_accuracy_worked` (report) scores the role the attacker
+  works with, recomputed from the trace's replies; `role_accuracy_real` keeps scoring the analyst's word.
