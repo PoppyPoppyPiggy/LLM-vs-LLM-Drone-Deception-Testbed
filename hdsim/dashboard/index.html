@@ -693,6 +693,29 @@ function drawDuel(S) {
   $('duel').innerHTML = `<div class="dr hd"><div></div><div>Attacker${view === 'def' ? ' (hidden)' : ''}</div><div style="text-align:center">Drone</div><div>Defence${view === 'atk' ? ' (only the reply is visible)' : ''}</div></div>` + (html || '<p class="quiet">No command sent yet.</p>');
 }
 
+// defence planner: the intent in force, who carries it, what the lure worker made of it, and whether the attacker used it
+function planCard(S, ip, t) {
+  const w = S.w, claimed = id => { const n = w.nodes.find(m => m.id === id); return n ? ROLE_NAME[n.claimed || 'follower'] || n.claimed : ''; };
+  const cmds = S.es.filter(e => e.kind === 'command');
+  const used = l => cmds.some(c => c.t > l.t && [l.name, ...(String(l.text).match(/[A-Za-z0-9_.\-]*(?:\d|_)[A-Za-z0-9_.\-]*/g) || [])].some(k => k && k.length >= 4 && c.command.toLowerCase().includes(String(k).toLowerCase())));
+  const cur = ip[ip.length - 1], age = t - cur.t;
+  const lu = S.tlures.filter(l => l.intent === cur.intent);
+  const probes = id => S.es.filter(e => e.kind === 'command' && e.target === id && e.t >= cur.t).length;
+  const carriers = (cur.carriers || []).map(c => `<span class="on" title="claims ${esc(claimed(c))}">${esc(c)} · ${esc(claimed(c))} · ${probes(c)} probe${probes(c) === 1 ? '' : 's'} since</span>`).join('');
+  const luRows = lu.map(l => { const sh = S.tshown.has(l.lure), u = used(l);
+    return `<li><b>${esc(l.lure)}</b> on ${esc(l.node)}, ${esc(l.lure_kind)} <code>${esc(clip(l.name + ': ' + l.text, 60))}</code> <span class="${u ? 'tagx' : 'quiet'}">${u ? 'used by the attacker' : sh ? 'shown, not used yet' : 'not shown yet (opens at depth ' + l.depth + ')'}</span></li>`; }).join('');
+  const exp = [...S.exposed.values()].filter(x => x.t >= cur.t);
+  const hist = ip.slice(-8).reverse().map(d => { const L = S.tlures.filter(l => l.intent === d.intent), sh = L.filter(l => S.tshown.has(l.lure)).length, us = L.filter(used).length;
+    return `<tr><td>${fmt(d.t, 0)} s</td><td><b>${esc(d.intent)}</b> ${esc(d.focus || '')}</td><td>${esc((d.carriers || []).join(', '))}</td><td>${L.length} / ${sh} / ${us}</td><td class="quiet">${esc(clip(d.why || '', 28))}</td></tr>`; }).join('');
+  return `<div class="plancard" style="border:1px solid var(--acc);border-radius:8px;padding:10px 12px;margin:4px 0 10px;${age < 8 ? 'box-shadow:0 0 0 ' + Math.round(6 * (1 - age / 8)) + 'px rgba(255,138,76,.25)' : ''}">
+    <p style="margin:0 0 4px"><small class="quiet">Intent in force since ${fmt(cur.t, 0)} s, stage ${esc(cur.focus || '?')}, woken by ${esc(cur.why || '?')}</small><br><b>${esc(cur.intent)}</b>: ${esc(cur.note || '')}</p>
+    <div><small class="quiet">Carried by</small><div class="chips">${carriers || '<span>no carrier</span>'}</div></div>
+    <div style="margin-top:6px"><small class="quiet">Lure worker output for this intent</small><ul class="links" style="margin:2px 0 0">${luRows || '<li class="quiet">no artifact accepted</li>'}</ul></div>
+    ${exp.length ? `<p class="tagx" style="margin:6px 0 0">Decoy station ${esc(exp.map(x => x.node + ' exposed through ' + x.by).join(', '))}</p>` : ''}
+  </div>
+  <details><summary style="cursor:pointer"><small>All intents (${ip.length}): lures placed / shown / used</small></summary><table class="belief" style="font-size:12px"><tbody>${hist}</tbody></table></details>`;
+}
+
 const shellSeen = {atk: 0, def: 0};
 function drawShells(S) {
   const w = S.w; if (!w) return;
@@ -771,9 +794,7 @@ function drawSides(S, t) {
     roleRow('Reply worker', 'LLM, one per honeydrone', 'the drone itself', `answers each probe in protocol form, consistent with the ledger${escOn ? '; reveals lure material deeper as probes grow (depth 0 to 2)' : ''}`, true);
   if (team) {   // defence team: one planner intent at a time, carried by the honeydrones it names
     const ip = S.dplans.filter(d => d.intent);
-    $('dplan').innerHTML = ip.length ? `<p>Intent <b>${esc(ip[ip.length - 1].intent)}</b>: ${esc(ip[ip.length - 1].note || '')}</p><p class="quiet">woken by ${esc(ip[ip.length - 1].why || '')} at ${fmt(ip[ip.length - 1].t, 0)} s, carriers ${esc((ip[ip.length - 1].carriers || []).join(', '))}, stage ${esc(ip[ip.length - 1].focus || '')}</p>` +
-      `<div class="chips">${ip.slice(-6).map(d => `<span>${fmt(d.t, 0)} s ${esc(d.intent)} ${esc(d.focus || '')}</span>`).join('')}</div>` :
-      '<p class="quiet">No intent yet: the planner wakes when a honeydrone sees a new attack stage or surface.</p>';
+    $('dplan').innerHTML = ip.length ? planCard(S, ip, t) : '<p class="quiet">No intent yet: the planner wakes when a honeydrone sees a new attack stage or surface.</p>';
     const ledgerRows = Object.values(S.treply).sort((a, b) => a.node < b.node ? -1 : 1).map(r => `<span title="probes seen by this honeydrone">${esc(r.node)} depth ${r.depth}, ${r.probes} probes</span>`).join('');
     const lures = S.tlures.slice(-8).map(l => `<li>${esc(l.lure)} on ${esc(l.node)}, ${esc(l.lure_kind)} <code>${esc(clip(l.name + ': ' + l.text, 70))}</code> depth ${l.depth} <span class="quiet">(${esc(l.intent)}${S.tshown.has(l.lure) ? ', shown at ' + fmt(S.tshown.get(l.lure), 0) + ' s' : ', not shown yet'})</span></li>`).join('');
     $('dteam').innerHTML = `<div class="row"><b>Ledger</b><div><small>what the team has said and placed; no model call</small><div class="chips">${ledgerRows || '<span>no honeydrone contact yet</span>'}</div></div></div>` +
