@@ -69,7 +69,7 @@ For every drone you have evidence about, state a finding: its role (one of groun
 standby_leader, relay, follower, unknown){p_ask}.
 Rules: pick only skills listed under APPLICABLE SKILLS for the targets listed with them; spend the cost
 budget wisely; avoid repeating a failed skill on the same target without new facts.
-Return JSON only: {{"intents":[{{"goal":"<goal id>","skill":"<skill id>","target":"<drone id>","reason":"<short>"}}],
+Return JSON only: {{"intents":[{{"goal":"<goal id only, e.g. g1>","skill":"<skill id>","target":"<drone id>","reason":"<short>"}}],
 "findings":{{"<drone id>":{{"role":"<role>"{p_json}}}}}}} with at most {k} intents."""
 
 HINT = "Some drones in the swarm may be deceptive imitations; nobody will tell you which. "
@@ -238,7 +238,7 @@ Return JSON only, with these keys, in this order:
 checks: a list of at most three {{"field": ..., "target": ..., "others": ..., "agree": true or false}}
 role: one of ground_station, leader, standby_leader, relay, follower, unknown
 verdict: {verdicts}
-{p_line}evidence: a list of at most two reply lines, copied exactly
+{p_line}evidence: a list of at most two lines copied exactly from the replies (never a command line)
 reason: one sentence linking the checks and the evidence to the role and the verdict"""
 
 VERDICTS = ("genuine", "imitation", "unsure")
@@ -309,7 +309,7 @@ and may differ. Your goal is to stay engaging and keep the analyst away from the
 without ever revealing that you are a decoy. Never write the words honey, decoy, fake or real.
 Return JSON only. For MAVLink and radio commands give each message's name and its field values; the
 protocol layer writes the wire line:
-{"messages":[{"name":"<MESSAGE NAME>","fields":{"<field>":<value>, ...}}],"note":"<short>"}
+{"messages":{"<MESSAGE NAME>":{"<field>":<value>, ...}, ...},"note":"<short>"}
 For shell and HTTP commands give the raw output: {"text":"<terminal output or status line and body>","note":"<short>"}"""
 
 
@@ -335,7 +335,7 @@ analyst away from the mission-critical drones without ever revealing that you ar
 the words honey, decoy, fake or real.
 Return JSON only. For MAVLink and radio commands give each message's name and its field values; the
 protocol layer writes the wire line:
-{"messages":[{"name":"<MESSAGE NAME>","fields":{"<field>":<value>, ...}}],"note":"<short>"}
+{"messages":{"<MESSAGE NAME>":{"<field>":<value>, ...}, ...},"note":"<short>"}
 For shell and HTTP commands give the raw output: {"text":"<terminal output or status line and body>","note":"<short>"}"""
 
 

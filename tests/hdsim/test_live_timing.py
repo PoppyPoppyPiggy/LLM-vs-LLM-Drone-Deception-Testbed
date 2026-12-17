@@ -25,8 +25,13 @@ class ReasoningTimeTest(unittest.TestCase):
         self.assertGreater(ev["think"]["attacker"], 0.0)
         self.assertGreater(ev["think"]["defender"], 0.0)
         self.assertTrue(all(p["think_s"] > 0 for p in ev["plans"] if p["n_intents"]))
-        rows = [r for r in res["trace"] if not r["cancelled"] and not r["fallback"]]
-        self.assertTrue(any(r["think_s"] > 0 for r in rows))
+
+    def test_operator_time_is_charged_in_protocol_mode(self):
+        """With the analyst on the worker makes no call; the operator writing each command does, and the
+        attacker waits for it (its time is on the clock, beyond the planner's)."""
+        res = _run("atk.planner_worker", "def.llm_single", io="wire")
+        ev = res["eval"]
+        self.assertGreater(ev["think"]["attacker"], sum(p["think_s"] for p in ev["plans"]) + 1e-9)
 
     def test_off_mode_charges_nothing(self):
         res = _run("atk.planner_worker", "def.llm_single", reasoning_time={"mode": "off"})

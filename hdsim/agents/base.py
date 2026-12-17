@@ -78,6 +78,13 @@ class Blackboard:
             hist.append((now, r))
             live.emit("finding", target=target, role=r)
 
+    def role_for(self, target: str) -> Optional[str]:
+        """The role the attacker works with: what the drone's own replies show (console.role_from_replies),
+        else the analyst's stated role."""
+        from hdsim.console import role_from_replies
+        texts = [r for e in self.memory.get(target, {}).values() for _, r in (e["first"], e.get("last", e["first"]))]
+        return role_from_replies(texts) or self.believed_role(target)
+
     def believed_role(self, target: str) -> Optional[str]:
         h = self.findings.get(target)
         return h[-1][1] if h else None

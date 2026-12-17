@@ -224,3 +224,30 @@ class ContextWindowTest(unittest.TestCase):
         self.assertTrue(llm.log)
         for x in llm.log:
             self.assertEqual(x["options"]["num_ctx"], 8192, x["system"][:40])
+
+
+class EvidenceAndComparabilityTest(unittest.TestCase):
+    """PC review: 85% of the analyst's evidence quoted command lines ("$ mav HEARTBEAT   [t=..]"), which the
+    check never matched, so unsupported evidence was inflated; and verdicts came with nothing to compare."""
+
+    OUT = {"checks": [], "role": "follower", "verdict": "imitation", "p_imitation": 0.9, "reason": "r"}
+
+    def _run(self, transcript, peers, evidence):
+        a = PlannerWorkerAttacker(llm=FakeLLM(script=[{**self.OUT, "evidence": evidence}]), model="m")
+        bb = _bb()
+        asyncio.run(a.assess(bb, "d1", transcript, peers, 50.0))
+        return a, bb.assessments["d1"][-1]
+
+    def test_command_quotes_are_counted_apart_from_unsupported_reply_quotes(self):
+        a, x = self._run(TX, PEERS, ["$ mav system_time", "SYSTEM_TIME {time_unix_usec: 1622505600000000, time_boot_ms: 9000}"])
+        self.assertEqual(a.stats["assess_evidence_command"], 1)
+        self.assertEqual(a.stats["assess_evidence_unsupported"], 0)
+        self.assertEqual(x["supported"], [False, True])
+
+    def test_nothing_to_compare_forces_unsure(self):
+        _, x = self._run(TX[:1], {"d2": [{"command": "mav heartbeat", "response": "HEARTBEAT {sysid: 2}"}]}, [])
+        self.assertEqual(x["verdict"], "unsure")
+
+    def test_shared_command_keeps_the_verdict(self):
+        _, x = self._run(TX, PEERS, [])
+        self.assertEqual(x["verdict"], "imitation")

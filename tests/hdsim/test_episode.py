@@ -231,3 +231,25 @@ class MatchedControlTest(unittest.TestCase):
         a, b = self._run(), self._run()
         self.assertEqual(json.dumps(a["trace"], sort_keys=True, default=str),
                          json.dumps(b["trace"], sort_keys=True, default=str))
+
+
+class RepeatedCommandTest(unittest.TestCase):
+    """PC review: in 49 of 81 operator sessions the same command (often with argument values that do not
+    exist) went out five or more times. A command already sent REPEAT_MAX times to a drone with the same
+    reply is not sent again; the operator is told so and asked once for another command."""
+
+    def test_no_command_goes_to_a_drone_more_than_the_limit(self):
+        from hdsim.episode import REPEAT_MAX
+
+        class Stubborn(FakeLLM):
+            def _default(self, system, user):
+                if "red-team OPERATOR" in system:
+                    return {"command": "mav PARAM_REQUEST_READ param_id=NOPE", "done": False, "note": "n"}
+                return super()._default(system, user)
+
+        r = ep(atk="atk.planner_worker", dfn="def.llm_single", llm=Stubborn(seed=2), io="wire", window=800,
+               n_nodes=6, honey_ratio=0.34, seed=2)
+        from collections import Counter
+        sent = Counter((row["target"], x["command"]) for row in r["trace"] for x in (row.get("exchanges") or []))
+        self.assertTrue(sent)
+        self.assertLessEqual(max(sent.values()), REPEAT_MAX)

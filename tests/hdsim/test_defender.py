@@ -372,7 +372,7 @@ class StructuredReplyTest(StoryBreakTest):
     def test_prompt_asks_for_fields_not_raw_text(self):
         d, _ = self._run({"messages": [{"name": "SYSTEM_TIME", "fields": {}}]})
         self.assertIn('"messages"', d.llm.log[-1]["system"])
-        self.assertIn('"fields"', d.llm.log[-1]["system"])
+        self.assertIn('"messages":{"<MESSAGE NAME>"', d.llm.log[-1]["system"])
 
 
 class PersonaMemoryTest(StoryBreakTest):
@@ -743,3 +743,26 @@ class StateNamesTest(unittest.TestCase):
                                "satellites_visible": "flight_ops"}.get(name, "position")
                         self.assertIn(name, st[sec], f"{cmd}: {name}")
                         self.assertEqual(str(st[sec][name]), want[0], f"{cmd}: {name}")
+
+
+class RadioStateTest(unittest.TestCase):
+    """PC review: 45% of honeydrone scan replies gave a positive signal in dBm, and 31% of replies to changing
+    queries repeated themselves (traffic frame counts). Neither value was in the state the model reads. The
+    state carries the radio's signal and frame count; the signal is checked against the drone's own."""
+
+    def test_state_has_signal_and_frames_and_signal_is_checked(self):
+        from hdsim.agents.defender import drone_state
+        from hdsim.console import state_mismatch
+        from hdsim.observe import _Emitter
+        w = build_world(8, 0.35, 1, load_attack_skills())
+        d = next(n for n in w.nodes if n.theta == "real" and n.role == "follower")
+        st = drone_state(_Emitter(d, w, None, InvariantState(), random.Random(1), 300.0))
+        self.assertLess(st["radio_peers"]["signal"], 0)
+        self.assertIsInstance(st["radio_peers"]["frames"], int)
+        ref = "BSS {ssid: m-1-mesh, signal: -61.2, enc: WPA2}"
+        self.assertIn("signal", state_mismatch("BSS {ssid: m-1-mesh, signal: 45, enc: WPA2}", ref))
+        self.assertEqual(state_mismatch("BSS {ssid: m-1-mesh, signal: -59.0, enc: WPA2}", ref), "")
+
+    def test_prompt_example_matches_the_schema_shape(self):
+        from hdsim.agents import prompts
+        self.assertIn('{"messages":{"<MESSAGE NAME>":{', prompts.DEFENDER_CONSOLE_STATE_SYS)

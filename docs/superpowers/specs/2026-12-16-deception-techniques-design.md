@@ -240,3 +240,29 @@ smoke8 by field (59 honeydrone replies): relative_alt 17, result 15.
 - Effect is read from outcomes: `takeovers` per cell (genuine drones vs honeydrones taken over, honeydrone
   share), with `real_compromise_sources`, `contacts` and consistency. Round 9 (2ec6639) ran with the old
   coin flip and was stopped for round 10.
+
+### Before round 10 runs (PC review of r8/r9 model I/O)
+- Role from evidence: the 7B analyst called 1010 of 1108 drones follower and never a ground station, so
+  goals gated on a ground station or leader stayed open in all 25 episodes. The role the attacker works
+  with is now read from the drone's own replies (`console.role_from_replies`: HEARTBEAT type GCS, uplinked
+  mission items, frames from sysid 255, peers, mission held), the analyst's word only where replies show
+  nothing (`Blackboard.role_for`). Honeydrones claiming follower or relay therefore cannot hold the
+  ground-station/leader goals; goal capture on a honeydrone needs a leader-class claim, which is the
+  standby-leader side cell. The paper states this.
+- Goal ids: the planner copied "g1:mission" from the summary and a third of intents fell to g0. The summary
+  now writes "g1 (mission)", the prompt asks for the id only, and the id is parsed from what is written.
+- Worker: shown the intent's drone only but checked against the whole frontier; it changed the plan in 9
+  of 1117 calls. Its check now matches what it is shown, and with the analyst on it makes no call. The
+  operator's own model time (writing each command) is now on the attacker's clock, kept apart from the
+  drone's reply delay.
+- Analyst: evidence quoting a command line is counted apart (`assess_evidence_command`) and is not
+  evidence; with nothing to compare (no other drone got the same command, no repeated command) the verdict
+  is unsure, as the prompt's own rule says (`assess_forced_unsure`).
+- Operator: a command already sent three times to a drone with the same reply is not sent again; the
+  operator is told once and asked for another command (`repeat_blocked`).
+- Honeydrone: scan signal and capture frame count were not in its state (positive dBm in 45% of scans;
+  31% frozen replies in smoke10). The state now carries both; the signal is checked against the drone's own
+  (6 dB). The prompt's example has the schema's shape. The defender picked the lure card in 28 of 28 first
+  contacts: a property of the model's choice, reported, not changed.
+- Outcome with `link_auth: open`: a takeover follows from whether a valid control command reached a
+  genuine drone, so every cell can show takeovers; the comparison is how many go to honeydrones instead.

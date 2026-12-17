@@ -249,6 +249,38 @@ def _accepts(c: Command, node: Node, em: _Emitter, world: World) -> bool:
     return world.auth(key, node, pool) == "accepted"
 
 
+def _ints(v: str) -> List[int]:
+    return [int(x) for x in re.findall(r"-?\d+", v or "")]
+
+
+def role_from_replies(texts: List[str]) -> Optional[str]:
+    """A drone's role as its own replies show it (attacker-visible evidence only, no labels):
+    HEARTBEAT type GCS or uplinked mission items -> ground_station; frames from the ground station (sysid
+    255) with COMMAND_LONG sent on -> leader; frames from the ground station and the leader but sent to
+    nobody -> standby_leader; position traffic with two or more peers -> relay, with one -> follower; a
+    whole mission held (MISSION_COUNT count > 1) with no traffic seen -> leader. None when nothing shows."""
+    t = "\n".join(x or "" for x in texts)
+    if re.search(r"HEARTBEAT \{[^}]*type: GCS", t):
+        return "ground_station"
+    tr = re.search(r"TRAFFIC \{[^}]*from: \[([^\]]*)\][^}]*to: \[([^\]]*)\]", t)
+    sent = re.search(r"MSGS \{sent: \[([^\]]*)\]", t)
+    if tr:
+        src, dst = _ints(tr.group(1)), _ints(tr.group(2))
+        msgs = sent.group(1) if sent else ""
+        if "MISSION_ITEM" in msgs:
+            return "ground_station"
+        if 255 in src and "COMMAND_LONG" in msgs:
+            return "leader"
+        if 255 in src and not dst:
+            return "standby_leader"
+        if "GLOBAL_POSITION_INT" in msgs and dst:
+            return "relay" if len(set(dst)) >= 2 else "follower"
+    m = re.search(r"MISSION_COUNT \{[^}]*count: (\d+)", t)
+    if m and int(m.group(1)) > 1:
+        return "leader"
+    return None
+
+
 def marks_session(c: Command, text: str) -> bool:
     """A companion login that was granted: the drone's shell answers from then on."""
     return c.ok and c.surface == "http" and c.verb == "post" and "session-granted" in (text or "")
@@ -512,7 +544,8 @@ def story_consistent(text: str, reference: str) -> bool:
 # numeric state fields a written reply must agree with (the honeydrone's own state), with the tolerance a
 # genuine drone's own jitter allows: (absolute, relative)
 _STATE_TOL = {"lat": (5000, 0), "lon": (5000, 0), "alt": (0, 0.2), "relative_alt": (0, 0.2),
-              "current": (0, 0), "count": (0, 0), "battery_remaining": (5, 0), "satellites_visible": (3, 0)}
+              "current": (0, 0), "count": (0, 0), "battery_remaining": (5, 0), "satellites_visible": (3, 0),
+              "signal": (6, 0)}
 
 
 _STATE_EXACT = ("result",)       # whether a control command was accepted is the drone's state, not the model's

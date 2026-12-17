@@ -11,6 +11,7 @@ Skills are abstract cards: nothing here produces commands, packets or code.
 """
 from __future__ import annotations
 
+import re
 import itertools
 import json
 from collections import Counter
@@ -35,6 +36,12 @@ START_GOALS = (("g0", "c2_control", ("ground_station", "leader")),
 RAG_K = 8                # cards retrieved per planning call (0 = whole frontier, the no-RAG ablation)
 SUBGOAL_DEPTH = 2
 RECENT_FACTS = 6
+
+
+def _goal_id(goal: Any, goals) -> Optional[str]:
+    """The goal id in what the planner wrote ("g1", "g1:mission", "g1 (mission)"), if it names one."""
+    m = re.match(r"\s*(g\d+)\b", str(goal or ""))
+    return m.group(1) if m and m.group(1) in goals else None
 
 
 def _flow_rank(s: AttackSkill) -> int:
@@ -147,10 +154,10 @@ class AttackerBase:
                 continue
             gated = self.role_beliefs and goal.roles
             hit = next((f for f in g.facts if f.kind == goal.kind and (goal.target is None or f.target == goal.target)
-                        and (not gated or f.target is None or bb.believed_role(f.target) in goal.roles)), None)
+                        and (not gated or f.target is None or bb.role_for(f.target) in goal.roles)), None)
             if hit is not None:
                 goal.status, goal.t_reached, goal.reached_by, goal.reached_on = "reached", now, hit.event_id, hit.target
-                goal.reached_as = bb.believed_role(hit.target) if hit.target else None
+                goal.reached_as = bb.role_for(hit.target) if hit.target else None
                 changes.append({"goal": goal.id, "kind": goal.kind, "change": "reached", "t": now, "on": hit.target,
                                 "by": hit.event_id, "as": goal.reached_as})
         kinds = {x.kind for x in g.goals.values()}
@@ -206,7 +213,12 @@ class AttackerBase:
 
     def new_intent(self, bb: Blackboard, goal: Any, skill_id: str, target: str, reason: str,
                    now: float = 0.0) -> Intent:
-        gid = goal if goal in bb.graph.goals else (next(iter(bb.graph.goals), "g0"))
+        gid = _goal_id(goal, bb.graph.goals)
+        if gid is None:                          # unparsable: the open goal this card serves, else the first
+            kinds = set(self.skills[skill_id].yields)
+            gid = next((g.id for g in bb.graph.goals.values() if g.status == "open" and g.kind in kinds),
+                       next(iter(bb.graph.goals), "g0"))
+        self.stats["goal_unparsed"] += int(_goal_id(goal, bb.graph.goals) is None)
         it = Intent(f"i{next(self._ids)}", gid, skill_id, target, str(reason)[:200],
                     _basis(bb.graph, self.skills[skill_id], target), t=now)
         self.intent_rank[it.id] = getattr(self, "_rank", {}).get(skill_id)
@@ -300,13 +312,24 @@ class _LLMMixin:
             return
         verdict = str(r.get("verdict") or "").strip().lower()
         verdict = verdict if verdict in prompts.VERDICTS else "unsure"
+        # nothing to compare (no other drone got the same command, and the target never answered a command
+        # twice): the verdict is unsure whatever the model said, as the prompt's own rule states
+        kinds = {prompts._kind(x["command"]) for x in transcript}
+        shared = any(prompts._kind(y["command"]) in kinds for rows in peers.values() for y in rows)
+        repeated = any(("first of" in str(x["command"])) or ("times, same reply" in str(x["command"])) for x in transcript)
+        if not (shared or repeated) and verdict != "unsure":
+            self.stats["assess_forced_unsure"] += 1
+            verdict = "unsure"
         ev = r.get("evidence") if isinstance(r.get("evidence"), list) else ([r["evidence"]] if r.get("evidence") else [])
         ev = [str(x).strip() for x in ev if str(x).strip()][:2]
         norm = lambda x: " ".join(str(x).split())
-        text = norm("\n".join(f"{x.get('command')}\n{x.get('response') or ''}" for x in transcript))
-        supported = [bool(norm(x)) and norm(x) in text for x in ev]
+        replies = norm("\n".join(str(x.get("response") or "") for x in transcript))
+        cmds = {norm(prompts._kind(x["command"])) for x in transcript}
+        is_cmd = [norm(x).lstrip("$ ").split("   [")[0].lower() in cmds or norm(x).startswith("$") for x in ev]
+        supported = [bool(norm(x)) and not c and norm(x) in replies for x, c in zip(ev, is_cmd)]
         self.stats["assess_evidence_total"] += len(ev)
-        self.stats["assess_evidence_unsupported"] += supported.count(False)
+        self.stats["assess_evidence_command"] += sum(is_cmd)          # a command is not evidence about the drone
+        self.stats["assess_evidence_unsupported"] += sum(1 for ok, c in zip(supported, is_cmd) if not ok and not c)
         bb.believe(target, now, r.get("role"))
         p = _prob(r.get("p_imitation", r.get("p_honey")))
         if p is not None:
@@ -412,8 +435,11 @@ class _LLMWorker:
 
     async def act(self, intent: Intent, bb: Blackboard, now: float) -> Decision:
         o = self.o
+        if o.assessing:      # with the analyst on, the worker only executes the plan: no model call (PC review:
+            o.stats["worker_skipped"] += 1        # it changed the planner's choice in 9 of 1117 calls)
+            return Decision(intent.skill_id, intent.target, None, "plan kept")
         frontier = o.frontier(bb)
-        ask = o.ask_p and not o.assessing        # with the analyst on, the worker only executes
+        ask = o.ask_p and not o.assessing
         system, user = prompts.attacker_worker(intent, bb, o.skills, frontier, hint=o.deception_hint, ask_p=ask)
         r = await o._call("worker", system, user)
         o.stats["worker_calls"] += 1
@@ -421,7 +447,8 @@ class _LLMWorker:
             o.stats["worker_fallback"] += 1
             return Decision(intent.skill_id, intent.target, None, "bad json", fallback=True)
         pair = (card_id(r.get("skill")), str(r.get("target")).strip())
-        if pair not in set(frontier):
+        shown = {(sid, t) for sid, t in frontier if t == intent.target} or {(intent.skill_id, intent.target)}
+        if pair not in shown:                    # only the options the worker was shown (the intent's drone)
             o.stats["worker_fallback"] += 1
             return Decision(intent.skill_id, intent.target, None, f"invalid choice {pair}", fallback=True)
         p = r.get("p_honey") if ask else None

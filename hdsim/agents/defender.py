@@ -259,7 +259,8 @@ def drone_state(em) -> Dict[str, Any]:
                          "lat": lat, "lon": lon, "alt": ALT_MM, "relative_alt": ALT_MM, "hdg": int(tr["hdg"] * 100),
                          "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
-            "clock": em.clock(), "radio_peers": em.peers(), "flight_ops": em.ops()}
+            "clock": em.clock(), "radio_peers": {**em.peers(), "signal": em.rssi(), "frames": em.frames()},
+            "flight_ops": em.ops()}
 
 
 class _LLMDefender(DefenderBase):

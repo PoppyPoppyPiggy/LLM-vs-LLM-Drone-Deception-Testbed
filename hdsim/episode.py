@@ -27,6 +27,7 @@ from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
 
+REPEAT_MAX = 3      # the same command to the same drone, same reply each time: not sent a fourth time
 COMPROMISE_KINDS = frozenset({"c2_control", "companion_shell", "persistence"})
 PRESENCE_KINDS = frozenset({"rf_presence", "drone_located"})   # true of any drone: not deceptive content
 IO_ALIASES = {"protocol": "wire", "abstract": "card"}
@@ -254,9 +255,12 @@ class _Episode:
             self.tokens_used.append(token)
         command = response = None
         hist: List[Dict[str, Any]] = []
+        operator = 0.0
         if self.cfg.get("io") == "wire" and not skill.local:
+            self._op_s = 0.0
             obs, wlat, command, response, hist = await self._wire_exchange(skill, node, defense, now)
             latency += wlat
+            operator = self._op_s
         else:
             obs = execute(skill, node, self.world, self.bb.graph, defense, self.k.rng,
                           token=token, inv=self.inv[node.id], now=now)
@@ -268,8 +272,12 @@ class _Episode:
                 self.honey_facts.append(f.event_id)
             if node.theta == "honey" and kind in CRED_KINDS:
                 self.dfn.on_credential(node, value)
-        return {"obs": obs, "facts": new_facts, "defense": dlog, "latency_s": latency,
+        return {"obs": obs, "facts": new_facts, "defense": dlog, "latency_s": latency, "operator_s": operator,
                 "command": command, "response": response, "exchanges": hist}
+
+    def _spent_out(self, target: str, cmd_text: str) -> bool:
+        e = self.bb.memory.get(target, {}).get(str(cmd_text).strip()) or self.bb.memory.get(target, {}).get(str(cmd_text))
+        return bool(e) and e["n"] >= REPEAT_MAX and e["first"][1] == e.get("last", e["first"])[1]
 
     async def _wire_exchange(self, skill, node, defense, now):
         """Wire mode: the attacker issues protocol commands and reads raw responses; a honeydrone's
@@ -284,7 +292,20 @@ class _Episode:
         wire = command = response = None
         total_lat = 0.0
         for _ in range(int(self.cfg.get("max_commands", 3))):
+            n0 = len(llm_client._CALLS)
             cmd_text, done = await self.atk.console_command(skill, node.opaque, self.bb.exchanges(node.opaque), now)
+            if self._spent_out(node.opaque, cmd_text):    # sent REPEAT_MAX times, same reply: ask once for another
+                note = {"command": "(note)", "response": f"`{cmd_text.strip()}` was sent {REPEAT_MAX} times to this "
+                        "drone with the same reply and will not be sent again. Write a different command."}
+                cmd_text, done = await self.atk.console_command(
+                    skill, node.opaque, self.bb.exchanges(node.opaque) + [note], now)
+            op = timing.think_s(llm_client._CALLS[n0:], self.rates)   # the attacker waits for its own operator
+            self.think["attacker"] += op
+            self._op_s = getattr(self, "_op_s", 0.0) + op
+            if self._spent_out(node.opaque, cmd_text):
+                self.__dict__.setdefault("repeat_blocked", 0)
+                self.repeat_blocked += 1
+                break
             c = parse_command(cmd_text)
             # honeydrones draw from their own stream, so a cell's defender cannot shift the genuine drones'
             # noise and acceptance draws: same seed, same genuine side in every cell (review M8)
@@ -367,8 +388,9 @@ class _Episode:
         w, intent, d = p["worker"], p["intent"], p["decision"]
         if not d.fallback and "res" not in p:
             res = await self.resolve(p["skill"], d.target)
-            if res["latency_s"] > 0:             # the attacker waits for the honeydrone's model
-                self.inflight[w] = self.k.schedule(res["latency_s"], "skill_done", **{**p, "res": res})
+            wait = res["latency_s"] + res.get("operator_s", 0.0)
+            if wait > 0:                         # the attacker waits for the replies and for its own operator
+                self.inflight[w] = self.k.schedule(wait, "skill_done", **{**p, "res": res})
                 return
             p = {**p, "res": res}
         self.inflight.pop(w, None)
@@ -521,7 +543,7 @@ class _Episode:
                 self.k.now += self.k.rng.uniform(*skill.duration_s)
                 self.spent += skill.cost
                 res = await self.resolve(sid, target, legacy=True)
-                self.k.now += res["latency_s"]
+                self.k.now += res["latency_s"] + res.get("operator_s", 0.0)
                 obs = res["obs"]
                 for f in res["facts"]:
                     self.bb.graph.add_fact(f, intent.id)
@@ -575,6 +597,7 @@ class _Episode:
             "eval": {
                 "theta": theta,
                 "genuine_control": self.genuine_control() if self.cfg.get("io") == "wire" else [],
+                "repeat_blocked": getattr(self, "repeat_blocked", 0),
                 "first_real_compromise_s": self.first_real,
                 "first_honey_compromise_s": self.first_honey,
                 "window_s": float(self.cfg["window_s"]),

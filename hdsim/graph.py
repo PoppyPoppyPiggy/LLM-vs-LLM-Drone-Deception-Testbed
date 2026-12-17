@@ -104,7 +104,7 @@ class ExplorationGraph:
         return list(found.values())
 
     def summary(self, max_facts: int = 40) -> str:
-        goals = "; ".join(f"{g.id}:{g.kind}" + (f"@{g.target}" if g.target else "")
+        goals = "; ".join(f"{g.id} ({g.kind})" + (f"@{g.target}" if g.target else "")
                           + (f" (on {'|'.join(g.roles)})" if g.roles else "") + f" [{g.status}]"
                           for g in self.goals.values()) or "(none)"
         # every kind of fact on every drone, once, in the order first learned (no recency cut; max_facts kept
