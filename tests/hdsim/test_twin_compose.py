@@ -41,6 +41,27 @@ class DeploymentTest(unittest.TestCase):
             self.assertIn("/twin/gen", loop)
             self.assertEqual(s["volumes"], [f"./episode/{name}:/twin:ro"])
 
+    def test_compose_does_not_blank_the_supervisor_shell_variables(self):
+        """docker compose interpolates $x in the file: every shell $ must be written $$ (compose turns it back)."""
+        import re
+        from hdsim.twin.compose import SUPERVISOR
+        for name, s in self.d["compose"]["services"].items():
+            for part in s.get("command", []):
+                self.assertIsNone(re.search(r"(?<!\$)\$(?!\$)", part.replace("$$", "")), (name, part))
+                if name != "gcs":
+                    self.assertEqual(part.replace("$$", "$"), SUPERVISOR)
+
+    def test_mgmt_network_avoids_ranges_in_use_on_the_experiment_pc(self):
+        import ipaddress
+        net = ipaddress.ip_network(self.d["compose"]["networks"]["mgmt"]["ipam"]["config"][0]["subnet"])
+        in_use = ["172.17.0.0/16", "172.18.0.0/16", "172.19.0.0/16", "172.20.0.0/16", "172.21.0.0/16",
+                  "172.22.0.0/16", "172.24.0.0/13", "10.13.0.0/24", "10.31.0.0/16", "10.20.0.0/16",
+                  "192.168.0.0/20", "192.168.16.0/20", "192.168.41.0/24"]
+        for u in in_use:
+            self.assertFalse(net.overlaps(ipaddress.ip_network(u)), u)
+        gw = self.d["compose"]["networks"]["mgmt"]["ipam"]["config"][0]["gateway"]
+        self.assertIn(f"{gw}:", " ".join(self.d["compose"]["services"]["gcs"]["command"]))
+
     def test_no_docker_network_on_drones_and_unique_endpoints(self):
         svc = self.d["compose"]["services"]
         self.assertTrue(all(s["network_mode"] == "none" for n, s in svc.items() if n != "gcs"))

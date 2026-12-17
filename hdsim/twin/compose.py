@@ -60,7 +60,8 @@ def _endpoint(name: str, i: int, prefix: str) -> Dict[str, Any]:
 
 
 GCS_IP = "10.20.1.2"
-MGMT_SUBNET, HOST_MGMT_IP, GCS_MGMT_PORT = "172.30.0.0/24", "172.30.0.1", 14551
+# 192.168.77.0/24: free on the experiment PC (172.17-31/16, 10.13, 10.31, 192.168.0-31, .41 are taken there)
+MGMT_SUBNET, HOST_MGMT_IP, GCS_MGMT_PORT = "192.168.77.0/24", "192.168.77.1", 14551
 SUPERVISOR = (
     "g=; p=; while :; do n=$(cat /twin/gen 2>/dev/null); "
     "if [ -s /twin/args ] && { [ \"$n\" != \"$g\" ] || ! kill -0 \"$p\" 2>/dev/null; }; then "
@@ -86,7 +87,7 @@ def deployment(n_drones: int) -> Dict[str, Any]:
         services[name] = {
             "image": FC_IMAGE,
             "entrypoint": ["/bin/sh", "-c"],
-            "command": [SUPERVISOR],
+            "command": [SUPERVISOR.replace("$", "$$")],   # compose would blank $n/$g/$p otherwise
             "working_dir": "/ardupilot",
             "volumes": [f"./episode/{name}:/twin:ro"],
             "network_mode": "none",
