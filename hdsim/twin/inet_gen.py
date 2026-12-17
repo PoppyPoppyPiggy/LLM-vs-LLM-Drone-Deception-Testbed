@@ -6,9 +6,11 @@
                    the container's stand-in (<service>_ctr) on an Ethernet link to it, and the simulated attacker
                    "atk"; two radio media (mesh, telemetry), the configurator and the hdsim gateway
   ipv4config.xml   every address by hand: container subnets from scenario.json (the INET node owns .254), the mesh
-                   10.40.0.0/24 (fcN = .(10+N), atk = .250), the telemetry link 10.30.0.0/24 (gcs = .1,
-                   fcN = .(10+N)); static routes GCS subnet <-> drone subnets over telemetry; the mesh is AODV's
-  twin.ini         gateway hosts and origin, MAC addresses, initial positions
+                   10.40.0.0/24 (fcN = .(10+N), atk = .250), one telemetry link per drone (its own SiK pair):
+                   10.30.N.0/24 (the GCS's wlan[N-1] = .1, fcN's wlan1 = .2); static routes GCS subnet <-> each
+                   drone subnet over that drone's pair; the mesh is AODV's
+  twin.ini         gateway hosts and origin, MAC addresses, initial positions, the GCS's and the attacker's radio
+                   counts, and each pair's channel (903 MHz + 0.5 MHz x (N - 1); see radio.ini)
   live.ini         TAP device per container stand-in (ExtUpperEthernetInterface)
   offline.ini      simulated stand-ins instead (no TAP): each drone sends SITL-sized telemetry to the GCS
   net-up.sh        the one-time wiring (sudo): per endpoint a TAP owned by the invoking user, a veth pair, tc mirred
@@ -30,13 +32,15 @@ from typing import Any, Dict, List, Sequence
 from hdsim.twin.gcs import HOME_ALT_M, HOME_LAT, HOME_LON
 
 MESH_NET = ipaddress.ip_network("10.40.0.0/24")
-TELEMETRY_NET = ipaddress.ip_network("10.30.0.0/24")
+TELEMETRY_NET = ipaddress.ip_network("10.30.0.0/16")     # pair N: 10.30.N.0/24
 ATTACKER = "atk"
 ATTACKER_MESH_IP = "10.40.0.250"
-GCS_TELEMETRY_IP = "10.30.0.1"
 GATEWAY_PORT = 47800
 COMPOSE_PROJECT = "hdsim-twin"
-MAX_DRONES = 200
+# one SiK pair per drone on its own 128 kHz channel, 0.5 MHz apart from 903 MHz: 50 pairs fill 902-928 MHz
+TELEMETRY_BASE_MHZ = 903.0
+TELEMETRY_SPACING_MHZ = 0.5
+MAX_DRONES = 50
 _NAME = re.compile(r"^[a-z][a-z0-9]*$")
 _IFNAME = re.compile(r"^[a-z0-9]{1,15}$")
 _MAC = re.compile(r"^02(:[0-9a-f]{2}){5}$")
@@ -59,7 +63,7 @@ def check(scenario: Dict[str, Any]) -> List[Dict[str, Any]]:
     if eps[0].get("service") != "gcs":
         raise ScenarioError("the first endpoint must be the GCS")
     if len(eps) - 1 > MAX_DRONES:
-        raise ScenarioError(f"at most {MAX_DRONES} drones")
+        raise ScenarioError(f"at most {MAX_DRONES} drones (one telemetry channel each in 902-928 MHz)")
     seen: Dict[str, set] = {"service": set(), "ip": set(), "mac": set(), "tap": set(), "veth_host": set(),
                             "veth_ctr": set()}
     nets = []
@@ -99,13 +103,17 @@ def _route(r: str, name: str) -> tuple:
 
 
 def plan(scenario: Dict[str, Any]) -> Dict[str, Any]:
-    """Addresses of every INET node: container subnet, mesh and telemetry."""
+    """Addresses of every INET node: container subnet, mesh, and each drone's own telemetry pair (pair j: the
+    GCS's wlan[j-1] and drone j's wlan1 on subnet 10.30.j.0/24 and channel 903 + 0.5 (j - 1) MHz)."""
     eps = check(scenario)
     gcs, drones = eps[0], eps[1:]
     nodes = []
     for j, ep in enumerate(drones, start=1):
-        nodes.append({"name": ep["service"], "ep": ep, "mesh_ip": _drone_ip(MESH_NET, j),
-                      "tele_ip": _drone_ip(TELEMETRY_NET, j), "x": 5.0 * j})
+        tnet = ipaddress.ip_network(f"10.30.{j}.0/24")
+        nodes.append({"name": ep["service"], "ep": ep, "mesh_ip": _drone_ip(MESH_NET, j), "pair": j,
+                      "tele_net": tnet, "tele_ip": str(tnet.network_address + 2),
+                      "gcs_tele_ip": str(tnet.network_address + 1), "gcs_if": f"wlan{j - 1}",
+                      "freq_mhz": TELEMETRY_BASE_MHZ + TELEMETRY_SPACING_MHZ * (j - 1), "x": 5.0 * j})
     return {"gcs": gcs, "drones": nodes}
 
 
@@ -152,25 +160,24 @@ def ipv4config(p: Dict[str, Any]) -> str:
     def route(host: str, dest: str, mask: str, gw: str, ifname: str) -> None:
         out.append(f'  <route hosts="{host}" destination="{dest}" netmask="{mask}" gateway="{gw}" interface="{ifname}"/>')
 
-    tmask = str(TELEMETRY_NET.netmask)
     iface("gcs_ctr", "eth0", gcs["ip"], _mask(gcs["prefix_len"]))
     iface("gcs", "eth0", gcs["gateway"], _mask(gcs["prefix_len"]))
-    iface("gcs", "wlan0", GCS_TELEMETRY_IP, tmask)
     for d in p["drones"]:
-        ep = d["ep"]
+        ep, tmask = d["ep"], str(d["tele_net"].netmask)
+        iface("gcs", d["gcs_if"], d["gcs_tele_ip"], tmask)
         iface(f"{d['name']}_ctr", "eth0", ep["ip"], _mask(ep["prefix_len"]))
         iface(d["name"], "eth0", ep["gateway"], _mask(ep["prefix_len"]))
         iface(d["name"], "wlan0", d["mesh_ip"], str(MESH_NET.netmask))
         iface(d["name"], "wlan1", d["tele_ip"], tmask)
-    iface(ATTACKER, "wlan0", ATTACKER_MESH_IP, str(MESH_NET.netmask))    # its telemetry radio has no address
+    iface(ATTACKER, "wlan0", ATTACKER_MESH_IP, str(MESH_NET.netmask))    # its telemetry receivers have no address
     gnet = _net(gcs)
     route("gcs_ctr", "0.0.0.0", "0.0.0.0", gcs["gateway"], "eth0")
     for d in p["drones"]:
         ep, dnet = d["ep"], _net(d["ep"])
         route(f"{d['name']}_ctr", "0.0.0.0", "0.0.0.0", ep["gateway"], "eth0")
-        # flight controller <-> GCS over the telemetry radio (the companion forwards between eth0 and wlan1)
-        route(d["name"], str(gnet.network_address), str(gnet.netmask), GCS_TELEMETRY_IP, "wlan1")
-        route("gcs", str(dnet.network_address), str(dnet.netmask), d["tele_ip"], "wlan0")
+        # flight controller <-> GCS over this drone's own SiK pair (the companion forwards between eth0 and wlan1)
+        route(d["name"], str(gnet.network_address), str(gnet.netmask), d["gcs_tele_ip"], "wlan1")
+        route("gcs", str(dnet.network_address), str(dnet.netmask), d["tele_ip"], d["gcs_if"])
     return "\n".join(out + ["</config>", ""])
 
 
@@ -189,6 +196,18 @@ def twin_ini(p: Dict[str, Any], port: int = GATEWAY_PORT) -> str:
     for d in p["drones"]:
         out += [f"*.{d['name']}.mobility.initialX = {d['x']}m",
                 f'*.{d["name"]}_ctr.eth[0].address = "{d["ep"]["mac"]}"']
+    # one SiK pair per drone: the GCS's radios, the attacker's per-channel receivers, and each pair's channel
+    n = len(p["drones"])
+    sniff = ["mesh=^.wlan[0].radio"] + [f"telemetry=^.wlan[{d['pair']}].radio" for d in p["drones"]]
+    out += [f"*.gcs.numWlanInterfaces = {n}",
+            f'*.gcs.telemetryInterface = "{" ".join(d["gcs_if"] for d in p["drones"])}"',
+            f"*.{ATTACKER}.numWlanInterfaces = {n + 1}",
+            f'*.{ATTACKER}.sniff.radios = "{" ".join(sniff)}"']
+    for d in p["drones"]:
+        f = f"{d['freq_mhz']:.1f}MHz"
+        out += [f"*.gcs.wlan[{d['pair'] - 1}].radio.centerFrequency = {f}",
+                f"*.{d['name']}.wlan[1].radio.centerFrequency = {f}",
+                f"*.{ATTACKER}.wlan[{d['pair']}].radio.centerFrequency = {f}"]
     return "\n".join(out + [""])
 
 

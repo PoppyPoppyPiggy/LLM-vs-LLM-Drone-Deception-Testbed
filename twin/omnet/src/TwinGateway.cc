@@ -101,10 +101,17 @@ void TwinGateway::collectHosts()
             h.meshAddr = h.meshIf->getProtocolData<Ipv4InterfaceData>()->getIPAddress();
             h.meshRadio = h.meshIf->getSubmodule("radio");
         }
-        if (!teleName.empty()) {
-            h.teleIf = ift->findInterfaceByName(teleName.c_str());
-            if (h.teleIf == nullptr)
-                throw cRuntimeError("TwinGateway: %s has no interface %s", name.c_str(), teleName.c_str());
+        // telemetryInterface: space-separated (the GCS has one radio per drone, each its own SiK pair)
+        std::istringstream teleNames(teleName);
+        std::string tn;
+        while (teleNames >> tn) {
+            auto ie = ift->findInterfaceByName(tn.c_str());
+            if (ie == nullptr)
+                throw cRuntimeError("TwinGateway: %s has no interface %s", name.c_str(), tn.c_str());
+            h.teleIfs.push_back(ie);
+        }
+        if (!h.teleIfs.empty()) {
+            h.teleIf = h.teleIfs.front();
             h.teleAddr = h.teleIf->getProtocolData<Ipv4InterfaceData>()->getIPAddress();
         }
         for (int i = 0; i < ift->getNumInterfaces(); i++) {
@@ -381,8 +388,27 @@ void TwinGateway::startLeg(uint32_t key)
     const Leg& leg = p.legs[p.next];
     Host& from = hosts.at(leg.from);
     Host& to = hosts.at(leg.to);
-    const L3Address& dest = leg.mesh ? to.meshAddr : to.teleAddr;
+    L3Address dest = leg.mesh ? to.meshAddr : teleAddrTowards(from, to);
+    if (dest.isUnspecified()) {
+        finishPending(key, true);                  // no telemetry pair joins them: lost, as on air
+        return;
+    }
     from.app->sendLeg(key, dest, p.bytes);
+}
+
+// The address of `to` on a telemetry link `from` also has: each drone shares one SiK pair with the GCS only.
+L3Address TwinGateway::teleAddrTowards(const Host& from, const Host& to) const
+{
+    for (auto fi : from.teleIfs) {
+        auto fd = fi->getProtocolData<Ipv4InterfaceData>();
+        Ipv4Address mask = fd->getNetmask();
+        for (auto ti : to.teleIfs) {
+            Ipv4Address ta = ti->getProtocolData<Ipv4InterfaceData>()->getIPAddress();
+            if (!ta.isUnspecified() && ta.doAnd(mask) == fd->getIPAddress().doAnd(mask))
+                return ta;
+        }
+    }
+    return L3Address();
 }
 
 void TwinGateway::legArrived(uint32_t key, cModule *at, int hops)

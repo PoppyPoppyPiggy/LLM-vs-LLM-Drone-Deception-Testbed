@@ -60,25 +60,61 @@ class GeneratorTest(unittest.TestCase):
         # the container keeps its own address; its INET stand-in owns the gateway address
         self.assertEqual(addr[("gcs_ctr", "eth0")], gcs["ip"])
         self.assertEqual(addr[("gcs", "eth0")], gcs["gateway"])
-        self.assertEqual(addr[("gcs", "wlan0")], "10.30.0.1")
         for j, ep in enumerate(drones, start=1):
             name = ep["service"]
             self.assertEqual(addr[(f"{name}_ctr", "eth0")], ep["ip"])
             self.assertEqual(addr[(name, "eth0")], ep["gateway"])
             self.assertEqual(addr[(name, "wlan0")], f"10.40.0.{10 + j}")
-            self.assertEqual(addr[(name, "wlan1")], f"10.30.0.{10 + j}")
+            # drone j's own SiK pair: the GCS's wlan[j-1] and the drone's wlan1 on 10.30.j.0/24
+            self.assertEqual(addr[("gcs", f"wlan{j - 1}")], f"10.30.{j}.1")
+            self.assertEqual(addr[(name, "wlan1")], f"10.30.{j}.2")
+        self.assertNotIn(("gcs", f"wlan{len(drones)}"), addr)
         self.assertEqual(addr[("atk", "wlan0")], "10.40.0.250")
-        self.assertNotIn(("atk", "wlan1"), addr)      # its telemetry radio has no address: it only listens
+        self.assertFalse([k for k in addr if k[0] == "atk" and k[1] != "wlan0"])   # its receivers only listen
         routes = [(r.get("hosts"), r.get("destination"), r.get("gateway"), r.get("interface"))
                   for r in root.iter("route")]
         gnet = ipaddress.ip_interface(f"{gcs['ip']}/{gcs['prefix_len']}").network
         for j, ep in enumerate(drones, start=1):
             dnet = ipaddress.ip_interface(f"{ep['ip']}/{ep['prefix_len']}").network
-            self.assertIn((ep["service"], str(gnet.network_address), "10.30.0.1", "wlan1"), routes)
-            self.assertIn(("gcs", str(dnet.network_address), f"10.30.0.{10 + j}", "wlan0"), routes)
+            self.assertIn((ep["service"], str(gnet.network_address), f"10.30.{j}.1", "wlan1"), routes)
+            self.assertIn(("gcs", str(dnet.network_address), f"10.30.{j}.2", f"wlan{j - 1}"), routes)
+        # each drone reaches the GCS subnet only over its own pair
+        for ep in drones:
+            mine = [r for r in routes if r[0] == ep["service"] and r[1] == str(gnet.network_address)]
+            self.assertEqual(len(mine), 1)
         # no static route leads the attacker anywhere, and none sends container traffic onto the mesh
         self.assertFalse([r for r in routes if r[0] == "atk"])
         self.assertFalse([r for r in routes if r[3] == "wlan0" and r[0] != "gcs"])
+
+    def test_one_telemetry_channel_per_drone(self):
+        n = 9
+        ini = self.gen(n)["twin.ini"]
+        self.assertIn(f"*.gcs.numWlanInterfaces = {n}", ini)
+        self.assertIn('*.gcs.telemetryInterface = "' + " ".join(f"wlan{i}" for i in range(n)) + '"', ini)
+        self.assertIn(f"*.atk.numWlanInterfaces = {n + 1}", ini)
+        radios = re.search(r'^\*\.atk\.sniff\.radios = "([^"]*)"', ini, re.M).group(1).split()
+        self.assertEqual(radios, ["mesh=^.wlan[0].radio"] + [f"telemetry=^.wlan[{j}].radio" for j in range(1, n + 1)])
+        freq = {}
+        for host, idx, mhz in re.findall(r"^\*\.(\w+)\.wlan\[(\d+)\]\.radio\.centerFrequency = ([\d.]+)MHz$", ini, re.M):
+            freq[(host, int(idx))] = float(mhz)
+        for j in range(1, n + 1):
+            f = 903.0 + 0.5 * (j - 1)
+            # the pair's two ends and the attacker's receiver for that channel share the frequency
+            self.assertEqual(freq[("gcs", j - 1)], f)
+            self.assertEqual(freq[(f"fc{j}", 1)], f)
+            self.assertEqual(freq[("atk", j)], f)
+        self.assertEqual(len(freq), 3 * n)
+        gcs_f = sorted(freq[("gcs", i)] for i in range(n))
+        self.assertEqual(len(set(gcs_f)), n)
+        # 128 kHz channels 0.5 MHz apart: no overlap, all inside the 902-928 MHz band
+        self.assertTrue(all(b - a >= 0.128 for a, b in zip(gcs_f, gcs_f[1:])))
+        self.assertTrue(902.0 <= gcs_f[0] - 0.064 and gcs_f[-1] + 0.064 <= 928.0)
+
+    def test_fifty_pairs_fill_the_band(self):
+        ini = self.gen(50)["twin.ini"]
+        self.assertIn("*.gcs.wlan[49].radio.centerFrequency = 927.5MHz", ini)
+        with self.assertRaises(inet_gen.ScenarioError):
+            inet_gen.generate(scenario(51), self.out)
 
     def test_live_binds_each_stand_in_to_its_tap(self):
         files = self.gen(2)
@@ -167,7 +203,7 @@ class RadioValuesTest(unittest.TestCase):
                     r"referenceLoss = 46\.4dB", r"meshMedium\.pathLoss\.alpha = 2\.03",
                     r"shapeFactor = \$\{nakagamiM=4\.05\}", r"channelNumber = 48",
                     r'opMode = "a"', r"telemetryMedium\.pathLoss\.alpha = 2\.0\b",
-                    r"915MHz", r"64kbps", r"6566747"):
+                    r"902-928 MHz", r"NETID", r"903 MHz \+ 0\.5 MHz", r"64kbps", r"6566747"):
             self.assertRegex(ini, pat)
 
 

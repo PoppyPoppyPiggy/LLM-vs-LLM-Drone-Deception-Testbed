@@ -42,8 +42,9 @@ class TwinGateway : public omnetpp::cSimpleModule, public inet::RealTimeSchedule
         LivePositionMobility *mobility = nullptr;
         SniffTap *sniff = nullptr;
         TapGuard *guard = nullptr;
-        inet::NetworkInterface *meshIf = nullptr, *teleIf = nullptr;
+        inet::NetworkInterface *meshIf = nullptr, *teleIf = nullptr;   // teleIf: the first telemetry radio
         inet::L3Address meshAddr, teleAddr;
+        std::vector<inet::NetworkInterface *> teleIfs;               // all of them (the GCS: one per drone)
         omnetpp::cModule *meshRadio = nullptr;
     };
     struct Leg { std::string from, to; bool mesh; };
@@ -91,6 +92,7 @@ class TwinGateway : public omnetpp::cSimpleModule, public inet::RealTimeSchedule
     bool knownHost(const std::string& name) const { return hosts.count(name) > 0; }
     std::vector<Leg> plan(const std::string& src, const std::string& dst);
     void startLeg(uint32_t key);
+    inet::L3Address teleAddrTowards(const Host& from, const Host& to) const;
     void finishPending(uint32_t key, bool isLost);
 
     void onProbe(int fd, long id, const JVal& m, const std::string& answer);
