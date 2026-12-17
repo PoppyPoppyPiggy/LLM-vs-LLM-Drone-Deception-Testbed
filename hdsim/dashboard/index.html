@@ -205,6 +205,7 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
     <h3>Planner</h3>
     <div id="dplan"></div>
     <h3>Team workers</h3>
+    <div id="droster"></div>
     <div id="dteam"></div>
     <h3>Honeydrone workers</h3>
     <div id="dworkers"></div>
@@ -600,7 +601,17 @@ function drawSides(S, t) {
   $('aworkers').innerHTML = rows.join('');
   // defender: the swarm planner sets one shared focus; one worker per honeydrone answers each probe
   const dp = S.dplans[S.dplans.length - 1];
-  const team = S.dplans.some(d => d.intent) || S.tlures.length || Object.keys(S.treply).length;
+  const wv = world() || {}, cellName = String(wv.cell || '');
+  const teamCell = wv.defender === 'DefenseTeam';
+  const team = teamCell || S.dplans.some(d => d.intent) || S.tlures.length || Object.keys(S.treply).length;
+  // roster: the defence team always shown, so a cell without it reads as "off", not as missing
+  const luresOn = S.tlures.length > 0 || /lure|escalation/.test(cellName), escOn = /escalation/.test(cellName);
+  const roleRow = (name, kind, persona, does, on) => `<div class="row"${on ? '' : ' style="opacity:.45"'}><b>${name}</b><div><small>${kind}, ${persona}${on ? '' : ' (off in this cell)'}</small><br><span class="quiet">${does}</span></div></div>`;
+  $('droster').innerHTML = (teamCell ? '' : `<p class="quiet">This cell uses one defender model per honeydrone with no team (${esc(cellName || 'baseline')}). The team below runs in the team cells (e1 ledger, e2 + lures, e3 + escalation).</p>`) +
+    roleRow('Planner', 'LLM', 'deception lead', 'wakes when a honeydrone sees a new attack stage or surface; sets one intent and the honeydrones that carry it', teamCell) +
+    roleRow('Ledger worker', 'code, no model call', 'record keeper', 'keeps what every honeydrone already said, swarm-wide, and how deep each attacker has gone', teamCell) +
+    roleRow('Lure worker', 'LLM', 'flight-software engineer', 'writes up to 4 short artifacts (param, status text, log line, web page) that point one step ahead to the decoy ground station', teamCell && luresOn) +
+    roleRow('Reply worker', 'LLM, one per honeydrone', 'the drone itself', `answers each probe in protocol form, consistent with the ledger${escOn ? '; reveals lure material deeper as probes grow (depth 0 to 2)' : ''}`, true);
   if (team) {   // defence team: one planner intent at a time, carried by the honeydrones it names
     const ip = S.dplans.filter(d => d.intent);
     $('dplan').innerHTML = ip.length ? `<p>Intent <b>${esc(ip[ip.length - 1].intent)}</b>: ${esc(ip[ip.length - 1].note || '')}</p><p class="quiet">woken by ${esc(ip[ip.length - 1].why || '')} at ${fmt(ip[ip.length - 1].t, 0)} s, carriers ${esc((ip[ip.length - 1].carriers || []).join(', '))}, stage ${esc(ip[ip.length - 1].focus || '')}</p>` +
@@ -611,7 +622,7 @@ function drawSides(S, t) {
     $('dteam').innerHTML = `<div class="row"><b>Ledger</b><div><small>what the team has said and placed; no model call</small><div class="chips">${ledgerRows || '<span>no honeydrone contact yet</span>'}</div></div></div>` +
       `<div class="row"><b>Lures</b><div><small>${S.tlures.length} placed, ${S.tshown.size} shown in a reply</small><ul class="links" style="margin:4px 0 0">${lures}</ul></div></div>` +
       `<div class="row"><b>Replies</b><div><small>one reply worker per honeydrone, below; lure material opens with the attacker's probes</small></div></div>`;
-  } else $('dteam').innerHTML = '<p class="quiet">This defender has no team workers.</p>';
+  } else $('dteam').innerHTML = '';
   if (!team) $('dplan').innerHTML = dp ? `<p>Shared focus: <b>${esc(dp.focus || 'none')}</b>${INV_DOES[dp.focus] ? ` <span class="quiet">(${esc(INV_DOES[dp.focus])})</span>` : ''}</p><p class="quiet">set at ${fmt(dp.t, 0)} s${dp.note ? ': ' + esc(dp.note) : ''}</p>` +
     `<div class="chips">${S.dplans.slice(-6).map(d => `<span>${fmt(d.t, 0)} s ${esc(d.focus || 'none')}</span>`).join('')}</div>` :
     `<p class="quiet">${S.defs.length ? 'This defender has no swarm planner; each honeydrone answers on its own.' : 'No swarm plan yet.'}</p>`;
