@@ -80,6 +80,25 @@ class DeploymentTest(unittest.TestCase):
             self.assertRegex(text, rf"(?m)^SR0_{k}\s+0(\.0+)?$")
         self.assertIn("FRAME_CLASS", text)
 
+    def test_ground_station_router_has_one_endpoint_per_drone(self):
+        """A mavlink-router UDP server endpoint answers only its last peer: each drone gets its own port."""
+        import tempfile
+        from hdsim.twin.compose import episode_files, drone_port
+        from hdsim.world import build_world
+        from hdsim.skills.catalog import load_attack_skills
+        cmd = self.d["compose"]["services"]["gcs"]["command"]
+        for i in range(1, 10):
+            self.assertIn(f"0.0.0.0:{drone_port(f'fc{i}')}", cmd)
+        w = build_world(10, 0.35, 0, load_attack_skills(), honey_roles=("follower",))
+        drones = [n for n in w.nodes if n.role != "gcs"]
+        out = tempfile.mkdtemp()
+        ports = set()
+        for f in episode_files(w, {n.id: n.slot for n in drones}, out, 1).values():
+            args = open(os.path.join(out, "episode", f["service"], "args")).read()
+            self.assertIn(f"--serial0=udpclient:10.20.1.2:{drone_port(f['service'])}", args)
+            ports.add(drone_port(f["service"]))
+        self.assertEqual(len(ports), len(drones))
+
     def test_frame_parm_pins_each_drones_own_sysid(self):
         """drone.parm in the image sets SYSID_THISMAV 1 and is loaded after --sysid: frame.parm (last) must pin it."""
         import tempfile
@@ -157,7 +176,7 @@ class EpisodeFilesTest(unittest.TestCase):
             self.assertIn(f"--sysid {v['sysid']}", args)
             self.assertIn("-w", args.split())                     # wipe eeprom: no state from the last episode
             self.assertIn("/twin/frame.parm", args)
-            self.assertIn("--serial0=udpclient:10.20.1.2:14550", args)
+            self.assertIn(f"--serial0=udpclient:10.20.1.2:{14560 + int(v['service'][2:])}", args)
             self.assertEqual(open(os.path.join(d, "gen")).read().strip(), "3")
             parm = open(os.path.join(d, "frame.parm")).read()
             self.assertIn(f"FRAME_CLASS {frame_class}", parm)

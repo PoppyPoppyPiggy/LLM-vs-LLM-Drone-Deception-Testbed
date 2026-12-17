@@ -36,6 +36,12 @@ COMPANION_IMAGE = ("n1ckaleks/damn-vulnerable-drone-companion-computer-lite"
 DEFAULTS = "Tools/autotest/default_params/copter.parm,drone.parm"   # DVD's own order (drone.parm last)
 GCS_PORT = 14550
 
+
+def drone_port(service: str) -> int:
+    """The ground station's MAVLink port for one flight controller (fcN -> 14560 + N): a mavlink-router UDP
+    server endpoint replies only to its most recent peer, so each drone has its own."""
+    return 14560 + int(service[2:])
+
 # hdsim airframe -> (SITL --model, FRAME_CLASS, FRAME_TYPE). DVD's drone.parm is a quad X (class 1, type 1).
 FRAMES = {
     "quad-x": ("x", 1, 1),
@@ -84,7 +90,8 @@ def deployment(n_drones: int) -> Dict[str, Any]:
             # MAVLink router: the swarm's UDP 14550 on the twin side <-> hdsim's ground station on the host
             "image": COMPANION_IMAGE,
             "entrypoint": ["mavlink-routerd"],
-            "command": ["-e", f"{HOST_MGMT_IP}:{GCS_MGMT_PORT}", f"0.0.0.0:{GCS_PORT}"],
+            "command": ["-e", f"{HOST_MGMT_IP}:{GCS_MGMT_PORT}"]
+                       + [f"0.0.0.0:{drone_port(f'fc{i + 1}')}" for i in range(n_drones)],
             "networks": {"mgmt": {}},
         }}
     eps = [gcs]
@@ -130,7 +137,7 @@ def episode_files(world: Any, slots: Dict[str, int], out_dir: str, generation: i
         tgt = formation_target(world, slot, 0.0)
         home = f"{tgt['lat_int'] / 1e7:.7f},{tgt['lon_int'] / 1e7:.7f},{HOME_ALT_M},{world.swarm.heading0:.1f}"
         args = ["-S", "-w", "--model", model, "--speedup", "1", "--defaults", f"{DEFAULTS},/twin/frame.parm",
-                "--sysid", str(sysid), "--home", home, "-I0", f"--serial0=udpclient:{GCS_IP}:{GCS_PORT}"]
+                "--sysid", str(sysid), "--home", home, "-I0", f"--serial0=udpclient:{GCS_IP}:{drone_port(service)}"]
         d = os.path.join(out_dir, "episode", service)
         os.makedirs(d, exist_ok=True)
         _write(os.path.join(d, "frame.parm"), param_file({"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type, "SYSID_THISMAV": sysid, **SILENT_STREAMS}))
