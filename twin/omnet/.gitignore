@@ -1,0 +1,6 @@
+generated/
+results/
+src/out/
+src/Makefile
+src/*.so
+.cmdenv-log
