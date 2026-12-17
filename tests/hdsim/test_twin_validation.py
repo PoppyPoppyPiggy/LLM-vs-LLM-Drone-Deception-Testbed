@@ -1,0 +1,82 @@
+"""Validation V1-V5 for the swarm twin (spec section 6): offline analysis of recorded results only."""
+import random
+import unittest
+
+from hdsim.eval import twin_validation as V
+
+
+def _delays(seed, scale=1.0, n=400):
+    r = random.Random(seed)
+    return [scale * (0.002 + r.expovariate(1 / 0.0015)) for _ in range(n)]
+
+
+class V1NetworkTest(unittest.TestCase):
+    def test_same_distribution_passes(self):
+        inet = {100: _delays(1), 200: _delays(2)}
+        hw = {100: _delays(3), 200: _delays(4)}
+        out = V.v1_network(inet, hw)
+        self.assertTrue(out["pass"], out)
+        self.assertEqual(sorted(out["by_distance"]), [100, 200])
+
+    def test_shifted_distribution_fails_on_ks_or_median(self):
+        out = V.v1_network({100: _delays(1)}, {100: _delays(2, scale=1.5)})
+        self.assertFalse(out["pass"])
+        row = out["by_distance"][100]
+        self.assertTrue(row["ks"] >= 0.1 or row["median_rel"] > 0.10)
+
+    def test_missing_distance_fails(self):
+        self.assertFalse(V.v1_network({100: _delays(1)}, {200: _delays(2)})["pass"])
+
+
+def _res(theta, exchanges, twin=None, control=()):
+    rows = [{"target": d, "exchanges": [{"command": c, "response": r, "t": t} for c, r, t in ex]}
+            for d, ex in exchanges.items()]
+    ev = {"theta": theta, "genuine_control": list(control)}
+    if twin is not None:
+        ev["twin"] = twin
+    return {"trace": rows, "eval": ev}
+
+
+class V2ContentTest(unittest.TestCase):
+    def test_field_values_side_by_side(self):
+        emu = [_res({"d1": "real"}, {"d1": [("mav heartbeat", "HEARTBEAT {type: QUADROTOR, sysid: 2}", 1.0)]})]
+        tw = [_res({"d1": "real"}, {"d1": [("mav heartbeat", "HEARTBEAT {type: HEXAROTOR, sysid: 2}", 1.0)]})]
+        out = V.v2_content(emu, tw)
+        row = out["HEARTBEAT.type"]
+        self.assertEqual(row["emulator"], {"QUADROTOR": 1})
+        self.assertEqual(row["firmware"], {"HEXAROTOR": 1})
+        self.assertTrue(row["differs"])
+        self.assertFalse(out["HEARTBEAT.sysid"]["differs"])
+
+    def test_honeydrone_replies_are_not_counted(self):
+        tw = [_res({"d1": "honey"}, {"d1": [("mav heartbeat", "HEARTBEAT {type: HEXAROTOR}", 1.0)]})]
+        self.assertEqual(V.v2_content([], tw), {})
+
+
+class V3V5Test(unittest.TestCase):
+    def test_timing_summaries(self):
+        tw = [{"trace": [], "eval": {"theta": {}, "twin": {"response_times": {"PARAM_VALUE": [0.01, 0.02, 0.03]}}}}]
+        out = V.v3_timing(tw)
+        self.assertEqual(out["PARAM_VALUE"]["n"], 3)
+        self.assertAlmostEqual(out["PARAM_VALUE"]["median_s"], 0.02)
+
+    def test_health_marks_invalid_and_late_episodes(self):
+        good = {"eval": {"twin": {"valid": True}, "clock": {"lag_p99_s": 0.2}}}
+        late = {"eval": {"twin": {"valid": True}, "clock": {"lag_p99_s": 2.5}}}
+        bad = {"eval": {"twin": {"valid": False, "reason": "mirror stale"}, "clock": {"lag_p99_s": 0.1}}}
+        out = V.v5_health([good, late, bad])
+        self.assertEqual(out["valid"], 1)
+        self.assertEqual(out["review_lag"], 1)
+        self.assertEqual(out["invalid"], 1)
+        self.assertIn("mirror stale", out["reasons"])
+
+    def test_v4_genuine_contradictions_must_be_zero(self):
+        res = [_res({"d1": "real"}, {"d1": [("mav heartbeat", "HEARTBEAT {type: HEXAROTOR, sysid: 2}", 1.0),
+                                             ("mav heartbeat", "HEARTBEAT {type: HEXAROTOR, sysid: 3}", 2.0)]})]
+        out = V.v4_consistency(res)
+        self.assertFalse(out["pass"])
+        self.assertGreater(out["genuine_contradictions"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -44,10 +44,15 @@ def _latest(m: Mirror, sysid: int, mtype: str, t: float):
 
 
 def render_genuine(c: Command, sysid: int, mirror: Mirror, t: float, airframe: str, mission_id: str,
-                   fallback: Callable[[], str], overlay: Optional[Dict[str, Any]] = None) -> str:
+                   fallback: Callable[[], str], overlay: Optional[Dict[str, Any]] = None,
+                   identity: Optional[Dict[str, Any]] = None) -> str:
+    """`identity` (sysid, fw) replaces the body's own identity values: a honeydrone's reference reply carries the
+    identity its story claims while every live value comes from its body."""
     if not c.ok or c.surface != "mavlink" or c.verb not in STATE_VERBS:
         return fallback()
     overlay = overlay or {}
+    ident = identity or {}
+    shown_sid = int(ident.get("sysid", sysid))
     st = mirror.state(sysid, t) if sysid in mirror.series else {}
     if c.verb == "heartbeat":
         hb = st.get("heartbeat")
@@ -56,13 +61,16 @@ def render_genuine(c: Command, sysid: int, mirror: Mirror, t: float, airframe: s
         return "HEARTBEAT " + _kv({"type": MAV_TYPE.get(int(hb.get("type", 0)), str(hb.get("type"))),
                                    "autopilot": MAV_AUTOPILOT.get(int(hb.get("autopilot", 0)), str(hb.get("autopilot"))),
                                    "system_status": MAV_STATE.get(int(hb.get("system_status", 0)), "UNINIT"),
-                                   "sysid": sysid})
+                                   "sysid": shown_sid})
     if c.verb == "autopilot_version_request":
         av = st.get("autopilot_version")
         if av is None:
             return NO_RESPONSE
-        return "AUTOPILOT_VERSION " + _kv({"flight_sw_version": fw_version(av["flight_sw_version"]), "board": airframe})
-    params = st.get("params", {})
+        fw = ident.get("fw") or fw_version(av["flight_sw_version"])
+        return "AUTOPILOT_VERSION " + _kv({"flight_sw_version": fw, "board": airframe})
+    params = dict(st.get("params", {}))
+    if "SYSID_THISMAV" in params:
+        params["SYSID_THISMAV"] = float(shown_sid)
     count = st.get("param_count") or len(params)
     if c.verb == "param_request_read":
         name = c.fields.get("param_id") or (c.args[0] if c.args else "SYSID_THISMAV")
@@ -106,3 +114,35 @@ def render_genuine(c: Command, sysid: int, mirror: Mirror, t: float, airframe: s
         return "SYSTEM_TIME " + _kv({"time_unix_usec": int(f["time_unix_usec"]) + int(round(dt * 1e6)),
                                      "time_boot_ms": int(f["time_boot_ms"]) + int(round(dt * 1000))})
     return fallback()
+
+
+def body_view(mirror: Mirror, sysid: int, t: float) -> Dict[str, Any]:
+    """A honeydrone body's live values under drone_state's keys (position, flight_ops, clock, params). Identity
+    and mission claims are not here: they stay the defender's story."""
+    if sysid not in mirror.series:
+        return {}
+    st = mirror.state(sysid, t)
+    out: Dict[str, Any] = {}
+    hb = st.get("heartbeat") or {}
+    pos, ss, gps, hud = (st.get(k) for k in ("position", "sys_status", "gps", "vfr_hud"))
+    if pos:
+        out["position"] = {"lat_degE7": pos.get("lat"), "lon_degE7": pos.get("lon"), "alt_mm": pos.get("alt"),
+                           "lat": pos.get("lat"), "lon": pos.get("lon"), "alt": pos.get("alt"),
+                           "relative_alt": pos.get("relative_alt"), "hdg": pos.get("hdg"),
+                           "hdg_deg": (pos.get("hdg") or 0) / 100.0,
+                           "mode": COPTER_MODE.get(int(hb.get("custom_mode", -1)), "UNKNOWN"),
+                           "speed_ms": (hud or {}).get("groundspeed", (hud or {}).get("airspeed"))}
+    if ss or gps:
+        out["flight_ops"] = {"battery_remaining": (ss or {}).get("battery_remaining"),
+                             "voltage_battery": (ss or {}).get("voltage_battery"),
+                             "satellites_visible": (gps or {}).get("satellites_visible"),
+                             "fix_type": (gps or {}).get("fix_type"), "eph": (gps or {}).get("eph")}
+    got = _latest(mirror, sysid, "SYSTEM_TIME", t)
+    if got:
+        t0, f = got
+        dt = t - t0
+        out["clock"] = {"time_unix_usec": int(f["time_unix_usec"]) + int(round(dt * 1e6)),
+                        "time_boot_ms": int(f["time_boot_ms"]) + int(round(dt * 1000))}
+    if st.get("param_count"):
+        out["params"] = {"count": st["param_count"]}
+    return out

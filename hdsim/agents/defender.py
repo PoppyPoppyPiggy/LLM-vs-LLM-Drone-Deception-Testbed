@@ -260,7 +260,9 @@ def drone_state(em) -> Dict[str, Any]:
                          "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": {**em.peers(), "signal": em.rssi(), "frames": em.frames()},
-            "flight_ops": em.ops()}
+            "flight_ops": em.ops(),
+            # twin cells: the honeydrone flies a real firmware body; its live values replace the emulator's
+            **(getattr(em, "body", None) or {})}
 
 
 class _LLMDefender(DefenderBase):
@@ -365,7 +367,8 @@ class _LLMDefender(DefenderBase):
         import time as _time
         from core import llm_client
         from hdsim import timing
-        ref = render_response(command, node, em, world, rng)
+        ref_fn = getattr(em, "ref_fn", None)          # twin cells: reference from the honeydrone's own body
+        ref = ref_fn(command) if ref_fn else render_response(command, node, em, world, rng)
         if not command.ok:                              # the protocol layer rejects it before any model runs
             self.stats["console_invalid_command"] += 1
             return ref, 0.0

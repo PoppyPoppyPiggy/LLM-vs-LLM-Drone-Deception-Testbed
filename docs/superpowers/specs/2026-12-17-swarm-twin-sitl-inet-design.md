@@ -77,8 +77,9 @@ Boundary (a rule, not an effort trade-off)
 ```
 
 Components
-1. SITL containers (`deploy/twin/compose.yaml`): one per drone, honeydrone bodies included; DVD flight-controller
-   image pinned by digest; `-I<i>`, `SYSID_THISMAV=<i+1>`, home offsets from the hdsim formation slot; MAVLink out
+1. SITL containers (`deploy/twin/compose.yaml`): one per drone, honeydrone bodies included; DVD flight-controller-lite
+   image (SITL built-in physics, no Gazebo/3D; 민성 12/17) pinned by digest, dedicated to this twin (never the
+   TIFS project's DVD containers); `-I<i>`, `SYSID_THISMAV=<i+1>`, home offsets from the hdsim formation slot; MAVLink out
    on UDP to the GCS address through the twin (not on a bypass bridge). `--speedup 1`.
 2. GCS container: pymavlink ground station (sysid 255). It is the swarm operator: arms and flies the formation in
    GUIDED mode along hdsim's `World` route and slots, fetches every drone's full parameter table, AUTOPILOT_VERSION
@@ -115,7 +116,7 @@ Each line is a value the paper states; none is tuned after a run.
    not a world slot; the SITL body's home and GUIDED target come from that slot (unit 1 already does this in the
    fake twin). With `coordination: none` two honeydrones can draw the same slot; the second body then flies 5 m
    above the first and the episode logs `slot_conflict` (a real defect of that defence mode, left visible).
-2. Two radios, as in fielded swarms. Drone ↔ drone and attacker: 802.11 ad hoc + AODV (2.4 GHz, 20 dBm). GCS ↔
+2. Two radios, as in fielded swarms. Drone ↔ drone and attacker: 802.11a ad hoc + AODV (channel 48, 5.24 GHz, 20 dBm; item 4). GCS ↔
    swarm: a separate long-range telemetry radio (RFD900/SiK class, 915 MHz, 64 kbit/s air rate, 30 dBm), because
    the formation flies up to ≈2.9 km from the GCS (speed ≤ 12 m/s × leg ≤ 240 s) where 2.4 GHz Wi-Fi does not
    hold. Each drone's companion forwards MAVLink between its two radios (mavlink-router style), so an attacker
@@ -123,9 +124,14 @@ Each line is a value the paper states; none is tuned after a run.
    generic APSK radio at those values. (My call; 민성 can override.)
 3. Attacker position: an INET host that follows 150 m behind formation slot 1 at the formation's altitude
    (same rule as the fake twin). A ground-fixed attacker at the launch point is a sensitivity cell, not the main one.
-4. Path loss: log-distance with log-normal shadowing; exponent and σ taken from a published air-to-air 802.11
-   measurement (candidates to check before r12: Yanmaz et al., INFOCOM 2013; Goddemeier & Wietfeld, Globecom
-   Workshops 2015). Until one is checked and cited, r12 does not start.
+4. Path loss (checked 12/17): Yanmaz, Kuschnig, Bettstetter, "Achieving air-ground communications in 802.11
+   networks with three-dimensional aerial mobility", IEEE INFOCOM 2013, pp. 120-124,
+   https://doi.org/10.1109/infcom.2013.6566747, measured 802.11a on channel 48 (5.24 GHz), 20 dBm, between
+   quadcopters and to the ground: log-distance path loss with PL(1 m) = 46.4 dB and exponent 2.03 air-to-air
+   (2.01 air-to-ground), small-scale fading Nakagami m = 4.05 when hovering (moving: m > 1, no single value).
+   So the drone mesh runs exactly that radio: 802.11a channel 48, 20 dBm, alpha 2.03, Nakagami m 4.05; a
+   sensitivity cell uses m = 1 (Rayleigh, the harshest fading). The 915 MHz telemetry radio has no measurement
+   in hand: free-space (alpha 2.0) with Nakagami m 4.05, stated as an assumption in the paper.
 5. Airframe and firmware follow what really flies. SITL runs `--model hexa|quad|octa` from the world's airframe
    (quad-x → `quad` with `FRAME_TYPE 1`); every drone runs DVD's ArduCopter 4.4.4 (Q2), so in twin mode the
    swarm firmware is the version the SITL reports in AUTOPILOT_VERSION and the emulator's 10 % minor-version
@@ -169,8 +175,9 @@ Each line is a value the paper states; none is tuned after a run.
 ## 7. Experiments (round 12)
 
 - All r11 cells (e0, e1, e2, e3, e3n) in twin mode, seeds 0–9, N=10 (GCS + 9 drones, honey ratio as r11).
-- Matched emulator cell: the r11-best cell with `twin: off` on the same seeds, so "emulator vs firmware" is one
-  comparison in the paper.
+- Matched emulator cells (built: experiments/hd_twin.yaml): all five cells again with `twin: off` on the same
+  seeds and code, so "emulator vs firmware" is reported for every cell, not only the best one (they run on the
+  discrete-event clock and cost little).
 - Network contention is now measured, not assumed: probe and reply times include queueing behind the swarm's own
   traffic; any Denial-of-Service card's effect on the swarm is reported from the twin.
 - Wall time: 6 cells × 10 seeds × 900 s ≈ 15 h plus setup per episode; run overnight, one at a time.

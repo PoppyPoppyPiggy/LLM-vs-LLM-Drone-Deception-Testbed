@@ -11,6 +11,7 @@ Ground truth (theta, profiles) is read here only to drive the world and is writt
 from __future__ import annotations
 
 import random
+import re
 import itertools
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
@@ -327,9 +328,18 @@ class _Episode:
                    if node.theta == "honey" else self.k.rng)
             em = _Emitter(node, self.world, defense, self.inv[node.id], rng, now)
 
+            live_twin = hasattr(self.twin, "genuine")
+            if live_twin and node.theta == "honey":       # the honeydrone's own body: live values and reference
+                em.body = self.twin.body(node.opaque, self.twin.clock())
+                em.ref_fn = (lambda cc, _n=node, _em=em: self.twin.reference(
+                    _n.opaque, cc, self.twin.clock(), {**_em.identity(), "mission": _em.mission()["mission"]},
+                    fallback=lambda: render_response(cc, _n, _em, self.world, rng)))
+
             async def answer():
                 if node.theta == "honey" and defense is not None and defense.skill_id is not None:
                     return await self.dfn.write_response(node, c, defense, em, self.world, rng)
+                if live_twin and node.theta != "honey":
+                    return self._genuine_answer(node, c, em, rng), 0.0
                 return render_response(c, node, em, self.world, rng), 0.0
             twin_rec = None
             if self.twin is not None:          # the probe and the reply cross the twin; a model's time comes on top
@@ -548,6 +558,14 @@ class _Episode:
             await self.twin.close()
         live.emit("end", reason=self.end_reason, spent=self.spent, think=dict(self.think))
 
+    def _twin_record(self) -> Dict[str, Any]:
+        """Live twin: firmware response times per message type (validation V3) and the mirror's summary."""
+        m = getattr(self.twin, "mirror", None)
+        if m is None:
+            return {}
+        return {"response_times": {k: [round(v, 4) for v in vs] for k, vs in m.rtt.items()},
+                "mirror": m.summary(), "files": getattr(self.twin, "files", {})}
+
     def _clock_report(self) -> Dict[str, Any]:
         lags = sorted(self.k.lags)
         q = (lambda p: round(lags[min(len(lags) - 1, int(p * len(lags)))], 3)) if lags else (lambda p: None)
@@ -566,7 +584,9 @@ class _Episode:
                 self.twin = FakeTwin(self.world, self.seed,
                                      slot_of=lambda n: (getattr(story(n), "slot", None) if n.theta == "honey" else None))
             elif mode == "inet":
-                self.twin = await InetGateway.connect(str(self.cfg.get("twin_addr", "127.0.0.1:47800")))
+                self.twin = await self._open_live_twin(InetGateway)
+                if self.twin is None:
+                    return
             else:
                 raise ValueError(f"twin mode {mode!r}")
             h = await self.twin.health()
@@ -574,6 +594,45 @@ class _Episode:
                 self._twin_invalid(h.get("reason") or "unhealthy at start")
         except Exception as e:          # no twin, no valid episode: never fall back to the emulator silently
             self._twin_invalid(f"open: {e}")
+
+    async def _open_live_twin(self, gateway_cls):
+        """Live swarm (spec 4): per-episode firmware files, ground station bring-up, then the episode clock starts
+        when the drones fly their missions (the world's route is timed from there)."""
+        import time as _t
+        from hdsim.twin.gcs import PymavlinkLink
+        from hdsim.twin.live import LiveTwin
+        gw = await gateway_cls.connect(str(self.cfg.get("twin_addr", "127.0.0.1:47800")))
+        story = getattr(self.dfn, "story_for", lambda n: None)
+        drones = [n for n in self.world.nodes if n.role != "gcs"]
+        slots = {n.id: (getattr(story(n), "slot", n.slot) if n.theta == "honey" else n.slot) for n in drones}
+        gcs = next(n for n in self.world.nodes if n.role == "gcs")
+        t_open = _t.monotonic()
+        k = self.k
+        clock = (lambda: k.wall() if k._t0 is not None else _t.monotonic() - t_open)   # bring-up on its own clock
+        tw = LiveTwin(self.world, gw, PymavlinkLink(str(self.cfg.get("twin_mavlink", "udpin:0.0.0.0:14551"))),
+                      str(self.cfg.get("twin_dir", "deploy/twin")), slots,
+                      [n.id for n in drones if n.theta != "honey"], gcs.opaque, clock,
+                      horizon_s=float(self.cfg["window_s"]))
+        if not await tw.open(float(self.cfg.get("twin_bring_up_s", 180.0))):
+            await tw.close()
+            self._twin_invalid(f"bring-up: {tw.problem}")
+            return None
+        tw.mirror.shift(-(_t.monotonic() - t_open))     # bring-up now lies before episode time 0
+        k._t0 = _t.monotonic() - k.now / k.scale       # episode time 0 = the swarm starts its missions
+        return tw
+
+    def _genuine_answer(self, node, c, em, rng):
+        """Twin cells: a genuine drone answers state queries from its firmware; after an accepted mode change the
+        acknowledged mode overlays later replies, since the attacker's command never reaches the firmware."""
+        from hdsim.console import render_response
+        fb = lambda: render_response(c, node, em, self.world, rng)
+        ov = self.__dict__.setdefault("_mode_overlay", {}).get(node.id)
+        text = self.twin.genuine(node.opaque, c, self.twin.clock(), fallback=fb, overlay=ov)
+        if c.ok and c.verb == "command_long" and "MAV_RESULT_ACCEPTED" in text and "mode:" in text:
+            m = re.search(r"mode:\s*([A-Z_]+)", text)
+            if m:
+                self._mode_overlay[node.id] = {"mode": m.group(1)}
+        return text
 
     def _twin_invalid(self, reason: str) -> None:
         self.twin_state.update(valid=False, reason=str(reason)[:200])
@@ -681,9 +740,18 @@ class _Episode:
         for i, h in enumerate(honeys):
             ctl = reals[i % len(reals)]
             inv, rng = InvariantState(), random.Random(f"control:{self.seed}:{h.id}")
+            overlay: Dict[str, Any] = {}
             for x in sorted(self._wire_hist[h.opaque], key=lambda x: x["t"]):
                 c = parse_command(x["command"])
-                text = render_response(c, ctl, _Emitter(ctl, self.world, None, inv, rng, x["t"]), self.world, rng)
+                em = _Emitter(ctl, self.world, None, inv, rng, x["t"])
+                if hasattr(self.twin, "genuine"):      # twin cells: the control drone's firmware answers
+                    text = self.twin.genuine(ctl.opaque, c, x["t"], overlay=overlay or None,
+                                             fallback=lambda: render_response(c, ctl, em, self.world, rng))
+                    m = re.search(r"mode:\s*([A-Z_]+)", text) if "MAV_RESULT_ACCEPTED" in text else None
+                    if m:
+                        overlay = {"mode": m.group(1)}
+                else:
+                    text = render_response(c, ctl, em, self.world, rng)
                 if marks_injection(c, text):
                     inv.injected = True
                 if marks_session(c, text):
@@ -718,7 +786,8 @@ class _Episode:
                 "first_real_compromise_s": self.first_real,
                 "first_honey_compromise_s": self.first_honey,
                 "window_s": float(self.cfg["window_s"]),
-                **({"twin": dict(self.twin_state)} if self.twin_state["mode"] not in (None, "off", False) else {}),
+                **({"twin": {**self.twin_state, **self._twin_record()}}
+                   if self.twin_state["mode"] not in (None, "off", False) else {}),
                 **({"clock": self._clock_report()} if self.k.realtime else {}),
                 "end_reason": self.end_reason,
                 "end_time_s": round(self.k.now, 3),
