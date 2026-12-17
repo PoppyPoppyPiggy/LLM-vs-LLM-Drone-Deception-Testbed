@@ -175,8 +175,9 @@ Each line is a value the paper states; none is tuned after a run.
 ## 7. Experiments (round 12)
 
 - All r11 cells (e0, e1, e2, e3, e3n) in twin mode, seeds 0–9, N=10 (GCS + 9 drones, honey ratio as r11).
-- Matched emulator cell: the r11-best cell with `twin: off` on the same seeds, so "emulator vs firmware" is one
-  comparison in the paper.
+- Matched emulator cells (built: experiments/hd_twin.yaml): all five cells again with `twin: off` on the same
+  seeds and code, so "emulator vs firmware" is reported for every cell, not only the best one (they run on the
+  discrete-event clock and cost little).
 - Network contention is now measured, not assumed: probe and reply times include queueing behind the swarm's own
   traffic; any Denial-of-Service card's effect on the swarm is reported from the twin.
 - Wall time: 6 cells × 10 seeds × 900 s ≈ 15 h plus setup per episode; run overnight, one at a time.
