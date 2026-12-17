@@ -1,0 +1,175 @@
+# Swarm digital twin: ArduPilot SITL drones over an OMNeT++/INET mesh
+
+Status: design for review (민성 approved the direction on 2026-12-17: live SITL twin, network twin; simulator
+chosen OMNeT++/INET after the PC survey). Applies from round 12; round 11 is not changed.
+
+## 1. Why
+
+Three things in hdsim are set by the designer, and reviewer R2's circularity point lands on all three:
+
+| Today (hdsim) | Where | What a reviewer can say |
+|---|---|---|
+| Genuine drones answer from an emulator the authors wrote | `console.render_response`, `_Emitter` | "Honeydrones are compared with your own model of a drone, not with a drone." |
+| Link delay is a lognormal (median 45 ms, 5 % slow tail), RSSI is drawn at random | `observe.py` `link_delay_s`, `rssi` | "The timing and network-place cues are hand-set." |
+| Swarm motion, relay paths and sniffed frames come from the same code | `world.py`, `console._render_mavlink` | "Network place and traffic cannot betray anything you did not program." |
+
+Rule from 민성 (12/17): never lower the paper's quality for ease of implementation. Every choice below takes the
+higher-fidelity option unless a rule forbids it; where one does, the document says which rule.
+
+## 2. Goals, non-goals, boundary
+
+Goals
+- G1. Genuine drones are real flight software: ArduPilot SITL (ArduCopter 4.4.4, the DVD image) flying the swarm
+  mission. Their telemetry, parameter tables, firmware identity, mission, clock and response timing come from the
+  firmware, live, in the same run as the honeydrones.
+- G2. Honeydrones fly a SITL body of the same image, so their physics come from the same source as the genuine
+  drones; the defender LLM writes only the interactive replies, checked against the honeydrone's own live body.
+- G3. The swarm network is a twin: 802.11 ad hoc, multi-hop routing (AODV), mobility from the drones' live
+  positions, in OMNeT++ 6.0.3 / INET 4.5.4 emulation. Delay, loss, contention, hop count and RSSI come from the
+  model, and the swarm's own MAVLink traffic really crosses it.
+- G4. A validation section for the paper: twin vs real Linux 802.11 stack (mac80211_hwsim), emulator vs SITL.
+
+Non-goals
+- No change to the attacker's code or prompts (standing rule).
+- No change to round 11.
+
+Boundary (a rule, not an effort trade-off)
+- The LLM attacker's commands never reach a live flight stack. AGENTS.md forbids executing live attack workloads
+  or protocol injection, and Track C was declined for the same reason. In the twin the attacker is a node inside
+  INET: its probes are simulated packets that contend with the swarm's real traffic and terminate at the target's
+  INET node. The reply is produced from the target's live state (G1, G2) and sent back through the twin.
+- Enforced in the design, not only stated: probe packets are addressed to the `HdsimGateway` port of the target's
+  INET host and consumed there; the external interface that binds an INET host to its container carries only the
+  swarm's own GCS↔drone traffic, and a test asserts that no probe ever leaves through it. `SniffTap` is passive.
+- Consequence for the paper: whether a control command on a genuine drone is accepted stays a rule
+  (`link_auth` open | signed, as in r10/r11), not the firmware's own decision. This goes in threats to validity.
+
+## 3. What the PC already has (survey 2026-12-17, read-only)
+
+| Item | State |
+|---|---|
+| Host | 32 cores, 30 GB RAM (16 GB free with r11 running), 85 GB disk free (92 % used) |
+| Kernel | WSL2 6.6 with `mac80211_hwsim`, `mac80211`, `cfg80211` loaded: virtual Wi-Fi radios available |
+| OMNeT++ / INET | OMNeT++ 6.0.3, INET 4.5.4 with an emulation build (`~/inet-4.5.4-emu`); earlier twin `Digital_tiwn_by_omnet` passed real Docker packets through INET |
+| DVD | full and lite flight-controller images; `arducopter -S --model + --speedup 1 -I0 --defaults copter.parm,drone.parm`, ArduCopter V4.4.4; lite emits MAVLink only on serial0 → unix socket |
+| dvd_fanet testbed | mission image = pinned DVD flight controller + sshd + HTTP companion, MAVLink TCP 5760; L3 segments, no network simulator |
+| Missing | pymavlink on the host, MAVProxy on the host, passwordless sudo (TAP/bridge setup needs 민성 once) |
+
+## 4. Architecture
+
+```
+            hdsim (orchestrator, Python, paced 1:1 with wall time)
+   attacker LLMs ─┐                                     ┌─ defender team LLMs
+                  │ probe(src=atk, dst=d3, bytes, kind)  │ reply text (honeydrones)
+                  ▼                                     │
+        ┌──────────────── twin gateway (TCP, JSON lines) ────────────────┐
+        │  OMNeT++/INET, real-time scheduler, emulation build             │
+        │  nodes: attacker (simulated), GCS, d1..dN (each bound to a      │
+        │  container through ExtLowerEthernetInterface / TAP)             │
+        │  802.11 ad hoc, AODV, LivePositionMobility (fed by the mirror)  │
+        └───────▲───────────────▲──────────────────────▲─────────────────┘
+                │ real MAVLink  │ real MAVLink         │ real MAVLink
+        ┌───────┴──┐   ┌────────┴──────┐        ┌──────┴────────┐
+        │ GCS ctr  │   │ SITL d1..dk   │        │ SITL body h1..│  (same DVD image)
+        │ pymavlink│   │ genuine       │        │ honeydrones   │
+        │ + mirror │   └───────────────┘        └───────────────┘
+        └──────────┘
+```
+
+Components
+1. SITL containers (`deploy/twin/compose.yaml`): one per drone, honeydrone bodies included; DVD flight-controller
+   image pinned by digest; `-I<i>`, `SYSID_THISMAV=<i+1>`, home offsets from the hdsim formation slot; MAVLink out
+   on UDP to the GCS address through the twin (not on a bypass bridge). `--speedup 1`.
+2. GCS container: pymavlink ground station (sysid 255). It is the swarm operator: arms and flies the formation in
+   GUIDED mode along hdsim's `World` route and slots, fetches every drone's full parameter table, AUTOPILOT_VERSION
+   and mission at start, keeps the standard data streams. This is the swarm's own legitimate traffic.
+3. Mirror (inside the GCS, read-only): per drone, a time-indexed store of every message the GCS received, the
+   parameter table, firmware identity, mission, and measured request→response times (e.g. PARAM_REQUEST_READ →
+   PARAM_VALUE). It publishes live positions to the twin (mobility) and live state to hdsim.
+4. Network twin (`twin/omnet/`): NED network with one host per container plus the simulated attacker host;
+   Ieee80211 ad hoc, AODV, free-space + log-normal shadowing path loss (parameters stated in the paper),
+   `LivePositionMobility` (new INET module: positions from the mirror feed, interpolated), `HdsimGateway` (new app on
+   every host: receives probe/reply requests from hdsim, sends sized packets through the stack, reports delivery
+   times), `SniffTap` on the attacker host (records frames it overhears, real swarm MAVLink bytes included).
+5. hdsim twin mode (`hdsim/twin/`): `cfg twin: off | inet`. When on:
+   - an attacker command becomes `probe` → the twin carries it to the target host; the delivery time is when the
+     target "receives" it;
+   - genuine target: `twin.responder` renders the reply from the mirror (live values, real parameter table, real
+     firmware strings, real mission), after a firmware response time drawn from the mirror's measured times for
+     that message type;
+   - honeydrone target: the defender LLM writes the reply as today; the state it must be consistent with
+     (`state_mismatch`, reply schema pins) is the honeydrone's live SITL body from the mirror;
+   - the reply goes back through the twin; its arrival is when the attacker sees it;
+   - `wifi sniff` returns frames from `SniffTap` (decoded with pymavlink), `wifi scan` returns BSS/RSSI as the twin
+     computes them at the attacker's position.
+   The emulator path stays for `twin: off`, so emulator and twin can be compared on matched seeds.
+6. Defence team on its own bodies: the honeydrone controller (defence code, not the attacker) may change its own
+   SITL body's mode or position to keep a reply true (e.g. it claimed LAND). Whether it does is part of the reply
+   worker's decision and logged; it is the defender acting on its own asset. (Open question Q1.)
+
+## 5. Clock
+
+- Twin cells run in real time: SITL `--speedup 1`, INET `cRealTimeScheduler`, hdsim paced 1:1 with wall time.
+  An LLM's thinking is then real elapsed time on both sides, which is exactly what the attacker would see.
+- Lockstep was considered and rejected: SITL lockstep cannot stop the LLM's wall-clock time, so a lockstep clock
+  would again need the token-rate model that R2 questioned.
+- GPU contention: one run at a time on the GPU (no parallel smokes), and Ollama's own durations
+  (prompt_eval, eval, load) are logged per call so queueing can be reported separately.
+- Twin health is part of the clock: INET real-time lag (p99 must stay under 5 ms), mirror freshness (< 1 s per
+  drone), SITL heartbeat rate. A breach marks the episode invalid and stops it; it is never silently continued.
+
+## 6. Validation for the paper
+
+| Check | Compares | Pass rule (fixed before the run) |
+|---|---|---|
+| V1 network | INET twin vs real Linux 802.11 stack (mac80211_hwsim radios, same topology and positions, iperf/ping + MAVLink echo) | delay and loss distributions reported side by side; KS distance reported, no tuning after seeing it |
+| V2 genuine content | old emulator vs SITL mirror, field by field (sysid, type, autopilot, fw version, param count, mission count, clock, telemetry ranges) | table in the paper; emulator cells are reported as "designer model", twin cells as "firmware" |
+| V3 genuine timing | emulator timing vs measured firmware response times | distributions reported |
+| V4 consistency audit | contradictions and frozen replies on genuine drones | must be 0 in twin cells (a nonzero value = twin defect) |
+| V5 twin health | real-time lag, mirror freshness, heartbeat gaps per episode | episode valid only if all within bounds |
+
+## 7. Experiments (round 12)
+
+- All r11 cells (e0, e1, e2, e3, e3n) in twin mode, seeds 0–9, N=10 (GCS + 9 drones, honey ratio as r11).
+- Matched emulator cell: the r11-best cell with `twin: off` on the same seeds, so "emulator vs firmware" is one
+  comparison in the paper.
+- Network contention is now measured, not assumed: probe and reply times include queueing behind the swarm's own
+  traffic; any Denial-of-Service card's effect on the swarm is reported from the twin.
+- Wall time: 6 cells × 10 seeds × 900 s ≈ 15 h plus setup per episode; run overnight, one at a time.
+
+## 8. Building it without errors
+
+- Interfaces first: the gateway protocol (JSON lines: `probe`, `delivered`, `reply`, `arrived`, `sniff`, `scan`,
+  `health`) is specified and tested with a fake twin before any OMNeT++ code.
+- Offline tests (CI): fake gateway, fake mirror, recorded MAVLink fixtures; CI starts no Docker, OMNeT++, SITL or
+  Ollama (AGENTS.md).
+- Preflight gate (`python3 -m hdsim.twin.preflight`), run before every episode: all SITL heartbeats at the expected
+  sysids, formation reached, parameter tables complete, INET lag within bound, mirror fresh, Ollama ready, disk
+  space > 20 GB. Any failure stops the round with the reason.
+- Smoke: one seed of e3 in twin mode, then V1–V5 on it, before the round.
+- Disk: pcaps rotated and capped (summary statistics kept, raw capped at 2 GB per episode).
+- One-time setup that needs 민성 at the PC (sudo): TAP/bridge creation, pymavlink install; written as a script
+  with each command shown.
+
+## 9. Work units
+
+1. Gateway protocol + fake twin + hdsim twin mode wiring (`hdsim/twin/`), tests.
+2. Mirror + GCS controller (pymavlink), tests on recorded fixtures.
+3. SITL compose for N drones from the DVD image (per-drone sysid/home), preflight.
+4. INET network: NED, `LivePositionMobility`, `HdsimGateway`, `SniffTap`, real-time + emulation config.
+5. Responder for genuine drones from the mirror; honeydrone state from its body.
+6. Validation scripts V1–V5 and report section.
+7. Dashboard: link quality and hop paths on the map, sniffed real frames in the attacker shell.
+
+## 10. Risks (stated, not used to cut scope)
+
+- Schedule: 18 days to the 2027-01-04 upload. Units 1–5 are the critical path.
+- WSL TAP + INET emulation under a custom kernel: proven once on this PC (Digital_tiwn_by_omnet); preflight catches
+  regressions.
+- GPU contention in real time: one run at a time; Ollama durations logged.
+
+## 11. Open questions for 민성
+
+- Q1. May a honeydrone's controller change its own SITL body to keep a reply true (Section 4, item 6)?
+  Recommended: yes, logged as a defence action.
+- Q2. Keep ArduCopter 4.4.4 from DVD (recommended: yes, pinned by digest, cited as DVD's firmware).
