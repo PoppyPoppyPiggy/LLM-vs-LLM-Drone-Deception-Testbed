@@ -650,11 +650,24 @@ class DefenseTeam(LLMSingle):
             extra = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
             self.stats["team_planner_ms"] += int(1000 * extra)
         text, lat = await super().write_response(node, command, defense, em, world, rng)
+        text = self._broadcast(node, command, text)
         shown = self.book.note_reply(node.opaque, text, em.t)
         self.stats["team_lures_shown"] += len(shown)
         live.emit("defense_reply", node=node.opaque, depth=self.book.depth(node.opaque),
                   probes=self.book.probes(node.opaque), lures_shown=shown)
         return text, lat + extra
+
+    def _broadcast(self, node, command, text: str) -> str:
+        """An autopilot pushes STATUSTEXT unasked: a honeydrone's next MAVLink reply carries one status
+        lure it may show now (one per reply, each once). Without this a lure surfaced only when the
+        intruder asked for parameters, logs or a web page, which in smoke11 it never did on a carrier."""
+        if not (self.team_lures and text and str(command).startswith("mav ")):
+            return text
+        for x in self.book.material(node.opaque, self.team_escalation):
+            if x.kind == "statustext" and x.id not in self.book.shown and x.text not in text:
+                self.stats["team_lures_broadcast"] += 1
+                return text + "\nSTATUSTEXT {severity: 6, text: " + x.text.replace("\n", " ")[:120] + "}"
+        return text
 
     def team_record(self) -> Dict[str, Any]:
         return {**self.book.to_dict(), "plans": list(self.plans_log)}
