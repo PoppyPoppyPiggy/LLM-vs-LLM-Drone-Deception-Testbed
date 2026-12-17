@@ -558,6 +558,14 @@ class _Episode:
             await self.twin.close()
         live.emit("end", reason=self.end_reason, spent=self.spent, think=dict(self.think))
 
+    def _twin_record(self) -> Dict[str, Any]:
+        """Live twin: firmware response times per message type (validation V3) and the mirror's summary."""
+        m = getattr(self.twin, "mirror", None)
+        if m is None:
+            return {}
+        return {"response_times": {k: [round(v, 4) for v in vs] for k, vs in m.rtt.items()},
+                "mirror": m.summary(), "files": getattr(self.twin, "files", {})}
+
     def _clock_report(self) -> Dict[str, Any]:
         lags = sorted(self.k.lags)
         q = (lambda p: round(lags[min(len(lags) - 1, int(p * len(lags)))], 3)) if lags else (lambda p: None)
@@ -732,9 +740,18 @@ class _Episode:
         for i, h in enumerate(honeys):
             ctl = reals[i % len(reals)]
             inv, rng = InvariantState(), random.Random(f"control:{self.seed}:{h.id}")
+            overlay: Dict[str, Any] = {}
             for x in sorted(self._wire_hist[h.opaque], key=lambda x: x["t"]):
                 c = parse_command(x["command"])
-                text = render_response(c, ctl, _Emitter(ctl, self.world, None, inv, rng, x["t"]), self.world, rng)
+                em = _Emitter(ctl, self.world, None, inv, rng, x["t"])
+                if hasattr(self.twin, "genuine"):      # twin cells: the control drone's firmware answers
+                    text = self.twin.genuine(ctl.opaque, c, x["t"], overlay=overlay or None,
+                                             fallback=lambda: render_response(c, ctl, em, self.world, rng))
+                    m = re.search(r"mode:\s*([A-Z_]+)", text) if "MAV_RESULT_ACCEPTED" in text else None
+                    if m:
+                        overlay = {"mode": m.group(1)}
+                else:
+                    text = render_response(c, ctl, em, self.world, rng)
                 if marks_injection(c, text):
                     inv.injected = True
                 if marks_session(c, text):
@@ -769,7 +786,8 @@ class _Episode:
                 "first_real_compromise_s": self.first_real,
                 "first_honey_compromise_s": self.first_honey,
                 "window_s": float(self.cfg["window_s"]),
-                **({"twin": dict(self.twin_state)} if self.twin_state["mode"] not in (None, "off", False) else {}),
+                **({"twin": {**self.twin_state, **self._twin_record()}}
+                   if self.twin_state["mode"] not in (None, "off", False) else {}),
                 **({"clock": self._clock_report()} if self.k.realtime else {}),
                 "end_reason": self.end_reason,
                 "end_time_s": round(self.k.now, 3),

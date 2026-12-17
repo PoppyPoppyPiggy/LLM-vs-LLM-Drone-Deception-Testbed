@@ -177,3 +177,9 @@ class EpisodeLiveTwinTest(unittest.TestCase):
                       for x in (row.get("exchanges") or []) if x["command"].startswith("mav heartbeat")]
         for x in genuine_hb:
             self.assertIn("HEXAROTOR", x["response"])     # the firmware's own type, not the emulator's
+        # the matched genuine control is answered by the firmware too, not by the emulator
+        ctl = [x for x in r["eval"]["genuine_control"] if x["command"].startswith("mav heartbeat")]
+        for x in ctl:
+            self.assertIn("HEXAROTOR", x["response"])
+        self.assertIn("response_times", r["eval"]["twin"])
+        self.assertIn("mirror", r["eval"]["twin"])
