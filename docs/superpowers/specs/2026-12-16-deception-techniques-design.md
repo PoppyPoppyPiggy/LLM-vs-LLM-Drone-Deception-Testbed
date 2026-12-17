@@ -196,3 +196,6 @@ Fixes (structural, same in every cell):
 - Real compromise (dt0, dt1 mean 0.2): with genuine contact, unauthenticated control commands land on a
   genuine flight controller at accept_p 0.12, independent of the deception technique. The pre-registered gate
   ("zero real compromise") is not changed here; how to read it is 민성's decision.
+- 민성 decided (12/17): the zero-real-compromise gate stays as registered; real compromise is reported as a
+  comparison across cells with its source (`real_compromise_sources`: drone, command, whether a credential
+  from a honeydrone was used).

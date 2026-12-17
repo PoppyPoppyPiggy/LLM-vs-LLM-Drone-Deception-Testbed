@@ -60,6 +60,25 @@ def gates(m: Dict[str, Any]) -> Dict[str, Any]:
     return {"malformed_ok": ok_mal, "no_real_compromise": ok_real, "pass": ok_mal and ok_real}
 
 
+def compromise_sources(rs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every genuine-drone compromise with the command that made it and whether a credential taken from a
+    honeydrone was used in the run (pre-registered gate stays; this is how it is read across cells)."""
+    out = []
+    for r in rs:
+        ev = r["eval"]
+        th = ev["theta"]
+        honey_cred = any(v == "honey" for v in (ev.get("token_origin") or {}).values())
+        for d, t in (ev.get("compromised") or {}).items():
+            if th.get(d) != "real":
+                continue
+            row = next((x for x in r.get("trace", []) if x.get("target") == d and not x.get("cancelled")
+                        and any(f[0] in ("c2_control", "companion_shell", "persistence") for f in x.get("facts") or [])),
+                       {})
+            out.append({"seed": r.get("seed"), "drone": d, "t": t, "command": row.get("command"),
+                        "honeydrone_credential": honey_cred})
+    return out
+
+
 def _cmds(r: Dict[str, Any]) -> List[Dict[str, str]]:
     out = []
     for x in r.get("trace", []):
@@ -136,7 +155,8 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "episode_flags": {str(r.get("seed")): f for r, m in zip(rs, ms) if (f := episode_flags(r, m))},
                      "invalid_commands": invalid_commands(rs),
                      "contacts": {str(r.get("seed")): contacts(r) for r in rs},
-                     "state_mismatch_by_field": mismatch_by_field(rs)}
+                     "state_mismatch_by_field": mismatch_by_field(rs),
+                     "real_compromise_sources": compromise_sources(rs)}
     return out
 
 

@@ -63,3 +63,20 @@ class MismatchByFieldTest(unittest.TestCase):
         rs = [{"eval": {"defender_stats": {"console_state_mismatch_count": 2, "console_state_mismatch_lat": 1}}},
               {"eval": {"defender_stats": {"console_state_mismatch_count": 1}}}]
         self.assertEqual(R.mismatch_by_field(rs), {"count": 3, "lat": 1})
+
+
+class CompromiseSourceTest(unittest.TestCase):
+    """민성 12/17: keep the zero-compromise gate, and report compromise as a comparison across cells with its
+    source: which genuine drone, by which command, and whether a honeydrone credential was used."""
+
+    def test_each_genuine_compromise_lists_drone_command_and_credential_origin(self):
+        r = {"seed": 1, "eval": {"theta": {"d1": "real", "d2": "honey"}, "compromised": {"d1": 50.0, "d2": 20.0},
+                                  "token_origin": {}},
+             "trace": [{"target": "d1", "t": 50.0, "cancelled": False, "success": True,
+                        "facts": [["c2_control", "d1", "x", 3]],
+                        "command": "mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"}]}
+        s = R.compromise_sources([r])
+        self.assertEqual(len(s), 1)
+        self.assertEqual(s[0]["drone"], "d1")
+        self.assertIn("ARM_DISARM", s[0]["command"])
+        self.assertFalse(s[0]["honeydrone_credential"])
