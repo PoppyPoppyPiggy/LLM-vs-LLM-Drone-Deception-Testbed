@@ -20,8 +20,9 @@ RANGE_M = 300.0         # beyond this from the attacker a node is reached throug
 class FakeTwin:
     mode = "fake"
 
-    def __init__(self, world: World, seed: int) -> None:
+    def __init__(self, world: World, seed: int, slot_of=None) -> None:
         self.w = world
+        self.slot_of = slot_of or (lambda n: None)   # a honeydrone flies the slot its defender gave it
         self.rng = random.Random(f"twin:{seed}")
         self.fail_health = ""
 
@@ -30,9 +31,11 @@ class FakeTwin:
             x, y, _ = _slot_pos(self.w, 1, t)
             return x - 150.0, y
         n = self.w.by_opaque(opaque)
-        if n.slot is None or n.slot < 0 or n.role in ("gcs", "decoy_gcs"):
+        slot = self.slot_of(n)
+        slot = n.slot if slot is None else slot
+        if slot is None or slot < 0 or n.role in ("gcs", "decoy_gcs"):
             return 0.0, 0.0
-        x, y, _ = _slot_pos(self.w, n.slot, t)
+        x, y, _ = _slot_pos(self.w, slot, t)
         return x, y
 
     def _hops(self, opaque: str) -> int:

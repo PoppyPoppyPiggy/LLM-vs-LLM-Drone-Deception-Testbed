@@ -550,7 +550,9 @@ class _Episode:
         try:
             if mode == "fake":
                 from hdsim.twin.fake import FakeTwin
-                self.twin = FakeTwin(self.world, self.seed)
+                story = getattr(self.dfn, "story_for", lambda n: None)
+                self.twin = FakeTwin(self.world, self.seed,
+                                     slot_of=lambda n: (getattr(story(n), "slot", None) if n.theta == "honey" else None))
             elif mode == "inet":
                 self.twin = await InetGateway.connect(str(self.cfg.get("twin_addr", "127.0.0.1:47800")))
             else:

@@ -63,6 +63,14 @@ class FakeTwinTest(unittest.TestCase):
         hv = asyncio.run(tw.probe("atk", via.opaque, 40, "mavlink", t=0.0))["hops"]
         self.assertEqual(hn, hv + 1)
 
+    def test_honeydrone_flies_the_slot_its_defender_gave_it(self):
+        w = world(seed=1, n=8)
+        h = next(n for n in w.nodes if n.theta == "honey" and n.role not in ("decoy_gcs",))
+        tw = FakeTwin(w, seed=0, slot_of=lambda n: 7 if n is h else None)
+        from hdsim.observe import _slot_pos
+        x, y, _ = _slot_pos(w, 7, 30.0)
+        self.assertEqual(tw._pos(h.opaque, 30.0), (x, y))
+
     def test_health_and_scan(self):
         tw = FakeTwin(world(), seed=0)
         self.assertTrue(asyncio.run(tw.health())["ok"])
