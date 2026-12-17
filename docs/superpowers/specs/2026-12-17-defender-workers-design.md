@@ -1,6 +1,13 @@
 # Defender planner and technique workers (design, 2026-12-17)
 
-Status: proposal. 민성 asked (12/17) to build the recent defender-LLM methods "as workers, one each".
+Status: direction chosen 12/17 (민성: multi-agent defence mirroring ARTEX, per drone and per swarm).
+Full version with attack-surface tables and per-drone mapping: https://claude.ai/artifact/3MrgVQz8dN3o6TPAmEpzV3
+Added since the first draft: an observer worker (commands a honeydrone received -> defence facts),
+a hardening worker on genuine drones (signed link, revoke a decoy key once it is used; Optional Traps
+arXiv 2611.19295), a defence lineage (attacker fact -> defence intent -> lure -> attacker uptake), and cell
+e4 = e3 + hardening with link_auth signed.
+
+민성 asked (12/17) to build the recent defender-LLM methods "as workers, one each".
 A decision card asks whether that means (a) technique workers that cooperate on every reply
 (recommended), (b) one technique per honeydrone with a mixed allocation, or (c) both.
 This file describes (a); (b) is `2026-12-17-deception-allocation-design.md`, and (c) puts (b)'s
