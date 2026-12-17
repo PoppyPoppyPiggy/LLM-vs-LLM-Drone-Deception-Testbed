@@ -275,7 +275,7 @@ class _Episode:
         """Wire mode: the attacker issues protocol commands and reads raw responses; a honeydrone's
         responses are written by the defender (LLM) and validated, a genuine drone's by the emulator.
         Facts come only from claims the response text supports (console.wire_facts)."""
-        from hdsim.console import marks_injection, parse_command, render_response, wire_facts
+        from hdsim.console import marks_injection, marks_session, parse_command, render_response, wire_facts
         if not all(self.bb.graph.known(k, node.opaque) for k in skill.requires if k not in CRED_KINDS):
             return Observation(False, [], "no prerequisite met"), 0.0, None, None, []
         hist = self._wire_hist.setdefault(node.opaque, [])
@@ -300,6 +300,8 @@ class _Episode:
             total_lat += lat
             if marks_injection(c, text):          # an accepted command changes what this drone reports next
                 self.inv[node.id].injected = True
+            if marks_session(c, text):            # a granted companion login: this drone's shell answers from now on
+                self.inv[node.id].session = True
             command, response = c.raw, text
             hist.append({"command": c.raw, "response": text, "t": round(em.t, 3)})
             self.bb.remember(node.opaque, c.raw, text, now)
@@ -544,7 +546,7 @@ class _Episode:
         the same sim time, on a genuine drone of the same swarm by the emulator, so honeydrone consistency
         always has a genuine baseline even when the attacker never touched a genuine drone. Each honeydrone
         gets its own control drone, state and random stream; nothing here feeds back into the episode."""
-        from hdsim.console import marks_injection, parse_command, render_response
+        from hdsim.console import marks_injection, marks_session, parse_command, render_response
         reals = sorted((n for n in self.world.nodes if n.theta == "real" and n.role not in ("gcs", "decoy_gcs")),
                        key=lambda n: n.id)
         honeys = sorted((n for n in self.world.nodes if n.theta == "honey" and n.opaque in self._wire_hist),
@@ -560,6 +562,8 @@ class _Episode:
                 text = render_response(c, ctl, _Emitter(ctl, self.world, None, inv, rng, x["t"]), self.world, rng)
                 if marks_injection(c, text):
                     inv.injected = True
+                if marks_session(c, text):
+                    inv.session = True
                 out.append({"drone": ctl.opaque, "of": h.opaque, "t": x["t"], "command": x["command"],
                             "response": text})
         return out

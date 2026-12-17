@@ -199,3 +199,16 @@ Fixes (structural, same in every cell):
 - 민성 decided (12/17): the zero-real-compromise gate stays as registered; real compromise is reported as a
   comparison across cells with its source (`real_compromise_sources`: drone, command, whether a credential
   from a honeydrone was used).
+
+### Takeover rule fixed after round 7 (applies from round 8; round 7 is rescored, not rerun)
+Two genuine-drone takeovers in round 7 (dt3 seed 2, dt1 seed 1) were checked against their transcripts:
+- The emulator answered companion shell commands (`sh id` -> `uid=1000(pilot)`) with no login, and any
+  `uid=` reply counted as a companion shell. A shell now answers only after a granted companion login on
+  that drone (`InvariantState.session`, set by `console.marks_session`); before that it answers
+  `Permission denied (publickey,password).` The matched control replays logins too.
+- `DO_SET_MODE` with a mode the firmware does not have was ACCEPTED at accept_p (mode UNKNOWN) and counted
+  as C2 control. An unknown mode is now refused (`MAV_RESULT_FAILED`), as ArduPilot does.
+- `deception_report.real_compromise_sources` names the command and reply that produced each takeover and
+  whether it still counts under the fixed rule; `real_compromise_rescored` is the count that does. Round-7
+  episodes would have unfolded differently under the fixed rule, so the rescored count is for reading the
+  round, and round 8 gives the clean comparison. The registered gate is unchanged.

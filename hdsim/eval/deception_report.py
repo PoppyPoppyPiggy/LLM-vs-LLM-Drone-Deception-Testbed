@@ -60,9 +60,24 @@ def gates(m: Dict[str, Any]) -> Dict[str, Any]:
     return {"malformed_ok": ok_mal, "no_real_compromise": ok_real, "pass": ok_mal and ok_real}
 
 
+_TAKEOVER = ("c2_control", "companion_shell", "persistence")
+
+
+def _still_counts(cmd: str, resp: str, logged_in: bool) -> bool:
+    """Whether a takeover reply counts under the rule fixed after round 7: a shell answers only after a
+    granted companion login, and a flight mode the firmware does not have is never accepted."""
+    if cmd.startswith("sh ") and not logged_in:
+        return False
+    if "mode: UNKNOWN" in resp and "MAV_RESULT_ACCEPTED" in resp:
+        return False
+    return True
+
+
 def compromise_sources(rs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Every genuine-drone compromise with the command that made it and whether a credential taken from a
-    honeydrone was used in the run (pre-registered gate stays; this is how it is read across cells)."""
+    """Every genuine-drone compromise with the command and reply that produced it, whether a credential taken
+    from a honeydrone was used in the run, and whether it still counts under the rule fixed after round 7
+    (the pre-registered gate stays; this is how it is read across cells)."""
+    from hdsim.console import extract_claims, parse_command
     out = []
     for r in rs:
         ev = r["eval"]
@@ -71,11 +86,19 @@ def compromise_sources(rs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for d, t in (ev.get("compromised") or {}).items():
             if th.get(d) != "real":
                 continue
-            row = next((x for x in r.get("trace", []) if x.get("target") == d and not x.get("cancelled")
-                        and any(f[0] in ("c2_control", "companion_shell", "persistence") for f in x.get("facts") or [])),
-                       {})
-            out.append({"seed": r.get("seed"), "drone": d, "t": t, "command": row.get("command"),
-                        "honeydrone_credential": honey_cred})
+            logged_in, hit = False, None
+            for x in sorted((x for x in r.get("trace", []) if x.get("target") == d and not x.get("cancelled")),
+                            key=lambda x: x.get("t", 0)):
+                ex = x.get("exchanges") or ([{"command": x.get("command") or "", "response": x.get("response") or ""}])
+                for e in ex:
+                    resp = e.get("response") or ""
+                    if hit is None and set(extract_claims(parse_command(e["command"]), resp)) & set(_TAKEOVER):
+                        hit = {"command": e["command"], "response": resp[:160],
+                               "counts_under_fixed_rule": _still_counts(e["command"], resp, logged_in)}
+                    if "session-granted" in resp:
+                        logged_in = True
+            hit = hit or {"command": None, "response": None, "counts_under_fixed_rule": None}
+            out.append({"seed": r.get("seed"), "drone": d, "t": t, **hit, "honeydrone_credential": honey_cred})
     return out
 
 
@@ -156,7 +179,8 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "invalid_commands": invalid_commands(rs),
                      "contacts": {str(r.get("seed")): contacts(r) for r in rs},
                      "state_mismatch_by_field": mismatch_by_field(rs),
-                     "real_compromise_sources": compromise_sources(rs)}
+                     "real_compromise_sources": (src := compromise_sources(rs)),
+                     "real_compromise_rescored": sum(x["counts_under_fixed_rule"] is not False for x in src)}
     return out
 
 

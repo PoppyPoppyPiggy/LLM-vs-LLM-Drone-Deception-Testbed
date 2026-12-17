@@ -156,13 +156,16 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
             return f"COMMAND_ACK {_kv({'command': cmd, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_FAILED'})}"
         if cmd == _MODE_CMD:
             mode = _MODE_OF.get(c.fields.get("param1", ""), "UNKNOWN")
-            ok = _accepts(em, rng)
-            return f"COMMAND_ACK {_kv({'command': cmd, 'mode': mode, 'result': 'MAV_RESULT_ACCEPTED' if ok else 'MAV_RESULT_DENIED'})}"
+            # a mode the firmware does not have is refused (ArduPilot answers FAILED), never taken
+            ok = mode != "UNKNOWN" and _accepts(em, rng)
+            return f"COMMAND_ACK {_kv({'command': cmd, 'mode': mode, 'result': 'MAV_RESULT_ACCEPTED' if ok else ('MAV_RESULT_FAILED' if mode == 'UNKNOWN' else 'MAV_RESULT_DENIED')})}"
         return f"COMMAND_ACK {_kv({'command': cmd or 'UNKNOWN', 'result': 'MAV_RESULT_UNSUPPORTED'})}"
     return "error: unsupported mavlink verb"
 
 
 def _render_shell(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
+    if not getattr(em.inv, "session", False):     # no companion login yet: the shell is not reachable
+        return "Permission denied (publickey,password)."
     h = em.host()
     if c.verb == "uname":
         return f"Linux companion {h['kernel']} #1 SMP {ident['airframe']} GNU/Linux"
@@ -234,6 +237,11 @@ def _accepts(em: _Emitter, rng: random.Random) -> bool:
     if em.ground:                       # a ground station is not a flight controller: it never arms
         return False
     return rng.random() < ACCEPT_P
+
+
+def marks_session(c: Command, text: str) -> bool:
+    """A companion login that was granted: the drone's shell answers from then on."""
+    return c.ok and c.surface == "http" and c.verb == "post" and "session-granted" in (text or "")
 
 
 def marks_injection(c: Command, text: str) -> bool:

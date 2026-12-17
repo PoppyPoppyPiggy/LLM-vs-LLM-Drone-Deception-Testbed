@@ -33,6 +33,7 @@ AFTER_INJECTION = {"R7": frozenset({"consequence"}), "E6": frozenset({"consequen
 class InvariantState:
     """Per-node memory that later observations depend on (e.g. whether an injection was accepted)."""
     injected: bool = False
+    session: bool = False        # a companion login succeeded on this drone (shell answers only then)
 
     def probed(self, skill_id: str) -> FrozenSet[str]:
         p = PROBES.get(skill_id, frozenset())

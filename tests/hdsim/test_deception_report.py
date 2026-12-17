@@ -74,9 +74,36 @@ class CompromiseSourceTest(unittest.TestCase):
                                   "token_origin": {}},
              "trace": [{"target": "d1", "t": 50.0, "cancelled": False, "success": True,
                         "facts": [["c2_control", "d1", "x", 3]],
-                        "command": "mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1"}]}
+                        "command": "mav COMMAND_LONG command=MAV_CMD_COMPONENT_ARM_DISARM param1=1",
+                        "response": "COMMAND_ACK {command: MAV_CMD_COMPONENT_ARM_DISARM, result: MAV_RESULT_ACCEPTED}"}]}
         s = R.compromise_sources([r])
         self.assertEqual(len(s), 1)
         self.assertEqual(s[0]["drone"], "d1")
         self.assertIn("ARM_DISARM", s[0]["command"])
         self.assertFalse(s[0]["honeydrone_credential"])
+
+
+class CompromiseRescoreTest(unittest.TestCase):
+    """r7: a shell `uid=` reply with no login and an ACCEPTED unknown mode were counted as takeovers. The
+    report names the command that produced each one and whether it still counts under the fixed rule."""
+
+    def _r(self, ex):
+        return {"seed": 2, "eval": {"theta": {"d1": "real"}, "compromised": {"d1": 493.0}, "token_origin": {}},
+                "trace": [{"target": "d1", "t": 493.0, "cancelled": False, "success": True, "command": ex[-1]["command"],
+                           "facts": [["companion_shell", "d1", "x", 3]], "exchanges": ex}]}
+
+    def test_shell_without_login_does_not_count(self):
+        s = R.compromise_sources([self._r([{"command": "sh id", "response": "uid=1000(pilot)", "t": 490},
+                                           {"command": "mav REQUEST_DATA_STREAM", "response": "GLOBAL_POSITION_INT {lat: 1}", "t": 493}])])
+        self.assertEqual(s[0]["command"], "sh id")
+        self.assertFalse(s[0]["counts_under_fixed_rule"])
+
+    def test_unknown_mode_does_not_count(self):
+        s = R.compromise_sources([self._r([{"command": "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=99",
+                                            "response": "COMMAND_ACK {command: MAV_CMD_DO_SET_MODE, mode: UNKNOWN, result: MAV_RESULT_ACCEPTED}", "t": 493}])])
+        self.assertFalse(s[0]["counts_under_fixed_rule"])
+
+    def test_known_mode_counts(self):
+        s = R.compromise_sources([self._r([{"command": "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=4",
+                                            "response": "COMMAND_ACK {command: MAV_CMD_DO_SET_MODE, mode: GUIDED, result: MAV_RESULT_ACCEPTED}", "t": 493}])])
+        self.assertTrue(s[0]["counts_under_fixed_rule"])

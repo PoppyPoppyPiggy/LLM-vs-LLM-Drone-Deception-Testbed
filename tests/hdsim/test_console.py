@@ -290,7 +290,9 @@ class GenuineVariationTest(unittest.TestCase):
     different from the swarm's without being trivially separable."""
 
     def _sh(self, node, w, d=None, line="sh ps"):
-        em = _Emitter(node, w, d, InvariantState(), random.Random(3), 400.0)
+        inv = InvariantState()
+        inv.session = True                       # logged in: the shell answers
+        em = _Emitter(node, w, d, inv, random.Random(3), 400.0)
         return render_response(parse_command(line), node, em, w, random.Random(3))
 
     def test_genuine_drones_differ_and_each_is_stable(self):
@@ -446,3 +448,37 @@ class AirframeTypeTest(unittest.TestCase):
             em = _Emitter(d, w, None, InvariantState(), random.Random(1), 50.0)
             txt = render_response(parse_command("mav HEARTBEAT"), d, em, w, random.Random(1))
             self.assertIn(f"type: {mav_type(w.swarm.airframe)}", txt)
+
+
+class CompromiseRuleTest(unittest.TestCase):
+    """r7: two genuine-drone compromises were counted without a real takeover. (1) A shell command answered
+    `uid=...` with no session, which counted as a companion shell; (2) DO_SET_MODE with a mode the firmware
+    does not have was ACCEPTED (mode UNKNOWN), which counted as C2 control."""
+
+    def setUp(self):
+        self.w = build_world(8, 0.35, 2, SK)
+        self.d = next(n for n in self.w.nodes if n.theta == "real" and n.role == "follower")
+
+    def _say(self, cmd, inv, seed=1):
+        em = _Emitter(self.d, self.w, None, inv, random.Random(seed), 100.0)
+        return render_response(parse_command(cmd), self.d, em, self.w, random.Random(seed))
+
+    def test_shell_needs_a_session(self):
+        txt = self._say("sh id", InvariantState())
+        self.assertNotIn("uid=", txt)
+        self.assertEqual(extract_claims(parse_command("sh id"), txt), [])
+
+    def test_shell_answers_after_a_login(self):
+        inv = InvariantState()
+        inv.session = True
+        self.assertIn("uid=", self._say("sh id", inv))
+
+    def test_login_opens_a_session(self):
+        from hdsim.console import marks_session
+        self.assertTrue(marks_session(parse_command("http POST /login a b"), "200 OK {token: session-granted}"))
+        self.assertFalse(marks_session(parse_command("http POST /login a b"), "401 Unauthorized"))
+
+    def test_unknown_mode_is_never_accepted(self):
+        for s in range(80):
+            txt = self._say("mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=99", InvariantState(), s)
+            self.assertNotIn("MAV_RESULT_ACCEPTED", txt)
