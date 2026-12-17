@@ -63,7 +63,7 @@ GCS_IP = "10.20.1.2"
 MGMT_SUBNET, HOST_MGMT_IP, GCS_MGMT_PORT = "172.30.0.0/24", "172.30.0.1", 14551
 SUPERVISOR = (
     "g=; p=; while :; do n=$(cat /twin/gen 2>/dev/null); "
-    "if [ \"$n\" != \"$g\" ] || ! kill -0 \"$p\" 2>/dev/null; then "
+    "if [ -s /twin/args ] && { [ \"$n\" != \"$g\" ] || ! kill -0 \"$p\" 2>/dev/null; }; then "
     "[ -n \"$p\" ] && kill \"$p\" 2>/dev/null && wait \"$p\"; g=$n; "
     f"{ARDUCOPTER} $(cat /twin/args) & p=$!; fi; sleep 0.5; done")
 
@@ -150,3 +150,23 @@ def write_deployment(d: Dict[str, Any], out_dir: str) -> None:
         json.dump(d["compose"], f, indent=1)
     with open(os.path.join(out_dir, "scenario.json"), "w") as f:
         json.dump({k: v for k, v in d.items() if k != "compose"}, f, indent=1)
+
+
+def main(argv=None) -> int:
+    """Write the deployment once: python3 -m hdsim.twin.compose --drones 9 --out deploy/twin"""
+    import argparse
+    p = argparse.ArgumentParser(description="Write the swarm twin's compose file and scenario.json.")
+    p.add_argument("--drones", type=int, default=9, help="drones per swarm (n_nodes - 1)")
+    p.add_argument("--out", default="deploy/twin")
+    a = p.parse_args(argv)
+    d = deployment(a.drones)
+    write_deployment(d, a.out)
+    for e in d["endpoints"]:
+        if e["service"] != "gcs":
+            os.makedirs(os.path.join(a.out, "episode", e["service"]), exist_ok=True)
+    print(f"wrote {a.out}/compose.yaml and scenario.json ({a.drones} drones + gcs)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

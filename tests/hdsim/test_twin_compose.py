@@ -58,6 +58,18 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn("10.20.0.0/16 via 10.20.1.254", g["routes"])
 
 
+class DeploymentCliTest(unittest.TestCase):
+    def test_writes_compose_and_scenario(self):
+        from hdsim.twin.compose import main
+        out = tempfile.mkdtemp()
+        self.assertEqual(main(["--drones", "9", "--out", out]), 0)
+        sc = json.load(open(os.path.join(out, "scenario.json")))
+        self.assertEqual(len(sc["endpoints"]), 10)
+        self.assertTrue(os.path.exists(os.path.join(out, "compose.yaml")))
+        for name in ["fc%d" % i for i in range(1, 10)]:     # mounts exist before the first episode
+            self.assertTrue(os.path.isdir(os.path.join(out, "episode", name)))
+
+
 class EpisodeFilesTest(unittest.TestCase):
     def setUp(self):
         self.w = _world()
