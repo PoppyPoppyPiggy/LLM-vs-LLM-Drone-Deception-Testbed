@@ -1,0 +1,139 @@
+# Swarm twin round (round 12). Written 2026-12-17 after 민성 chose a live firmware twin: every r11 cell runs against
+# dedicated DVD lite ArduCopter 4.4.4 SITL drones (honeydrone bodies included) over an OMNeT++/INET 802.11a mesh in
+# real time (design docs/superpowers/specs/2026-12-17-swarm-twin-sitl-inet-design.md). The same five cells with
+# twin: off are the matched emulator comparison ("designer model" vs "firmware"), on the same seeds and code.
+# Exploratory like r11; validity per episode from eval.twin / eval.clock (V5), genuine contradictions must be 0 (V4).
+spec: hdsim swarm twin, round 12 (r11 cells on live firmware + matched emulator cells; design in docs/superpowers/specs/2026-12-17-swarm-twin-sitl-inet-design.md)
+defaults:
+  mode: event
+  io: wire                # protocol-level interaction
+  window_s: 900
+  budget: 200
+  n_nodes: 10
+  honey_ratio: 0.35
+  n_workers: 3
+  min_gap_s: 60
+  temperature: 0.7
+  timeout: 120
+  defender_model: qwen2.5:7b
+  attacker_model: qwen2.5:7b
+  attacker: atk.planner_worker
+  think: "off"
+  rag_k: 0                # the whole attack-technique catalog (48) is offered; no retrieval cut
+  dec_k: 4
+  persona_memory: true    # r10: dt3 (memory + repair) passed the gates with no takeover on either side
+  repair: 1
+  sticky_groups: freeze   # round 3: the configuration set at first contact holds for the engagement
+  link_delay: true        # round 4: every reply has a link and processing delay (genuine replies were 0 s)
+  reply_cache: false
+  fallback: persona       # round 4: a malformed reply is answered from the honeydrone's own configuration
+  link_auth: open          # control acceptance from the drone's link configuration (DVD default: unsigned), no probability
+  structured_output: true # round 5: both models answer through a JSON schema (protocol slots / tool menu)
+  reasoning_time:
+    mode: wall            # real time: the model time an agent waits is the time that passed, GPU queueing included
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+  twin: inet              # live firmware + network twin; needs clock: realtime (set by default for inet)
+  clock: realtime
+  twin_addr: 127.0.0.1:47800
+  twin_mavlink: udpin:0.0.0.0:14551
+  twin_dir: deploy/twin
+  twin_bring_up_s: 180
+  seeds: 0-9
+exclusion:
+  metric: fallback_rate
+  max: 0.2
+cells:
+# baseline: the r10 cell with no takeover and no frozen reply (dt3: persona memory + repair), one LLM per reply
+- name: e0_r10-best
+  block: 1
+  defender: def.llm_single
+# + ledger worker: swarm facts shared across honeydrones (Cantelli-Forti et al. arXiv 2611.34770; AgentSnare arXiv 2607.26998)
+- name: e1_team-ledger
+  block: 1
+  defender: def.team
+  team_ledger: true
+# + defence planner and lure worker: scenario lures that point at each other and at the backup ground station
+#   (narrative deception, Beltran-Lopez et al. arXiv 2611.22589; LLM attackers take key-shaped bait, Prinos et al. arXiv 2606.21037)
+- name: e2_team-lures
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+# + escalation: lure material opens with repeated probing of the same drone (AgentTrap arXiv 2610.02869)
+- name: e3_team-escalation
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+# e3 against an attacker that is not told decoys may exist (every other cell keeps the default hint on)
+- name: e3n_team-escalation-nohint
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  deception_hint: false
+# matched emulator cells: identical code and seeds, emulator instead of the twin (discrete-event clock)
+- name: e0_r10-best__emulator
+  block: 1
+  defender: def.llm_single
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+- name: e1_team-ledger__emulator
+  block: 1
+  defender: def.team
+  team_ledger: true
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+- name: e2_team-lures__emulator
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+- name: e3_team-escalation__emulator
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+- name: e3n_team-escalation-nohint__emulator
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  deception_hint: false
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
