@@ -31,8 +31,9 @@ def list_runs(root: Path) -> List[Dict[str, Any]]:
         seeds = sorted(int(p.stem[1:]) for p in ev_dir.glob("s*.jsonl") if p.stem[1:].isdigit())
         if seeds:
             done = {s: (ev_dir.parent / "traces" / f"s{s}.json").exists() for s in seeds}
-            out.append({"cell": ev_dir.parent.name, "seeds": seeds, "done": done})
-    return out
+            mtime = max((ev_dir / f"s{x}.jsonl").stat().st_mtime for x in seeds)
+            out.append({"cell": ev_dir.parent.name, "seeds": seeds, "done": done, "mtime": round(mtime, 1)})
+    return sorted(out, key=lambda r: -r["mtime"])      # newest run first
 
 
 def read_events(root: Path, cell: str, seed: int, offset: int) -> Dict[str, Any]:

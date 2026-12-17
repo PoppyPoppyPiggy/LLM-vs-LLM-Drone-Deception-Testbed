@@ -18,7 +18,10 @@ class DashboardReadTest(unittest.TestCase):
         self.d.cleanup()
 
     def test_lists_runs(self):
-        self.assertEqual(list_runs(self.root), [{"cell": "b1_x__y", "seeds": [0], "done": {0: False}}])
+        r = list_runs(self.root)
+        self.assertEqual([{k: v for k, v in x.items() if k != "mtime"} for x in r],
+                         [{"cell": "b1_x__y", "seeds": [0], "done": {0: False}}])
+        self.assertIsInstance(r[0]["mtime"], float)
 
     def test_reads_only_whole_lines_and_resumes(self):
         r = read_events(self.root, "b1_x__y", 0, 0)

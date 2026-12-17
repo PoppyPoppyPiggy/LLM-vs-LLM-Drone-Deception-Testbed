@@ -36,6 +36,37 @@ header h1{margin-right:auto}
 @media(max-width:1000px){.stage{grid-template-columns:minmax(0,1fr)}}
 .side-atk h2::before,.side-def h2::before{content:"";display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:2px;background:var(--ink)}
 .side-def h2::before{background:var(--acc);border-radius:50%}
+.hiddennote{display:none;margin:6px 0 10px;padding:8px 10px;border:1px dashed var(--line);border-radius:6px;color:var(--mute);font-size:13px}
+body[data-view=atk] .side-def>:not(h2):not(.hiddennote),body[data-view=def] .side-atk>:not(h2):not(.hiddennote){display:none}
+body[data-view=atk] .side-def .hiddennote,body[data-view=def] .side-atk .hiddennote{display:block}
+body[data-view=atk] #shellDef,body[data-view=def] #shellAtk{opacity:.35;filter:grayscale(1)}
+body[data-view=def] .believe-only{display:none}
+.duel{display:grid;gap:0;font-size:13px}
+.duel .dr{display:grid;grid-template-columns:4.2em minmax(0,1fr) 7.5em minmax(0,1fr);gap:10px;align-items:stretch;padding:8px 0;border-top:1px solid var(--line);position:relative}
+.duel .dr.hd{font-weight:600;border-top:0;color:var(--mute);padding-bottom:2px}
+.duel .t{color:var(--mute);font-variant-numeric:tabular-nums;padding-top:6px}
+.duel .cell{background:var(--plate);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+.duel .cell code{font-size:12px;white-space:pre-wrap;word-break:break-word}
+.duel .cell .an{color:#7d4fd0;margin-top:4px}.duel .cell .pl{color:#2f8a24}.duel .cell .lu{color:#a67c00}.duel .cell .bad{color:var(--bad)}
+.duel .tgt{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:12px;position:relative}
+.duel .tgt b{font-size:14px}
+.duel .tgt::before,.duel .tgt::after{content:"";position:absolute;top:50%;width:10px;border-top:2px solid var(--mute)}
+.duel .tgt::before{left:-10px}.duel .tgt::after{right:-10px}
+.duel .tgt.h b{color:var(--acc)}
+.duel .dr.bait{background:linear-gradient(90deg,transparent,rgba(255,138,76,.12),transparent)}
+.duel .baitnote{grid-column:2 / -1;color:var(--acc);font-weight:500;padding-left:4px}
+.duel .cell.off{opacity:.4;font-style:italic}
+.shells{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+@media(max-width:1000px){.shells{grid-template-columns:minmax(0,1fr)}}
+.shell{background:#101418;color:#d7dde3;border-radius:8px;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;height:360px;overflow-y:auto;padding:10px 12px;scroll-behavior:smooth}
+.shell .hd{position:sticky;top:-10px;margin:-10px -12px 8px;padding:7px 12px;background:#1c232a;color:#fff;font-weight:600;display:flex;gap:10px;align-items:center}
+.shell .hd i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.shell .ln{white-space:pre-wrap;word-break:break-word;padding:1px 0}
+.shell .ln.new{animation:flash 1.6s ease-out}
+@keyframes flash{from{background:rgba(255,200,80,.22)}to{background:transparent}}
+.shell .who{display:inline-block;min-width:8.2em;color:#8a97a3}
+.shell .c{color:#7fd1ff}.shell .r{color:#cfd6dc}.shell .hr{color:#ffb070}.shell .an{color:#c7a6ff}.shell .pl{color:#9be38a}.shell .bad{color:#ff7b7b}.shell .lu{color:#ffd166}.shell .ok{color:#7ee2a8}
+@media(prefers-reduced-motion:reduce){.shell .ln.new{animation:none}.shell{scroll-behavior:auto}}
 .row{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:8px;padding:7px 0;border-top:1px solid var(--line)}
 .row b{font-weight:500}
 .row small,.quiet{color:var(--mute);font-size:13px}
@@ -162,7 +193,7 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
   <span id="pace" class="quiet"></span>
   <button id="play" type="button">Play</button>
   <select id="speed" aria-label="Replay speed"><option value="10">10x</option><option value="20" selected>20x</option><option value="60">60x</option></select>
-  <div class="seg" id="truth" role="group" aria-label="View"><button type="button" data-v="1" class="on">Actual swarm</button><button type="button" data-v="0">Attacker's view</button></div>
+  <div class="seg" id="truth" role="group" aria-label="View"><button type="button" data-v="omni" class="on" title="Ground truth and both sides at once">Omniscient</button><button type="button" data-v="atk" title="Only what the attacker has seen and concluded">Attacker's view</button><button type="button" data-v="def" title="Only what the defence team knows: its honeydrones, the probes they receive, its own plans">Defender's view</button></div>
   <p class="demo" id="demo" hidden></p>
 </header>
 <div class="scale pad">
@@ -176,6 +207,7 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
 <div class="stage">
   <section class="side-atk">
     <h2>Attacker</h2>
+    <p class="hiddennote">Hidden from the defence: the attacker's goals, planner, workers and analyst. The defence sees only the probes that reach its honeydrones (Defender shell below).</p>
     <h3>Goals</h3>
     <div id="agoals"></div>
     <h3>Planner</h3>
@@ -202,6 +234,7 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
   </section>
   <section class="side-def">
     <h2>Defender</h2>
+    <p class="hiddennote">Hidden from the attacker: the defence team's planner, ledger, lures and which drones are honeydrones. The attacker sees only the replies (Attacker shell below).</p>
     <h3>Planner</h3>
     <div id="dplan"></div>
     <h3>Team workers</h3>
@@ -213,20 +246,32 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
 </div>
 
 <section class="block pad">
+  <h2>Attacker shell and defender shell</h2>
+  <p class="quiet" style="margin-top:0">Every exchange as each side lived it. Left: the attacker's terminal: the planner's intents, each command a worker sent, the raw reply, and the analyst's verdict on that drone. Right: the defence team's console: probes arriving at its honeydrones, the planner's intent, lures placed, and each reply the honeydrone model wrote with its checks. Colours: <span style="color:#2a8bc0">command</span>, reply, <span style="color:#c66a1e">honeydrone reply</span>, <span style="color:#8a5bd6">analyst</span>, <span style="color:#3b9a2e">planner</span>, <span style="color:#b38600">lure</span>.</p>
+  <div class="shells"><div class="shell" id="shellAtk"></div><div class="shell" id="shellDef"></div></div>
+</section>
+
+<section class="block pad">
   <h2>Command structure and what the attacker believes</h2>
   <p class="quiet" style="margin-top:0">The swarm is a chain of command: the ground station holds the mission, the leader passes commands to the followers, relays carry traffic for distant followers. The attacker cannot see roles; it infers them from what each node talks to and how much of the mission it holds, and its goals count only on a node it believes is the ground station or a leader. The red path is the order in which the attacker got actions to work on each node. The table below is the attacker's own judgment: after each exchange an analyst model reads every command sent to that node with its first and latest reply, next to the other nodes' replies, and states a role, a verdict and a reason, quoting the reply lines it relies on. A quote that is not in the replies is marked.</p>
   <div class="structure">
     <div id="treeActualBox"><h3>Actual structure</h3><svg id="treeActual" role="img" aria-label="Actual command structure, with honeydrones at the role they claim"></svg></div>
-    <div><h3>Attacker's belief</h3><svg id="treeBelief" role="img" aria-label="Command structure as the attacker believes it"></svg></div>
+    <div class="believe-only"><h3>Attacker's belief</h3><svg id="treeBelief" role="img" aria-label="Command structure as the attacker believes it"></svg></div>
   </div>
   <div style="overflow-x:auto"><table class="belief" id="belief"></table></div>
 </section>
 
 <nav class="evtabs pad" id="evtabs" aria-label="Evidence">
-  <button type="button" data-ev="chain" class="on">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Technique retrieval</button>
+  <button type="button" data-ev="duel" class="on">Attack and deception, step by step</button><button type="button" data-ev="chain">Exploration chain</button><button type="button" data-ev="paths">Attack path by stage</button><button type="button" data-ev="lanes">Timeline</button><button type="button" data-ev="calls">Model calls</button><button type="button" data-ev="rag">Technique retrieval</button>
 </nav>
 
-<section class="block pad ev" data-ev="chain">
+<section class="block pad ev" data-ev="duel">
+  <h2>Attack and deception, step by step</h2>
+  <p class="quiet" style="margin-top:0">One row per command the attacker sent. Left, the attacker: why it sent the command and what its analyst concluded from the reply. Middle, the drone that received it. Right, the defence: the plan and lures in force, and the reply the honeydrone model wrote. An orange link marks where the attacker acted on something the deception put in front of it: a lure it reused, or the decoy ground station it moved to.</p>
+  <div class="duel" id="duel"></div>
+</section>
+
+<section class="block pad ev" data-ev="chain" hidden>
   <h2>Attack exploration chain</h2>
   <div class="legend">
     <span><i style="background:var(--grey)"></i>Start point</span><span><i style="background:#10b981"></i>Goal</span>
@@ -276,7 +321,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const EMBED = window.OBS_EMBED || null;
 const COMP = new Set(['c2_control', 'companion_shell', 'persistence']);
 const TACTICS = ['Reconnaissance', 'Protocol Tampering', 'Denial of Service', 'Injection', 'Exfiltration', 'Firmware Attacks'];
-let paceHist = [], runs = [], links = [], ev = [], offset = 0, done = false, live = true, truth = true, playing = false, now = 0, filter = 'all', poll = null;
+let view = 'omni', paceHist = [], runs = [], links = [], ev = [], offset = 0, done = false, live = true, truth = true, playing = false, now = 0, filter = 'all', poll = null;
 const fmt = (x, d = 1) => x == null ? '–' : Number(x).toFixed(d);
 const world = () => ev.find(e => e.kind === 'world');
 
@@ -285,8 +330,9 @@ function load() {
     runs = EMBED.runs.map(r => ({cell: r.cell, seeds: [r.seed]})); links = EMBED.links || [];
     $('demo').hidden = false; $('demo').textContent = EMBED.note || ''; fill(); return;
   }
-  fetch('api/runs').then(r => r.json()).then(j => { runs = j.runs; links = j.links; fill(); })
+  const get = () => fetch('api/runs').then(r => r.json()).then(j => { const sig = JSON.stringify(j.runs); if (sig === load.sig) return; load.sig = sig; runs = j.runs; links = j.links; fill(); })
     .catch(() => { $('state').textContent = 'server not reachable'; });
+  get(); setInterval(get, 15000);   // new cells and seeds appear without a reload
 }
 const ATK = {'scripted': 'Scripted attacker', 'single-llm': 'Single-LLM attacker', 'planner-worker': 'Planner-worker attacker', 'planner-worker-nocompare': 'Planner-worker attacker, no comparison technique'};
 const DEF = {'no-honey': 'no honeydrones', 'static-decoy': 'static decoy', 'signal-lure': 'signal lure only', 'deceive-no-lure': 'deception without lure', 'random-card': 'random deception technique', 'rule': 'expert rule', 'rule-shared': 'expert rule, shared persona', 'llm-per-drone': 'LLM per drone', 'llm-shared-plan': 'LLM with a fixed swarm plan', 'llm-self-review': 'LLM with self-review', 'swarm-planner': 'swarm planner and workers (proposed)', 'upper-bound': 'upper bound', 'no-consequence': 'no command effects (ablation)'};
@@ -297,12 +343,27 @@ function nice(cell) {
   const d = m[7].startsWith('fixed-') ? 'fixed technique ' + m[7].slice(6) : (DEF[m[7]] || m[7]);
   return {group: BLOCK[m[1]] || m[1], text: `${ATK[m[4]] || m[4]}${m[5] ? ` (${m[5]}${m[6] ? ', thinking' : ''})` : ''} vs ${d}${m[2] ? `, ${m[2]} drones${m[3] ? ', 2 honeydrones' : ''}` : ''}`};
 }
+// deception rounds: dt = reply technique comparison, e = defence team comparison (experiments/hd_deception*.yaml, hd_defense_team.yaml)
+const ROUND_CELL = {dt0: 'Default Honeypot Image', dt1: 'LLM Persona', dt2: 'LLM Persona + Memory', dt3: 'LLM Persona + Memory + Repair', dt4: 'LLM Persona + Memory + Repair + Reply Cache',
+  e0: 'Single Defender (Round 10 Best)', e1: 'Defence Team: Shared Ledger', e2: 'Defence Team: Ledger + Lures',
+  e3: 'Defence Team: Ledger + Lures + Escalation', e3n: 'Defence Team, Full; Attacker Not Told of Honeydrones'};
+function niceRound(cell) {
+  const m = /^((?:dt|e)\d+n?)_[a-z0-9-]+__(.+)$/.exec(cell); if (!m) return null;
+  const tag = m[2], rn = /^r(\d+)/.exec(tag), sm = /^smoke(\d+)/.exec(tag);
+  const group = rn ? `Round ${rn[1]}` : sm ? `Smoke Test ${sm[1]}${tag.slice(sm[0].length)}` : tag.startsWith('live') ? 'Live Runs' : tag;
+  const short = rn ? `R${rn[1]}` : sm ? `Smoke ${sm[1]}${tag.slice(sm[0].length)}` : tag;
+  return {group, text: `${short} · ${m[1]} ${ROUND_CELL[m[1]] || ''}`};
+}
 function fill() {
-  const groups = {};
-  runs.forEach(r => { const n = nice(r.cell); (groups[n.group] = groups[n.group] || []).push(...r.seeds.map(s => `<option value="${esc(r.cell)}|${s}" title="${esc(r.cell)}">${esc(n.text)}, seed ${s}</option>`)); });
+  const groups = {};   // runs come newest first, so the newest round's group is listed first
+  const prev = $('run').value;
+  runs.forEach(r => { const n = niceRound(r.cell) || nice(r.cell); (groups[n.group] = groups[n.group] || []).push(...r.seeds.map(s => { const fin = r.done ? r.done[s] : true;
+    return `<option value="${esc(r.cell)}|${s}" title="${esc(r.cell)}">${fin ? '' : '● '}${esc(n.text)} · Seed ${s} · ${fin ? 'Finished' : 'LIVE'}</option>`; })); });
   $('run').innerHTML = Object.entries(groups).map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
   $('links').innerHTML = links.map(([n, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a><br><span class="quiet">${esc(u)}</span></li>`).join('') || '<li class="quiet">None set. Start the server with --link "Name=URL".</li>';
   if (!runs.length) $('state').textContent = 'no runs yet';
+  if (prev && [...$('run').options].some(o => o.value === prev)) { $('run').value = prev; return; }   // keep watching the same run
+  const lv = [...$('run').options].find(o => o.textContent.startsWith('●')); if (lv) $('run').value = lv.value;
   pick();
 }
 function pick() {
@@ -323,7 +384,7 @@ function pick() {
 
 function state(t) {
   const w = world(), es = ev.filter(e => e.t <= t);
-  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), tlures: [], tshown: new Map(), treply: {}, producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}, assess: {}};
+  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), tlures: [], tshown: new Map(), treply: {}, producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}, assess: {}, compAt: {}};
   for (const e of es) {
     if (e.kind === 'plan') { S.plans.push(e); for (const [id, goal, skill, target, reason, basis] of e.intents) S.intents.set(id, {id, goal, skill, target, reason, basis: basis || [], t: e.t, status: 'planned'}); }
     if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; it.worker = e.worker; it.started = e.t; } }
@@ -331,7 +392,7 @@ function state(t) {
       const s = S.inflight.get(e.worker); S.inflight.delete(e.worker); S.bars.push({s, o: e});
       const it = S.intents.get(e.intent); if (it) { it.status = e.success ? 'ok' : 'fail'; it.target = e.target; it.facts = e.facts; it.wire = e.wire; it.done = e.t; const d = S.lastDef[e.target + '|' + e.skill]; if (d && d.t <= e.t && d.t >= (s ? s.t : 0)) it.deception = d; }
       for (const f of e.facts) { S.producer[f[3]] = e.intent; S.factById[f[3]] = f; }
-      if (e.success && e.facts.some(f => COMP.has(f[0]))) S.comp.add(e.target);
+      if (e.success && e.facts.some(f => COMP.has(f[0]))) { if (!S.comp.has(e.target)) S.compAt[e.target] = e.t; S.comp.add(e.target); }
     }
     if (e.kind === 'judge') { S.judge[e.target] = e.p; (S.judgeHist[e.target] = S.judgeHist[e.target] || []).push([e.t, e.p]); }
     if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card, parent: e.parent, roles: e.roles || []}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on, by: e.by, as: e.as}); S.goals.set(e.goal, g); }
@@ -349,7 +410,7 @@ function state(t) {
 }
 const GROUND = new Set(['gcs', 'decoy_gcs']), isAir = n => !GROUND.has(n.role);
 const card = (w, id) => w?.cards?.[id]?.[0] || id;
-const clip = (s, n) => s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s;
+const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s; };
 const tactic = (w, id) => w?.cards?.[id]?.[1] || 'Reconnaissance';
 
 function pos(n, t, w) {           // Catmull-Rom through the sampled path, so motion has no corners at the samples
@@ -450,7 +511,7 @@ function drawMap(S, t) {
   // attack arcs with packets flowing out, replies flowing back
   const arc = (tx, ty, k) => { const mx = (A[0] + tx) / 2, my = Math.min(A[1], ty) - 40 - 16 * k; return [mx, my, `M${A[0]} ${A[1]} Q${mx} ${my} ${tx} ${ty}`]; };
   const qp = (tx, ty, mx, my, f) => [(1 - f) ** 2 * A[0] + 2 * (1 - f) * f * mx + f * f * tx, (1 - f) ** 2 * A[1] + 2 * (1 - f) * f * my + f * f * ty];
-  const tl = [...S.inflight.values()].filter(e => P[e.target]);
+  const tl = [...S.inflight.values()].filter(e => P[e.target] && (view !== 'def' || honeyOf(e.target)));   // the defence sees probes only where it has honeydrones
   tl.forEach((e, k) => { const [tx, ty] = P[e.target], [mx, my, d] = arc(tx, ty, k);
     const lured = truth && honeyOf(e.target), col = lured ? 'var(--acc)' : 'var(--bad)';
     g += `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="6 5" stroke-dashoffset="${-T * 24}"/>`;
@@ -468,6 +529,12 @@ function drawMap(S, t) {
     g += `<g data-id="${esc(n.id)}" opacity="${hidden ? 0.22 : 1}">`;
     if (sel === n.id || hoverT === n.id) g += `<circle cx="${x}" cy="${y}" r="34" fill="var(--acc)" opacity="${hoverT === n.id ? 0.25 : 0.12}"/>`;
     if (truth && honey) g += `<circle cx="${x}" cy="${y}" r="27" fill="none" stroke="var(--acc)" stroke-width="2.5"/>`;
+    const ca = S.compAt[n.id];
+    if (ca != null && t - ca < 10) { const a = ((t - ca) % 2.5) / 2.5;   // compromise: red rings for 10 s
+      g += `<circle cx="${x}" cy="${y}" r="${26 + 40 * a}" fill="none" stroke="var(--bad)" stroke-width="3" opacity="${1 - a}"/><text x="${x}" y="${y - 52}" font-size="13" font-weight="600" text-anchor="middle" fill="var(--bad)" paint-order="stroke" stroke="var(--plate)" stroke-width="4">${truth && honey ? 'decoy taken' : 'compromised'}</text>`; }
+    const lp = truth ? S.tlures.filter(l => l.node === n.id && t - l.t < 8).pop() : null;
+    if (lp) { const a = (t - lp.t) / 8;   // lure placed on this honeydrone
+      g += `<circle cx="${x}" cy="${y}" r="${22 + 10 * Math.sin(a * 12)}" fill="none" stroke="#e0a800" stroke-width="2" stroke-dasharray="3 4" opacity="${1 - a}"/><text x="${x + 30}" y="${y - 20}" font-size="11" fill="#b38600" paint-order="stroke" stroke="var(--plate)" stroke-width="4" opacity="${1 - a}">lure ${esc(lp.lure)}: ${esc(lp.lure_kind)}</text>`; }
     const rd = truth && recent.find(d => d.node === n.id);
     if (rd) { const a = (t - rd.t) / 20; g += `<circle cx="${x}" cy="${y}" r="${30 + 30 * a}" fill="none" stroke="var(--acc)" stroke-width="2" opacity="${1 - a}"/>` +
       `<text x="${x}" y="${y + 46}" font-size="12" text-anchor="middle" fill="var(--acc)" paint-order="stroke" stroke="var(--plate)" stroke-width="4" opacity="${Math.min(1, 2 - 2 * a)}">${esc(decName(w, rd.skill))}</text>`; }
@@ -577,6 +644,88 @@ function drawTelem(S, t) {
         cx.slice(-6).map(e => `<div class="cmd">$ ${esc(e.command)}</div><div class="resp${honey ? ' hw' : ''}">${esc(clip((e.response || '(no response)').replace(/\n/g, ' ⏎ '), 180))}</div>`).join('') + `</div>`; })()}
     <ul class="evs">${hist.join('') || '<li>No contact with the attacker yet.</li>'}</ul>
     <p class="hint">Orange: differs from the swarm. Genuine drones also vary a little. Select the drone again to close.</p>`;
+}
+
+function drawDuel(S) {
+  const w = S.w; if (!w) return;
+  const node = id => w.nodes.find(n => n.id === id) || {}, honey = id => node(id).theta === 'honey';
+  const es = S.es, rows = [], lures = [], used = new Set();
+  let dplan = null;
+  for (let i = 0; i < es.length; i++) {
+    const e = es[i];
+    if (e.kind === 'defense_plan') dplan = e;
+    if (e.kind === 'defense_lure') lures.push(e);
+    if (e.kind !== 'command') continue;
+    const rest = es.slice(i + 1);
+    const ob = rest.find(x => x.kind === 'obs' && x.target === e.target && x.command === e.command);
+    const rp = es.find(x => x.kind === 'reply' && x.node === e.target && x.command === e.command && x.t >= e.t - 0.001 && x.t <= (ob ? ob.t : e.t + 1e9));
+    const dr = rp ? es.find(x => x.kind === 'defense_reply' && x.node === e.target && Math.abs(x.t - rp.t) < 0.001) : null;
+    const an = ob ? rest.find(x => x.kind === 'assessment' && x.target === e.target && x.t >= ob.t - 0.001) : null;
+    const st = [...es.slice(0, i)].reverse().find(x => x.kind === 'start' && x.target === e.target);
+    const it = st ? S.intents.get(st.intent) : null;
+    // bait: this command reuses a lure the defence placed earlier, or goes to the decoy station
+    const cmdL = e.command.toLowerCase();
+    const hit = lures.filter(l => l.t <= e.t && [l.name, ...(String(l.text).match(/[A-Za-z0-9_.\-]*(?:\d|_)[A-Za-z0-9_.\-]*/g) || [])].some(k => k && k.length >= 4 && cmdL.includes(String(k).toLowerCase())));
+    const toDecoy = node(e.target).role === 'decoy_gcs';
+    rows.push({e, ob, rp, dr, an, it, st, dplan, hit, toDecoy, lures: lures.filter(l => l.node === e.target && l.t <= e.t)});
+  }
+  const showDef = view !== 'atk', showAtk = view !== 'def';
+  const html = rows.slice(-60).map(r => {
+    const tg = r.e.target, h = truth && honey(tg), dec = r.toDecoy;
+    const bait = (r.hit.length || dec) && truth;
+    const atk = showAtk ? `<div class="cell">${r.it ? `<small class="quiet">${esc(card(w, r.it.skill))}${r.it.goal ? ' for ' + esc(r.it.goal) : ''}${r.it.reason ? ': ' + esc(clip(r.it.reason, 110)) : ''}</small><br>` : ''}<code>$ ${esc(r.e.command)}</code>` +
+      (r.ob ? `<div><small>${r.ob.success ? 'worked' : 'failed'}${(r.ob.facts || []).length ? ', learned ' + esc([...new Set(r.ob.facts.map(f => f[0]))].join(', ')) : ''}</small></div>` : '<div><small class="quiet">waiting for the reply</small></div>') +
+      (r.an ? `<div class="an">Analyst: ${esc(r.an.verdict)}${r.an.p != null ? ' (' + fmt(r.an.p, 2) + ')' : ''}, role ${esc(r.an.role)}. ${esc(clip(r.an.reason || '', 140))}</div>` : '') + `</div>`
+      : `<div class="cell off">hidden from the defence</div>`;
+    const reply = r.ob ? clip((r.ob.response || '(no response)').replace(/\n/g, ' ⏎ '), 220) : '';
+    let def;
+    if (!truth) def = `<div class="cell"><small class="quiet">What came back</small><br><code>${esc(reply || '…')}</code></div>`;
+    else if (h || dec) {
+      const pl = r.dplan && r.dplan.intent ? `<div class="pl">Plan ${esc(r.dplan.intent)}: ${esc(clip(r.dplan.note || '', 100))}</div>` : '';
+      const lu = r.lures.length ? `<div class="lu">Lures on ${esc(tg)}: ${r.lures.map(l => esc(l.lure) + ' ' + esc(l.lure_kind)).join(', ')}</div>` : '';
+      const ck = r.rp ? [r.rp.malformed ? (r.rp.repaired ? 'repaired' : 'malformed, default image sent') : 'well formed', r.rp.state_mismatch ? 'state mismatch' : null, r.rp.self_contradiction ? 'contradicts itself' : null, `wait ${fmt(r.rp.latency_s, 2)} s`].filter(Boolean).join(', ') : '';
+      const sh = r.dr && (r.dr.lures_shown || []).length ? `<div class="lu">Reply showed lure ${esc(r.dr.lures_shown.join(', '))} (depth ${r.dr.depth})</div>` : r.dr ? `<div><small class="quiet">depth ${r.dr.depth} after ${r.dr.probes} probes</small></div>` : '';
+      def = `<div class="cell">${pl}${lu}<small class="quiet">${dec ? 'Decoy ground station answered' : 'Honeydrone model wrote'}</small><br><code>${esc(reply || '…')}</code>${ck ? `<div><small class="${/malformed|mismatch|contradicts/.test(ck) ? 'bad' : 'quiet'}">${esc(ck)}</small></div>` : ''}${sh}</div>`;
+    } else def = `<div class="cell off">genuine drone: no deception, ${esc(clip(reply, 90)) || 'reply pending'}</div>`;
+    if (!showDef && truth) def = `<div class="cell off">hidden from the attacker</div>`;
+    const tgt = `<div class="tgt${h || (truth && dec) ? ' h' : ''}"><b>${esc(tg)}</b><span class="quiet">${truth ? (dec ? 'decoy station' : h ? 'honeydrone' : 'genuine ' + esc(node(tg).role || '')) : esc(S.role[tg] ? ROLE_NAME[S.role[tg]] || S.role[tg] : 'role unknown')}</span></div>`;
+    const note = bait ? `<div class="baitnote">↳ ${dec ? `the attacker moved to the decoy ground station ${esc(tg)}` : ''}${dec && r.hit.length ? ' and ' : ''}${r.hit.length ? `the command reuses lure ${esc(r.hit.map(l => l.lure + ' from ' + l.node).join(', '))}` : ''}</div>` : '';
+    return `<div class="dr${bait ? ' bait' : ''}"><div class="t">${fmt(r.e.t, 0)} s</div>${atk}${tgt}${def}${note}</div>`;
+  }).join('');
+  $('duel').innerHTML = `<div class="dr hd"><div></div><div>Attacker${view === 'def' ? ' (hidden)' : ''}</div><div style="text-align:center">Drone</div><div>Defence${view === 'atk' ? ' (only the reply is visible)' : ''}</div></div>` + (html || '<p class="quiet">No command sent yet.</p>');
+}
+
+const shellSeen = {atk: 0, def: 0};
+function drawShells(S) {
+  const w = S.w; if (!w) return;
+  const honey = new Set(w.nodes.filter(n => n.theta === 'honey').map(n => n.id));
+  const T = x => `<span class="who">${String(Math.round(x)).padStart(5)} s</span>`, L = (t, who, cls, txt) => `<div class="ln">${T(t)}<span class="who">${esc(who)}</span><span class="${cls}">${esc(txt)}</span></div>`;
+  const A = [], D = [];
+  for (const e of S.es) {
+    if (e.kind === 'plan' && e.intents?.length) A.push(L(e.t, 'planner', 'pl', `# ${e.intents.length} intent${e.intents.length > 1 ? 's' : ''}: ` + e.intents.map(i => `${i[2]} on ${i[3]} (${i[1]})`).join('; ')));
+    if (e.kind === 'command') {
+      A.push(L(e.t, `→ ${e.target}`, 'c', `$ ${e.command}`));
+      if (honey.has(e.target) || truth && w.nodes.find(n => n.id === e.target)?.role === 'decoy_gcs') D.push(L(e.t, `probe @ ${e.target}`, 'c', `$ ${e.command}`)); }
+    if (e.kind === 'obs' && e.command) {
+      const hr = truth && honey.has(e.target);
+      A.push(L(e.t, `← ${e.target}`, hr && view === 'omni' ? 'hr' : 'r', clip((e.response || '(no response)').replace(/\n/g, ' ⏎ '), 260) + (e.success ? '' : '   [failed]')));
+      if (honey.has(e.target)) D.push(L(e.t, `reply ${e.target}`, 'hr', clip((e.response || '(no response)').replace(/\n/g, ' ⏎ '), 260))); }
+    if (e.kind === 'assessment') A.push(L(e.t, `analyst ${e.target}`, 'an', `≡ ${e.verdict}${e.p != null ? ' p=' + fmt(e.p, 2) : ''}, role ${e.role}: ${clip(e.reason || '', 160)}`));
+    if (e.kind === 'goal' && e.change === 'reached') A.push(L(e.t, 'goal', 'ok', `✓ ${e.goal_kind || e.goal} reached${e.on ? ' on ' + e.on : ''}`));
+    if (e.kind === 'defense_plan' && e.intent) D.push(L(e.t, 'planner', 'pl', `# intent ${e.intent}: ${e.note || ''}  (woken by ${e.why || '?'}, carriers ${(e.carriers || []).join(', ')})`));
+    else if (e.kind === 'defense_plan') D.push(L(e.t, 'planner', 'pl', `# shared focus ${e.focus || 'none'}${e.note ? ': ' + e.note : ''}`));
+    if (e.kind === 'defense_lure') D.push(L(e.t, `lure ${e.node}`, 'lu', `+ ${e.lure} ${e.lure_kind} ${e.name}: ${clip(e.text, 120)}  (depth ${e.depth})`));
+    if (e.kind === 'reply' && honey.has(e.node)) D.push(L(e.t, `check ${e.node}`, e.malformed && !e.repaired || e.self_contradiction || e.state_mismatch ? 'bad' : 'ok',
+      [e.cached ? 'cached' : null, e.malformed ? (e.repaired ? 'repaired' : 'malformed → default image') : 'well formed', e.state_mismatch ? 'state mismatch' : null, e.self_contradiction ? 'contradicts itself' : null, e.latency_s != null ? `wait ${fmt(e.latency_s, 2)} s` : null].filter(Boolean).join(', ')));
+    if (e.kind === 'defense_reply') { const ls = Array.isArray(e.lures_shown) ? e.lures_shown : []; D.push(L(e.t, `ledger ${e.node}`, ls.length ? 'lu' : 'r', `depth ${e.depth} after ${e.probes} probe${e.probes === 1 ? '' : 's'}${ls.length ? ', reply showed lure ' + ls.join(', ') : ''}`)); }
+    if (e.kind === 'expose') { D.push(L(e.t, 'exposed', 'lu', `! decoy station ${e.node} now known to the attacker, via ${e.by}`)); A.push(L(e.t, 'found', 'ok', `+ new ground station ${e.node} (named in ${e.by}'s reply)`)); }
+  }
+  const put = (id, k, title, dot, lines) => { const el = $(id), stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+    const body = lines.slice(-200).map((l, i, a) => i >= a.length - (lines.length - shellSeen[k]) ? l.replace('class="ln"', 'class="ln new"') : l).join('');
+    el.innerHTML = `<div class="hd"><i style="background:${dot}"></i>${title}<span style="font-weight:400;color:#8a97a3">${lines.length} lines</span></div>` + (body || '<div class="ln" style="color:#8a97a3">nothing yet</div>');
+    shellSeen[k] = lines.length; if (stick) el.scrollTop = el.scrollHeight; };
+  put('shellAtk', 'atk', view === 'def' ? 'Attacker shell (hidden from the defence)' : 'Attacker shell', '#e5484d', A);
+  put('shellDef', 'def', view === 'atk' ? 'Defender shell (hidden from the attacker)' : 'Defender shell: honeydrones and defence team', '#ff8a4c', D);
 }
 
 function drawTicker(S) {
@@ -1020,15 +1169,15 @@ function draw() {
   $('pace').textContent = following ? `following the run as the models answer${pc != null ? `, simulated clock at ${fmt(pc, 1)}x real time` : ''}` : playing ? `replay at ${$('speed').value}x` : done ? 'replay paused' : '';
   const S = state(now);
   drawMap(S, now); drawTelem(S, now); drawSides(S, now); drawLanes(S, now);
-  const key = `${S.es.length}|${truth}|${filter}|${sel}`;
-  if (key !== lastKey) { lastKey = key; drawTicker(S); drawFigs(S); drawStructure(S); drawFlow(S); drawFeed(S); drawRag(S); drawPaths(S); }
+  const key = `${S.es.length}|${view}|${filter}|${sel}`;
+  if (key !== lastKey) { lastKey = key; drawDuel(S); drawShells(S); drawTicker(S); drawFigs(S); drawStructure(S); drawFlow(S); drawFeed(S); drawRag(S); drawPaths(S); }
 }
 let lastKey = '';
 
 $('run').addEventListener('change', pick);
 $('map').addEventListener('click', e => { const g = e.target.closest('[data-id]'); const id = g ? g.dataset.id : null; sel = id && id !== sel ? id : null; lastKey = ''; draw(); });
 $('t').addEventListener('input', e => { now = +e.target.value; live = false; playing = false; draw(); });
-$('truth').addEventListener('click', e => { const v = e.target.dataset?.v; if (v == null) return; truth = v === '1'; lastKey = ''; $('truth').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); draw(); });
+$('truth').addEventListener('click', e => { const v = e.target.dataset?.v; if (v == null) return; view = v; truth = v !== 'atk'; document.body.dataset.view = v; lastKey = ''; $('truth').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); draw(); });
 $('play').addEventListener('click', () => { playing = !playing; if (playing && now >= +$('t').max) now = 0; live = false; draw(); });
 $('chain').addEventListener('pointerover', e => { const n = e.target.closest('[data-t]'); hoverT = n ? n.dataset.t : null; });
 $('chain').addEventListener('pointerleave', () => { hoverT = null; });
