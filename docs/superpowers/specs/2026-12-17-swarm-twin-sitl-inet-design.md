@@ -107,6 +107,38 @@ Components
    SITL body's mode or position to keep a reply true (e.g. it claimed LAND). Whether it does is part of the reply
    worker's decision and logged; it is the defender acting on its own asset. (Open question Q1.)
 
+### 4a. Settings fixed before r12 (added 12/17 after checking the code against the plan)
+
+Each line is a value the paper states; none is tuned after a run.
+
+1. Honeydrone bodies fly the slot their defender's story gives them (`Defender.attach` → `Story.slot`, seeded),
+   not a world slot; the SITL body's home and GUIDED target come from that slot (unit 1 already does this in the
+   fake twin). With `coordination: none` two honeydrones can draw the same slot; the second body then flies 5 m
+   above the first and the episode logs `slot_conflict` (a real defect of that defence mode, left visible).
+2. Two radios, as in fielded swarms. Drone ↔ drone and attacker: 802.11 ad hoc + AODV (2.4 GHz, 20 dBm). GCS ↔
+   swarm: a separate long-range telemetry radio (RFD900/SiK class, 915 MHz, 64 kbit/s air rate, 30 dBm), because
+   the formation flies up to ≈2.9 km from the GCS (speed ≤ 12 m/s × leg ≤ 240 s) where 2.4 GHz Wi-Fi does not
+   hold. Each drone's companion forwards MAVLink between its two radios (mavlink-router style), so an attacker
+   probe to the GCS travels mesh → nearest drone → telemetry radio. INET models the telemetry radio with its
+   generic APSK radio at those values. (My call; 민성 can override.)
+3. Attacker position: an INET host that follows 150 m behind formation slot 1 at the formation's altitude
+   (same rule as the fake twin). A ground-fixed attacker at the launch point is a sensitivity cell, not the main one.
+4. Path loss: log-distance with log-normal shadowing; exponent and σ taken from a published air-to-air 802.11
+   measurement (candidates to check before r12: Yanmaz et al., INFOCOM 2013; Goddemeier & Wietfeld, Globecom
+   Workshops 2015). Until one is checked and cited, r12 does not start.
+5. Airframe and firmware follow what really flies. SITL runs `--model hexa|quad|octa` from the world's airframe
+   (quad-x → `quad` with `FRAME_TYPE 1`); every drone runs DVD's ArduCopter 4.4.4 (Q2), so in twin mode the
+   swarm firmware is the version the SITL reports in AUTOPILOT_VERSION and the emulator's 10 % minor-version
+   variation is off. Reported as a twin vs emulator difference in V2.
+6. Background traffic: the GCS requests the stream rates in DVD's `drone.parm` (e.g. SR0_POSITION 4 Hz,
+   heartbeat 1 Hz), so probes queue behind the swarm's real load.
+7. Response times. MAVLink: measured per message type by the mirror from the GCS's own requests. Shell (sshd) and
+   HTTP on genuine drones: measured once per episode setup on the DVD companion container with benign requests
+   only (TCP connect + banner, GET of the login page); never with attacker commands. Their reply content on
+   genuine drones stays the designer model (emulator) and V2 says so; only MAVLink content comes from firmware.
+8. Probes never reach a container: the attacker's command text is carried as a sized packet and consumed at the
+   target's INET host; a genuine reply is rendered from the mirror, a honeydrone reply by the defender LLM.
+
 ## 5. Clock
 
 - Twin cells run in real time: SITL `--speedup 1`, INET `cRealTimeScheduler`, hdsim paced 1:1 with wall time.
@@ -122,7 +154,7 @@ Components
 
 | Check | Compares | Pass rule (fixed before the run) |
 |---|---|---|
-| V1 network | INET twin vs real Linux 802.11 stack (mac80211_hwsim radios, same topology and positions, iperf/ping + MAVLink echo) | delay and loss distributions reported side by side; KS distance reported, no tuning after seeing it |
+| V1 network | INET twin vs real Linux 802.11 stack (mac80211_hwsim radios, same topology and positions, iperf/ping + MAVLink echo) | pass if KS distance of one-way delay < 0.1 and median within 10 % at every tested distance; loss reported side by side; no tuning after seeing it |
 | V2 genuine content | old emulator vs SITL mirror, field by field (sysid, type, autopilot, fw version, param count, mission count, clock, telemetry ranges) | table in the paper; emulator cells are reported as "designer model", twin cells as "firmware" |
 | V3 genuine timing | emulator timing vs measured firmware response times | distributions reported |
 | V4 consistency audit | contradictions and frozen replies on genuine drones | must be 0 in twin cells (a nonzero value = twin defect) |
