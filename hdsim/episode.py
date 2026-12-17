@@ -75,7 +75,13 @@ class _Episode:
         roles = self.cfg.get("honey_roles") or ("follower",)
         roles = tuple(r.strip() for r in roles.split(",")) if isinstance(roles, str) else tuple(roles)
         self.world: World = build_world(int(self.cfg["n_nodes"]), float(ratio), seed, self.skills, honey_roles=roles)
-        self.k = Kernel(seed)
+        # clock: sim (discrete events) | realtime (twin cells: events at wall time, handlers concurrent; spec 5)
+        clock = self.cfg.get("clock") or ("realtime" if self.cfg.get("twin") == "inet" else "sim")
+        if clock not in ("sim", "realtime"):
+            raise ValueError(f"clock {clock!r}")
+        if self.cfg.get("twin") == "inet" and clock != "realtime":
+            raise ValueError("twin: inet runs against live firmware and a real-time network; it needs clock: realtime")
+        self.k = Kernel(seed, realtime=clock == "realtime", scale=float(self.cfg.get("clock_scale", 1.0)))
         self.atk, self.dfn = attacker, defender
         self.bb = Blackboard(graph=ExplorationGraph(), targets=[v["id"] for v in self.world.public_view()])
         self.inv = {n.id: InvariantState() for n in self.world.all_nodes()}
@@ -542,6 +548,12 @@ class _Episode:
             await self.twin.close()
         live.emit("end", reason=self.end_reason, spent=self.spent, think=dict(self.think))
 
+    def _clock_report(self) -> Dict[str, Any]:
+        lags = sorted(self.k.lags)
+        q = (lambda p: round(lags[min(len(lags) - 1, int(p * len(lags)))], 3)) if lags else (lambda p: None)
+        return {"mode": "realtime", "scale": self.k.scale, "events": len(lags), "lag_p50_s": q(0.5),
+                "lag_p99_s": q(0.99), "lag_max_s": round(lags[-1], 3) if lags else None}
+
     async def _twin_open(self) -> None:
         mode = self.twin_state["mode"]
         if mode in (None, "off", False):
@@ -707,6 +719,7 @@ class _Episode:
                 "first_honey_compromise_s": self.first_honey,
                 "window_s": float(self.cfg["window_s"]),
                 **({"twin": dict(self.twin_state)} if self.twin_state["mode"] not in (None, "off", False) else {}),
+                **({"clock": self._clock_report()} if self.k.realtime else {}),
                 "end_reason": self.end_reason,
                 "end_time_s": round(self.k.now, 3),
                 "spent": self.spent,

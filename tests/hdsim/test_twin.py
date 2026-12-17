@@ -151,6 +151,19 @@ class EpisodeTwinTest(unittest.TestCase):
         self.assertEqual(r["eval"]["twin"]["mode"], "fake")
         self.assertTrue(r["eval"]["twin"]["valid"])
 
+    def test_realtime_clock_runs_a_whole_episode(self):
+        r = ep(twin="fake", clock="realtime", clock_scale=300.0)
+        self.assertTrue(r["trace"])
+        clk = r["eval"]["clock"]
+        self.assertEqual(clk["mode"], "realtime")
+        self.assertGreater(clk["events"], 0)
+        self.assertIsNotNone(clk["lag_p99_s"])
+        self.assertIn(r["eval"]["end_reason"], ("window", "budget", "goals", None, "all_goals"))
+
+    def test_inet_twin_requires_realtime_clock(self):
+        with self.assertRaises(ValueError):
+            ep(twin="inet", clock="sim")
+
     def test_unhealthy_twin_ends_the_episode_as_invalid(self):
         from hdsim.twin import fake as fake_mod
         orig = fake_mod.FakeTwin.health

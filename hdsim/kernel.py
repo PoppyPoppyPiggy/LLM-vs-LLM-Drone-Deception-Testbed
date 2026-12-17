@@ -1,8 +1,17 @@
-"""Discrete-event kernel: simulated seconds, deterministic FIFO tie-break, cancellation."""
+"""Discrete-event kernel: simulated seconds, deterministic FIFO tie-break, cancellation.
+
+Real-time mode (twin cells, spec section 5): an event fires when the wall clock reaches its time (times
+`scale`), each handler runs as its own task so a slow model call does not hold back other events, and inside a
+handler `now` is that handler's event time, exactly as in discrete-event mode; the model's measured time that
+the episode adds to its next schedule has then really elapsed. `lags` records wall - event time at each firing.
+"""
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import heapq
 import random
+import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, List, Optional, Set
 
@@ -16,12 +25,29 @@ class Event:
 
 
 class Kernel:
-    def __init__(self, seed: int):
-        self.now: float = 0.0
+    def __init__(self, seed: int, realtime: bool = False, scale: float = 1.0):
+        self._now: float = 0.0
         self.rng = random.Random(seed)
         self._q: List[Event] = []
         self._seq = 0
         self._dead: Set[int] = set()
+        self.realtime, self.scale = bool(realtime), float(scale)
+        self.lags: List[float] = []
+        self._ctx_now: contextvars.ContextVar = contextvars.ContextVar(f"now{id(self)}", default=None)
+        self._t0: Optional[float] = None
+
+    @property
+    def now(self) -> float:
+        v = self._ctx_now.get()
+        return self._now if v is None else v
+
+    @now.setter
+    def now(self, v: float) -> None:
+        self._now = float(v)
+
+    def wall(self) -> float:
+        """Simulated seconds of wall clock since the real-time run started."""
+        return 0.0 if self._t0 is None else (time.monotonic() - self._t0) * self.scale
 
     def schedule(self, delay: float, kind: str, **payload) -> Event:
         ev = Event(self.now + max(0.0, float(delay)), self._seq, kind, payload)
@@ -46,6 +72,8 @@ class Kernel:
 
     async def run_until(self, t_end: float, handler: Callable[[Event], Awaitable[None]],
                         stop: Callable[[], bool] = lambda: False) -> None:
+        if self.realtime:
+            return await self._run_realtime(t_end, handler, stop)
         while True:
             while self._q and self._q[0].seq in self._dead:
                 heapq.heappop(self._q)
@@ -54,3 +82,50 @@ class Kernel:
                 break
             await handler(self.pop())
         self.now = max(self.now, t_end) if not stop() else self.now
+
+    async def _run_realtime(self, t_end: float, handler: Callable[[Event], Awaitable[None]],
+                            stop: Callable[[], bool]) -> None:
+        if self._t0 is None:
+            self._t0 = time.monotonic() - self._now / self.scale
+        tasks: Set[asyncio.Task] = set()
+        tick = 0.02                                       # wall seconds between looks at the queue
+
+        errors: List[BaseException] = []
+
+        async def run(ev: Event) -> None:
+            self._ctx_now.set(ev.time)
+            try:
+                await handler(ev)
+            except asyncio.CancelledError:
+                raise
+            except BaseException as e:          # a handler's failure ends the run, as in discrete mode
+                errors.append(e)
+
+        try:
+            while not stop():
+                if errors:
+                    raise errors[0]
+                while self._q and self._q[0].seq in self._dead:
+                    heapq.heappop(self._q)
+                nxt = self._q[0] if self._q else None
+                if nxt is not None and nxt.time <= t_end and nxt.time <= self.wall():
+                    ev = heapq.heappop(self._q)
+                    self.lags.append(self.wall() - ev.time)
+                    self._now = max(self._now, ev.time)
+                    t = asyncio.create_task(run(ev))
+                    tasks.add(t)
+                    t.add_done_callback(tasks.discard)
+                    continue
+                if not tasks and (nxt is None or nxt.time > t_end):
+                    break
+                wait = tick if nxt is None else min(tick, max(0.0, (nxt.time - self.wall()) / self.scale))
+                await asyncio.sleep(wait)
+                if errors:
+                    raise errors[0]
+        finally:
+            for t in list(tasks):
+                if not t.done():
+                    t.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+        self._now = max(self._now, t_end) if not stop() else self._now

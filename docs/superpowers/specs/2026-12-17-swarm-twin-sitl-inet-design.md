@@ -143,6 +143,12 @@ Each line is a value the paper states; none is tuned after a run.
 
 - Twin cells run in real time: SITL `--speedup 1`, INET `cRealTimeScheduler`, hdsim paced 1:1 with wall time.
   An LLM's thinking is then real elapsed time on both sides, which is exactly what the attacker would see.
+- How (built @kernel realtime mode): an event fires when the wall clock reaches its time; each handler runs as
+  its own task, so one agent's model call does not hold back another agent's events; inside a handler `now` is
+  that handler's event time, so the episode logic is identical to discrete-event mode (same seed and fake models
+  give the same trace in both clocks, tested). Twin cells use `reasoning_time: wall`, so the model time an agent
+  adds to its next event is the time that really passed, GPU queueing included. `eval.clock` reports how late
+  events fired (lag p50/p99/max); a lag p99 above 1 s marks the episode for review.
 - Lockstep was considered and rejected: SITL lockstep cannot stop the LLM's wall-clock time, so a lockstep clock
   would again need the token-rate model that R2 questioned.
 - GPU contention: one run at a time on the GPU (no parallel smokes), and Ollama's own durations
