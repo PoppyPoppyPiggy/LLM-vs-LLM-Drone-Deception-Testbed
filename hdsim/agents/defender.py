@@ -246,12 +246,17 @@ def drone_state(em) -> Dict[str, Any]:
     """What a honeydrone knows about itself when it writes a reply: its identity, mission, position,
     clock and radio peers as its emulator state holds them (already shaped by the groups it keeps).
     These are values, not a formatted answer to the command."""
-    from hdsim.console import ALT_MM, _to_degE7
+    from hdsim.console import ALT_MM, _PARAMS, _to_degE7
     tr = em.track()
     lat, lon = _to_degE7(*tr["pos"])                    # a ground station reports its position too
     m = em.mission()
-    return {"identity": em.identity(), "mission": {**m, "items_held": em.mission_items()},
+    # values under their wire names (MISSION_COUNT count/current, PARAM_VALUE count, GLOBAL_POSITION_INT
+    # lat/lon/alt/relative_alt/hdg), so the model copies state rather than translating names and units
+    return {"identity": em.identity(),
+            "mission": {**m, "items_held": em.mission_items(), "count": em.mission_items(), "current": m["leg"]},
+            "params": {"count": len(_PARAMS)},
             "position": {"lat_degE7": lat, "lon_degE7": lon, "alt_mm": ALT_MM,
+                         "lat": lat, "lon": lon, "alt": ALT_MM, "relative_alt": ALT_MM, "hdg": int(tr["hdg"] * 100),
                          "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": em.peers(), "flight_ops": em.ops()}

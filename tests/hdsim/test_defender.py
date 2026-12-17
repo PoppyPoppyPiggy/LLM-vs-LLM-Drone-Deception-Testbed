@@ -714,3 +714,32 @@ class PersonaFallbackTest(StoryBreakTest):
         g = next(n for n in w.nodes if n.role == "gcs")
         st = drone_state(_Emitter(g, w, None, InvariantState(), random.Random(1), 100.0))
         self.assertIsNotNone(st["position"]["lat_degE7"])
+
+
+class StateNamesTest(unittest.TestCase):
+    """smoke8: state_mismatch 0.54 with every format check passing. A reply is checked field by field
+    against the genuine reference (count, current, lat, lon, alt, battery_remaining, satellites_visible),
+    but the state the model reads named some of them differently (items_held, leg) or not at all (the
+    parameter count). Every checked field must be in the state under its wire name and value."""
+
+    def test_every_checked_field_is_in_the_state_by_its_wire_name(self):
+        import re as _re
+        from hdsim.agents.defender import drone_state
+        from hdsim.console import _STATE_TOL, _field_values, parse_command, render_response
+        from hdsim.observe import _Emitter
+        sk = load_attack_skills()
+        for seed in range(4):
+            w = build_world(8, 0.35, seed, sk)
+            d = next(n for n in w.nodes if n.theta == "real" and n.role == "follower")
+            em = _Emitter(d, w, None, InvariantState(), random.Random(1), 300.0)
+            st = drone_state(em)
+            for cmd in ("mav REQUEST_DATA_STREAM", "mav MISSION_REQUEST_LIST", "mav PARAM_REQUEST_LIST"):
+                ref = render_response(parse_command(cmd), d, em, w, random.Random(1))
+                for name in _STATE_TOL:
+                    want = _field_values(ref, name)
+                    if want:
+                        sec = {"count": "params" if cmd.endswith("PARAM_REQUEST_LIST") else "mission",
+                               "current": "mission", "battery_remaining": "flight_ops",
+                               "satellites_visible": "flight_ops"}.get(name, "position")
+                        self.assertIn(name, st[sec], f"{cmd}: {name}")
+                        self.assertEqual(str(st[sec][name]), want[0], f"{cmd}: {name}")

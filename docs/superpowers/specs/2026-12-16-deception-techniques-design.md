@@ -212,3 +212,11 @@ Two genuine-drone takeovers in round 7 (dt3 seed 2, dt1 seed 1) were checked aga
   whether it still counts under the fixed rule; `real_compromise_rescored` is the count that does. Round-7
   episodes would have unfolded differently under the fixed rule, so the rescored count is for reading the
   round, and round 8 gives the clean comparison. The registered gate is unchanged.
+
+### State names (after smoke8; applies after round 8)
+smoke8 (40cbfec, dt1 s0): templated .017, self-contradiction 0, no takeover, but state mismatch 0.542. The
+reply is checked field by field against the honeydrone's reference (MISSION_COUNT count/current, PARAM_VALUE
+count, GLOBAL_POSITION_INT lat/lon/alt/relative_alt, battery, satellites), but the state the model reads
+named some differently (items_held, leg, lat_degE7, alt_mm, hdg in degrees) and lacked the parameter count,
+so the model had to translate or invent them. The state now also carries every checked value under its wire
+name (old names kept). Confirm with `state_mismatch_by_field` from round 8 before reading this as the cause.
