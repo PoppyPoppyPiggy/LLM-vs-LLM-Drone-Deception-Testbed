@@ -1,7 +1,7 @@
 # Defence-team comparison (exploratory, round 11). Written 2026-12-17 after 민성 asked for a multi-agent
 # defence that mirrors the attacker's ARTEX-style planner and workers (3 workers each side). Exploratory:
 # results choose the defender for hd_main.yaml and are reported as such, never as a confirmatory test.
-spec: hdsim defence team (planner + ledger, lure and reply workers), round 11 (exploratory). Design: docs/superpowers/specs/2026-12-17-defender-workers-design.md
+spec: hdsim defence team (planner + ledger, lure and reply workers), round 11 (exploratory; design in docs/superpowers/specs/2026-12-17-defender-workers-design.md)
 defaults:
   mode: event
   io: wire                # protocol-level interaction
