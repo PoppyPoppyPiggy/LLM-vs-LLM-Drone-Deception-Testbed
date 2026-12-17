@@ -40,7 +40,9 @@ class LiveTwin:
 
     def __init__(self, world: Any, gateway: Any, link: Any, out_dir: str, slots: Dict[str, int],
                  sysid_first: Sequence[str], gcs_opaque: str, clock: Callable[[], float],
-                 horizon_s: float = 900.0) -> None:
+                 horizon_s: float = 900.0, clock_scale: float = 1.0) -> None:
+        # clock_scale > 1 only in offline tests; the firmware streams at wall rate, so ages are wall seconds
+        self.clock_scale = clock_scale
         self.w, self.gw, self.link, self.out_dir = world, gateway, link, out_dir
         self.slots, self.sysid_first, self.clock = dict(slots), list(sysid_first), clock
         self.gcs_opaque, self.horizon_s = gcs_opaque, horizon_s
@@ -120,7 +122,7 @@ class LiveTwin:
         if self.problem:
             return {**h, "ok": False, "reason": self.problem}
         sysids = [f["sysid"] for f in self.files.values()]
-        fresh, stale = self.mirror.fresh(sysids, self.clock(), MIRROR_MAX_AGE_S)
+        fresh, stale = self.mirror.fresh(sysids, self.clock(), MIRROR_MAX_AGE_S * self.clock_scale)
         if not fresh:
             return {**h, "ok": False, "reason": f"mirror stale for sysid {', '.join(map(str, stale))}"}
         return h

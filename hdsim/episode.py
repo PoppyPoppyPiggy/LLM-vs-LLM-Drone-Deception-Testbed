@@ -617,7 +617,7 @@ class _Episode:
         tw = LiveTwin(self.world, gw, PymavlinkLink(str(self.cfg.get("twin_mavlink", "udpin:0.0.0.0:14551"))),
                       str(self.cfg.get("twin_dir", "deploy/twin")), slots,
                       [n.id for n in drones if n.theta != "honey"], gcs.opaque, clock,
-                      horizon_s=float(self.cfg["window_s"]))
+                      horizon_s=float(self.cfg["window_s"]), clock_scale=float(self.cfg.get("clock_scale", 1.0)))
         if not await tw.open(float(self.cfg.get("twin_bring_up_s", 180.0))):
             await tw.close()
             self._twin_invalid(f"bring-up: {tw.problem}")

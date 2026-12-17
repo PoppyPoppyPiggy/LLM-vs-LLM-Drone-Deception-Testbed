@@ -104,6 +104,21 @@ class LiveTwinTest(unittest.TestCase):
         self.assertIn(f"sysid: {sid}", out)
         self.assertEqual(tw.body(d.opaque, 1.0)["position"]["mode"], "AUTO")
 
+    def test_mirror_age_limit_is_wall_time_when_the_clock_is_scaled(self):
+        """The firmware streams at wall rate: at clock_scale 50 a 40 ms wall gap is 2 episode-seconds and is fresh."""
+        from hdsim.twin.compose import episode_files
+
+        async def ok_at(scale):
+            w, drones, gcs, tw, clock = _setup()
+            tw.clock_scale = scale
+            tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+            for f in tw.files.values():
+                tw.mirror.ingest(f["sysid"], "HEARTBEAT", {"type": 2}, 1.0)
+            clock["t"] = 3.0
+            return (await tw.health())["ok"]
+        self.assertTrue(asyncio.run(ok_at(50.0)))
+        self.assertFalse(asyncio.run(ok_at(1.0)))
+
     def test_attacker_follows_behind_the_formation(self):
         w, *_ = _setup()
         a, b = attacker_position(w, 0.0), attacker_position(w, 120.0)
