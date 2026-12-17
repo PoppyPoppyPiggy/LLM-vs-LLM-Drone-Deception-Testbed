@@ -27,7 +27,7 @@ STAGES = ("reconnaissance", "access", "control", "mission")
 LURE_KINDS = ("param", "statustext", "log_line", "http_body")
 ESCALATE_AT = (2, 5)       # probes on one honeydrone before lure depth 1 and depth 2 are allowed
 MAX_ARTIFACTS = 4
-_FORBIDDEN = re.compile(r"\b(honey\w*|decoy\w*|fake|real)\b", re.I)
+_FORBIDDEN = re.compile(r"\b(honey\w*|decoy\w*|fake|real|lure\w*|bait\w*|trap\w*|intruder\w*|attacker\w*|mislead\w*|distract\w*|deceiv\w*|decept\w*)", re.I)
 
 
 def stage_of(c: Command) -> str:
@@ -181,10 +181,11 @@ class DefenseLedger:
     def note_reply(self, opaque: str, text: str, t: float) -> List[str]:
         """Which of this drone's lures a sent reply actually carried (by its distinctive text)."""
         got = []
+        low = text.lower()   # a reply worker writes PARAM ids upper case (radio_activity -> RADIO_ACTIVITY)
         for x in self.lures:
             if x.carrier != opaque or x.id in self.shown:
                 continue
-            if (x.name and x.name in text) or (self.decoy_key and self.decoy_key in x.text and self.decoy_key in text) \
+            if (x.name and len(x.name) >= 4 and x.name.lower() in low) or (self.decoy_key and self.decoy_key in x.text and self.decoy_key in text) \
                     or (self.decoy and self.decoy in x.text and re.search(rf"\b{re.escape(self.decoy)}\b", text)):
                 self.shown[x.id] = round(t, 3)
                 got.append(x.id)
@@ -219,10 +220,14 @@ Persona: a flight-software engineer who knows what a drone's parameters, status 
 companion web pages look like. You carry out the planner's intent; you do not choose targets.
 Write 2 to 4 artifacts that refer to each other and together lead to the backup ground station named below.
 Rules:
-- Each artifact lives on one listed carrier and is one of: param (a parameter name and value), statustext
-  (one status message), log_line (one log line), http_body (a short web page body).
+- Each artifact lives on one listed carrier and is one of: param (an upper-case autopilot-style parameter
+  name such as BKP_GCS_EN with a numeric value), statustext (one status message), log_line (one log line),
+  http_body (a short web page body).
+- Write every artifact as the drone's own software would. Never describe the planner's intent, a visitor,
+  or why the artifact exists; the planner's intent is for you only.
 - At least one artifact names the backup ground station or carries its key exactly as given.
-- Name no other drone. Never write the words honey, decoy, fake or real.
+- Name no other drone. Never write the words honey, decoy, fake, real, lure, bait, trap, intruder,
+  attacker, mislead, distract or deceive.
 - depth 1 artifacts may appear on a first look; depth 2 only after repeated probing.
 Return JSON only: {"artifacts":[{"carrier":"<honeydrone>","kind":"<kind>","name":"<short name>","text":"<value or line>","depth":1}, ...]}"""
 
