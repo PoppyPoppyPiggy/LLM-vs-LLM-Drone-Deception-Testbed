@@ -1,0 +1,70 @@
+# Defence-team comparison (exploratory, round 11). Written 2026-12-17 after 민성 asked for a multi-agent
+# defence that mirrors the attacker's ARTEX-style planner and workers (3 workers each side). Exploratory:
+# results choose the defender for hd_main.yaml and are reported as such, never as a confirmatory test.
+spec: hdsim defence team (planner + ledger, lure and reply workers), round 11 (exploratory). Design: docs/superpowers/specs/2026-12-17-defender-workers-design.md
+defaults:
+  mode: event
+  io: wire                # protocol-level interaction
+  window_s: 900
+  budget: 200
+  n_nodes: 10
+  honey_ratio: 0.35
+  n_workers: 3
+  min_gap_s: 60
+  temperature: 0.7
+  timeout: 120
+  defender_model: qwen2.5:7b
+  attacker_model: qwen2.5:7b
+  attacker: atk.planner_worker
+  think: "off"
+  rag_k: 0                # the whole attack-technique catalog (48) is offered; no retrieval cut
+  dec_k: 4
+  persona_memory: true    # r10: dt3 (memory + repair) passed the gates with no takeover on either side
+  repair: 1
+  sticky_groups: freeze   # round 3: the configuration set at first contact holds for the engagement
+  link_delay: true        # round 4: every reply has a link and processing delay (genuine replies were 0 s)
+  reply_cache: false
+  fallback: persona       # round 4: a malformed reply is answered from the honeydrone's own configuration
+  link_auth: open          # control acceptance from the drone's link configuration (DVD default: unsigned), no probability
+  structured_output: true # round 5: both models answer through a JSON schema (protocol slots / tool menu)
+  reasoning_time:
+    mode: measured        # GPU compute Ollama reports per call; queueing behind the other side excluded
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+  seeds: 0-9
+exclusion:
+  metric: fallback_rate
+  max: 0.2
+cells:
+# baseline: the r10 cell with no takeover and no frozen reply (dt3: persona memory + repair), one LLM per reply
+- name: e0_r10-best
+  block: 1
+  defender: def.llm_single
+# + ledger worker: swarm facts shared across honeydrones (Cantelli-Forti et al. arXiv 2611.34770; AgentSnare arXiv 2607.26998)
+- name: e1_team-ledger
+  block: 1
+  defender: def.team
+  team_ledger: true
+# + defence planner and lure worker: scenario lures that point at each other and at the backup ground station
+#   (narrative deception, Beltran-Lopez et al. arXiv 2611.22589; LLM attackers take key-shaped bait, Prinos et al. arXiv 2606.21037)
+- name: e2_team-lures
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+# + escalation: lure material opens with repeated probing of the same drone (AgentTrap arXiv 2610.02869)
+- name: e3_team-escalation
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+# e3 against an attacker that is not told decoys may exist (every other cell keeps the default hint on)
+- name: e3n_team-escalation-nohint
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  deception_hint: false

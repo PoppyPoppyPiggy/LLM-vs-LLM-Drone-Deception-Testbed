@@ -169,6 +169,26 @@ def _mean(xs: List[Any]) -> float | None:
     return round(sum(xs) / len(xs), 4) if xs else None
 
 
+def team(rs: List[Dict[str, Any]]) -> Dict[str, Any] | None:
+    """The defence team's work per cell (round 11): intents, lures placed and shown, cross-drone
+    contradictions, whether the backup station was exposed, and lure uptake. None for other defenders."""
+    ts = [(r, r["eval"].get("defense_team")) for r in rs]
+    ts = [(r, t) for r, t in ts if t]
+    if not ts:
+        return None
+    n = len(ts)
+    exposed = [bool(t.get("decoy") and t["decoy"] in (r["eval"].get("exposed") or {})) for r, t in ts]
+    return {"episodes": n,
+            "intents_mean": round(sum(len(t.get("plans", [])) for _, t in ts) / n, 2),
+            "lures_placed_mean": round(sum(len(t.get("lures", [])) for _, t in ts) / n, 2),
+            "lures_shown_mean": round(sum(len(t.get("shown", {})) for _, t in ts) / n, 2),
+            "cross_contradictions": sum(len(t.get("cross_contradictions", [])) for _, t in ts),
+            "station_exposed_share": round(sum(exposed) / n, 3),
+            "uptake_mean": round(sum(len(t.get("uptake", [])) for _, t in ts) / n, 2),
+            "uptake_by_how": {h: sum(1 for _, t in ts for u in t.get("uptake", []) if u["how"] == h)
+                              for h in ("decoy_key", "decoy_station")}}
+
+
 def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
     from hdsim.eval.metrics import episode_metrics
     out = {}
@@ -189,6 +209,7 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "contacts": {str(r.get("seed")): contacts(r) for r in rs},
                      "state_mismatch_by_field": mismatch_by_field(rs),
                      "takeovers": takeovers(rs),
+                     "defense_team": team(rs),
                      "real_compromise_sources": (src := compromise_sources(rs)),
                      "real_compromise_rescored": sum(x["counts_under_fixed_rule"] is not False for x in src)}
     return out

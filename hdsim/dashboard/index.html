@@ -202,8 +202,10 @@ table.belief code{font:12px/1.4 'Geist Mono',ui-monospace,monospace;color:var(--
   </section>
   <section class="side-def">
     <h2>Defender</h2>
-    <h3>Swarm planner</h3>
+    <h3>Planner</h3>
     <div id="dplan"></div>
+    <h3>Team workers</h3>
+    <div id="dteam"></div>
     <h3>Honeydrone workers</h3>
     <div id="dworkers"></div>
   </section>
@@ -320,7 +322,7 @@ function pick() {
 
 function state(t) {
   const w = world(), es = ev.filter(e => e.t <= t);
-  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}, assess: {}};
+  const S = {w, es, inflight: new Map(), bars: [], judge: {}, comp: new Set(), goals: new Map(), defs: [], plans: [], dplans: [], intents: new Map(), tlures: [], tshown: new Map(), treply: {}, producer: {}, factById: {}, judgeHist: {}, lastDef: {}, exposed: new Map(), role: {}, assess: {}};
   for (const e of es) {
     if (e.kind === 'plan') { S.plans.push(e); for (const [id, goal, skill, target, reason, basis] of e.intents) S.intents.set(id, {id, goal, skill, target, reason, basis: basis || [], t: e.t, status: 'planned'}); }
     if (e.kind === 'start') { S.inflight.set(e.worker, e); const it = S.intents.get(e.intent); if (it) { it.status = 'running'; it.skill = e.skill; it.target = e.target; it.worker = e.worker; it.started = e.t; } }
@@ -334,6 +336,8 @@ function state(t) {
     if (e.kind === 'goal') { const g = S.goals.get(e.goal) || {id: e.goal}; if (e.change === 'added') Object.assign(g, {kind: e.goal_kind, card: e.card, parent: e.parent, roles: e.roles || []}); if (e.change === 'reached') Object.assign(g, {reached: e.t, on: e.on, by: e.by, as: e.as}); S.goals.set(e.goal, g); }
     if (e.kind === 'defense') { S.defs.push(e); S.lastDef[e.node + '|' + e.attack] = e; }
     if (e.kind === 'defense_plan') S.dplans.push(e);
+    if (e.kind === 'defense_lure') S.tlures.push(e);
+    if (e.kind === 'defense_reply') { S.treply[e.node] = e; (e.lures_shown || []).forEach(id => S.tshown.has(id) || S.tshown.set(id, e.t)); }
     if (e.kind === 'expose') S.exposed.set(e.node, e);
     if (e.kind === 'finding') S.role[e.target] = e.role;
     if (e.kind === 'assessment') { (S.assess[e.target] = S.assess[e.target] || []).push(e); const v = {genuine: 0, imitation: 1}[e.verdict]; if (v != null) { S.judge[e.target] = v; (S.judgeHist[e.target] = S.judgeHist[e.target] || []).push([e.t, v]); } }   // the stated verdict is the belief
@@ -596,7 +600,19 @@ function drawSides(S, t) {
   $('aworkers').innerHTML = rows.join('');
   // defender: the swarm planner sets one shared focus; one worker per honeydrone answers each probe
   const dp = S.dplans[S.dplans.length - 1];
-  $('dplan').innerHTML = dp ? `<p>Shared focus: <b>${esc(dp.focus || 'none')}</b>${INV_DOES[dp.focus] ? ` <span class="quiet">(${esc(INV_DOES[dp.focus])})</span>` : ''}</p><p class="quiet">set at ${fmt(dp.t, 0)} s${dp.note ? ': ' + esc(dp.note) : ''}</p>` +
+  const team = S.dplans.some(d => d.intent) || S.tlures.length || Object.keys(S.treply).length;
+  if (team) {   // defence team: one planner intent at a time, carried by the honeydrones it names
+    const ip = S.dplans.filter(d => d.intent);
+    $('dplan').innerHTML = ip.length ? `<p>Intent <b>${esc(ip[ip.length - 1].intent)}</b>: ${esc(ip[ip.length - 1].note || '')}</p><p class="quiet">woken by ${esc(ip[ip.length - 1].why || '')} at ${fmt(ip[ip.length - 1].t, 0)} s, carriers ${esc((ip[ip.length - 1].carriers || []).join(', '))}, stage ${esc(ip[ip.length - 1].focus || '')}</p>` +
+      `<div class="chips">${ip.slice(-6).map(d => `<span>${fmt(d.t, 0)} s ${esc(d.intent)} ${esc(d.focus || '')}</span>`).join('')}</div>` :
+      '<p class="quiet">No intent yet: the planner wakes when a honeydrone sees a new attack stage or surface.</p>';
+    const ledgerRows = Object.values(S.treply).sort((a, b) => a.node < b.node ? -1 : 1).map(r => `<span title="probes seen by this honeydrone">${esc(r.node)} depth ${r.depth}, ${r.probes} probes</span>`).join('');
+    const lures = S.tlures.slice(-8).map(l => `<li>${esc(l.lure)} on ${esc(l.node)}, ${esc(l.lure_kind)} <code>${esc(clip(l.name + ': ' + l.text, 70))}</code> depth ${l.depth} <span class="quiet">(${esc(l.intent)}${S.tshown.has(l.lure) ? ', shown at ' + fmt(S.tshown.get(l.lure), 0) + ' s' : ', not shown yet'})</span></li>`).join('');
+    $('dteam').innerHTML = `<div class="row"><b>Ledger</b><div><small>what the team has said and placed; no model call</small><div class="chips">${ledgerRows || '<span>no honeydrone contact yet</span>'}</div></div></div>` +
+      `<div class="row"><b>Lures</b><div><small>${S.tlures.length} placed, ${S.tshown.size} shown in a reply</small><ul class="links" style="margin:4px 0 0">${lures}</ul></div></div>` +
+      `<div class="row"><b>Replies</b><div><small>one reply worker per honeydrone, below; lure material opens with the attacker's probes</small></div></div>`;
+  } else $('dteam').innerHTML = '<p class="quiet">This defender has no team workers.</p>';
+  if (!team) $('dplan').innerHTML = dp ? `<p>Shared focus: <b>${esc(dp.focus || 'none')}</b>${INV_DOES[dp.focus] ? ` <span class="quiet">(${esc(INV_DOES[dp.focus])})</span>` : ''}</p><p class="quiet">set at ${fmt(dp.t, 0)} s${dp.note ? ': ' + esc(dp.note) : ''}</p>` +
     `<div class="chips">${S.dplans.slice(-6).map(d => `<span>${fmt(d.t, 0)} s ${esc(d.focus || 'none')}</span>`).join('')}</div>` :
     `<p class="quiet">${S.defs.length ? 'This defender has no swarm planner; each honeydrone answers on its own.' : 'No swarm plan yet.'}</p>`;
   const honey = w ? w.nodes.filter(x => x.theta === 'honey' && (isAir(x) || truth || S.exposed.has(x.id))) : [];   // the hidden decoy station only once exposed

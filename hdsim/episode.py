@@ -120,6 +120,10 @@ class _Episode:
             defender.repair = int(self.cfg.get("repair", 0))
             defender.reply_cache = bool(self.cfg.get("reply_cache", False))
             defender.fallback = str(self.cfg.get("fallback", "persona"))
+        if hasattr(defender, "team_ledger"):       # the defence team's workers (2026-12-17 design)
+            defender.team_ledger = bool(self.cfg.get("team_ledger", True))
+            defender.team_lures = bool(self.cfg.get("team_lures", False))
+            defender.team_escalation = bool(self.cfg.get("team_escalation", False))
         for agent in (attacker, defender):         # schema-constrained output for both sides (a common condition)
             agent.structured = bool(self.cfg.get("structured_output", False))
         if hasattr(defender, "attach"):
@@ -319,6 +323,8 @@ class _Episode:
             if self.cfg.get("link_delay", True):   # every reply crosses the link; a model's time comes on top
                 lat += em.link_delay_s()
             total_lat += lat
+            if node.theta == "honey" and getattr(self.dfn, "team_lures", False):
+                self._expose_named(text, node.opaque)   # a honeydrone reply that names the backup ground station
             if marks_injection(c, text):          # an accepted command changes what this drone reports next
                 self.inv[node.id].injected = True
             if marks_session(c, text):            # a granted companion login: this drone's shell answers from now on
@@ -377,6 +383,21 @@ class _Episode:
                 if a.opaque not in self.bb.targets:
                     self.bb.targets.append(a.opaque)
                 live.emit("expose", node=a.opaque, by=by, skill=skill_id)
+
+    def _expose_named(self, text: str, by: str) -> None:
+        """A hidden asset that a reply names (as a whole word) becomes one of the attacker's targets: the
+        attacker read it on the wire. Used for the defence team's lures, which name the backup ground
+        station or carry its key."""
+        import re
+        for a in self.world.assets:
+            if a.opaque in self.exposed:
+                continue
+            key = getattr(getattr(self.dfn, "book", None), "decoy_key", "")
+            if re.search(rf"\b{re.escape(a.opaque)}\b", text or "") or (key and key in (text or "")):
+                self.exposed[a.opaque] = {"t": round(self.k.now, 3), "by": by, "skill": "team_lure"}
+                if a.opaque not in self.bb.targets:
+                    self.bb.targets.append(a.opaque)
+                live.emit("expose", node=a.opaque, by=by, skill="team_lure")
 
     def _goals(self) -> None:
         if hasattr(self.atk, "update_goals"):
@@ -590,6 +611,21 @@ class _Episode:
                             "response": text})
         return out
 
+    def _team_eval(self) -> Dict[str, Any]:
+        """The defence team's record plus lure uptake, computed here from the attacker's commands to every
+        drone (evaluation only: the team never sees commands to genuine drones or the decoy station)."""
+        if not hasattr(self.dfn, "team_record"):
+            return {}
+        rec = self.dfn.team_record()
+        key, decoy = rec.get("decoy_key", ""), rec.get("decoy", "")
+        uptake = []
+        for o, hist in self._wire_hist.items():
+            for h in hist:
+                if (key and key in h["command"]) or o == decoy:
+                    uptake.append({"t": h["t"], "node": o, "command": h["command"],
+                                   "how": "decoy_key" if key and key in h["command"] else "decoy_station"})
+        return {**rec, "uptake": uptake}
+
     def result(self) -> Dict[str, Any]:
         theta = {n.opaque: n.theta for n in self.world.nodes}
         return {
@@ -636,6 +672,7 @@ class _Episode:
                 "evidence": {t: list(oddness(features(self.bb.graph, t))) for t in self.bb.targets},
                 "attacker_stats": dict(getattr(self.atk, "stats", {})),
                 "defender_stats": dict(getattr(self.dfn, "stats", {})),
+                "defense_team": self._team_eval(),
             },
             "calls": llm_client.get_calls(),
             "config_sha256": self.cfg.get("config_sha256", ""),

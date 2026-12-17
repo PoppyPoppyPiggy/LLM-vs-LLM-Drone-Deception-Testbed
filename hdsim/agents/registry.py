@@ -30,6 +30,7 @@ REGISTRY: Dict[str, Callable[..., object]] = {
     "def.llm_single": _lazy("defender", "LLMSingle"),
     "def.llm_self_review": _lazy("defender", "LLMSelfReview"),
     "def.swarm_pw": _lazy("defender", "SwarmPlannerWorker"),
+    "def.team": _lazy("defender", "DefenseTeam"),
 }
 REGISTRY.update({f"def.fixed:S{i}": _lazy("defender", "Fixed", skill_id=f"S{i}") for i in range(1, 15)})
 

@@ -54,6 +54,19 @@ class FakeLLM:
         if "deception persona of ONE drone" in system:
             m = re.search(r"genuine reference response[^\n]*\n(.+)$", user, re.S)
             return {"response": m.group(1).strip() if m else "HEARTBEAT {sysid: 1}", "note": "n"}
+        if "DEFENCE PLANNER" in system:
+            m = re.search(r"^honeydrones: (\{.*\})$", user, re.M)
+            honey = sorted(json.loads(m.group(1))) if m else []
+            return {"intent": "point the intruder at the backup ground station", "stage": "reconnaissance",
+                    "carriers": honey[:2], "note": "n"}
+        if "LURE WORKER" in system:
+            carriers = sorted(json.loads(re.search(r"^carriers and their claimed roles: (\{.*\})$", user, re.M).group(1)))
+            gs = re.search(r"^backup ground station: (\S+)$", user, re.M).group(1)
+            key = re.search(r"^its network key: (\S+)$", user, re.M).group(1)
+            return {"artifacts": [{"carrier": carriers[0], "kind": "param", "name": "GCS_BACKUP_ID",
+                                   "text": gs, "depth": 1},
+                                  {"carrier": carriers[-1], "kind": "log_line", "name": "link.log",
+                                   "text": f"backup link key {key}", "depth": 2}]}
         if "deception PLANNER" in system:
             return {"focus": r.choice(["physics", "timing", "cross_node"]), "note": "n"}
         if "deception persona" in system or "Review" in system:

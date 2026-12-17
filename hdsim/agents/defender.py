@@ -336,6 +336,19 @@ class _LLMDefender(DefenderBase):
                                                                                self.offered(skill, now))))
         return self._done(node, skill, now, *res) if res else self._fallback(node, skill, now)
 
+    def _known(self, node) -> Dict[str, str]:
+        """Values a reply must stay with (the persona-memory ledger; the defence team adds swarm facts)."""
+        return self._ledger.setdefault(node.opaque, {})
+
+    def _context(self, node, command, em) -> str:
+        """Extra prompt lines for the reply (none here; the defence team adds ledger facts and lures)."""
+        return ""
+
+    def _commit(self, node, sent: Mapping[str, str], t: float) -> None:
+        ledger = self._ledger.setdefault(node.opaque, {})
+        for k, v in sent.items():
+            ledger.setdefault(k, v)
+
     persona_memory = False      # cfg persona_memory: keep the identity values already sent (HoneyGPT-style state)
     repair = 0                  # cfg repair: rejected replies go back to the model this many times
     reply_cache = False         # cfg reply_cache: a repeated static query gets the earlier reply (Galah-style)
@@ -371,10 +384,11 @@ class _LLMDefender(DefenderBase):
             sys, user = prompts.defender_console_state(command.raw, story, sorted(defense.maintained),
                                                        drone_state(em))
         user += f"\nreply message the protocol expects: {expect}"
-        ledger = self._ledger.setdefault(node.opaque, {}) if hasattr(self, "_ledger") else {}
+        ledger = self._known(node)
         if self.persona_memory and ledger:
             user += ("\nvalues you already sent to this analyst (stay with them): "
                      + ", ".join(f"{k}: {v}" for k, v in sorted(ledger.items())))
+        user += self._context(node, command, em)
         n0 = len(llm_client._CALLS)
         t0 = _time.perf_counter()
         tries, repaired = 0, False
@@ -450,9 +464,7 @@ class _LLMDefender(DefenderBase):
         live.emit("reply", node=node.opaque, command=command.raw, malformed=malformed, story_break=broke,
                   state_mismatch=bool(mism), self_contradiction=contra, repairs=tries, repaired=repaired,
                   copy=round(copy, 3), latency_s=round(latency, 3), mode=self.console_prompt)
-        if hasattr(self, "_ledger"):
-            for k, v in sent.items():
-                ledger.setdefault(k, v)
+        self._commit(node, sent, em.t)
         if self.reply_cache and command.verb in CACHEABLE:
             cache[key] = text
         return text, latency
@@ -541,3 +553,108 @@ class SwarmPlannerWorker(_LLMDefender):
             self.last_wake = now
             await self._plan(now, self.recent)
         return await self._worker(node, skill, now)
+
+
+class DefenseTeam(LLMSingle):
+    """D8: the defence team (hdsim/agents/defense_team.py), the mirror of the attacker's planner and
+    workers: a defence planner and three workers (ledger, lure, reply). Factors, set per cell:
+      team_ledger      the ledger worker shares swarm facts across honeydrones (cfg team_ledger)
+      team_lures       the defence planner and the lure worker place scenario lures (cfg team_lures)
+      team_escalation  lure material opens with the attacker's probes on that drone (cfg team_escalation)
+    Every defence model call (planner and lure worker included) is waited for by the attacker."""
+    name = "D8"
+    coordination = "dynamic"
+    team_ledger = True
+    team_lures = False
+    team_escalation = False
+
+    def __init__(self, llm: Any, model: str, min_gap_s: float = 60.0, **kw: Any) -> None:
+        kw.pop("honey", None)
+        super().__init__(llm, model, **kw)
+        self.min_gap_s = float(min_gap_s)
+        from hdsim.agents.defense_team import DefenseLedger
+        self.book = DefenseLedger()
+        self.last_plan: Optional[float] = None
+        self.plans_log: List[Dict[str, Any]] = []
+
+    def attach(self, honey, swarm_public=None, used_slots=(), n_slots=0) -> None:
+        honey = list(honey)
+        super().attach(honey, swarm_public, used_slots=used_slots, n_slots=n_slots)
+        from hdsim.agents.defense_team import DefenseLedger
+        self.book = DefenseLedger({n.opaque: self.stories[n.opaque].role for n in honey})
+        self.last_plan, self.plans_log = None, []
+
+    def _decoy(self, world) -> None:
+        """The team's own isolated backup ground station and one key it issued (deployed by this defence)."""
+        if self.book.decoy or not getattr(world, "assets", None):
+            return
+        a = world.assets[0]
+        self.book.decoy = a.opaque
+        self.book.decoy_key = world.ledger.issue("wifi_psk", a.id)
+
+    def _known(self, node) -> Dict[str, str]:
+        if not self.team_ledger:
+            return super()._known(node)
+        return self.book.known(node.opaque)
+
+    def _context(self, node, command, em) -> str:
+        from hdsim.agents.defense_team import reply_context
+        if not self.team_ledger:
+            return ""
+        return reply_context(self.book, node.opaque, self.team_lures, self.team_escalation)
+
+    def _commit(self, node, sent, t) -> None:
+        super()._commit(node, sent, t)
+        if self.team_ledger:
+            crossed = self.book.commit(node.opaque, sent, t)
+            self.stats["team_cross_contradiction"] += int(bool(crossed))
+
+    async def _plan_and_lure(self, node, why: str, now: float) -> None:
+        from hdsim.agents import defense_team as dt
+        sys, user = dt.planner_prompt(self.book.summary(), self.book.lures, self.book.decoy, why)
+        r = await self._call("planner", sys, user, dt.planner_schema(sorted(self.book.honey)))
+        self.stats["team_plans"] += 1
+        carriers = [c for c in (r.get("carriers") or []) if c in self.book.honey][:3] if not r.get("_fallback") else []
+        intent = str(r.get("intent", "")).strip()[:200]
+        if not intent or not carriers:
+            self.stats["team_plan_empty"] += 1
+            return
+        iid = f"DI{len(self.plans_log) + 1}"
+        self.plans_log.append({"id": iid, "t": round(now, 3), "why": why, "intent": intent,
+                               "stage": r.get("stage"), "carriers": carriers})
+        self.book.lineage.append({"kind": "intent", "t": round(now, 3), "intent": iid, "why": why,
+                                  "carriers": carriers})
+        live.emit("defense_plan", focus=r.get("stage"), note=intent[:200], intent=iid, carriers=carriers, why=why)
+        sys, user = dt.lure_prompt(intent, {c: self.book.honey[c] for c in carriers}, self.book.decoy,
+                                   self.book.decoy_key)
+        r = await self._call("lure", sys, user, dt.lure_schema(carriers))
+        placed, why_not = self.book.add_lures(r.get("artifacts") or [] if not r.get("_fallback") else [], iid, now)
+        self.stats["team_lures_placed"] += len(placed)
+        self.stats["team_lures_rejected"] += len(why_not)
+        for w in why_not:
+            self.stats[f"team_lure_rejected_{w}"] += 1
+        for x in placed:
+            live.emit("defense_lure", lure=x.id, node=x.carrier, lure_kind=x.kind, name=x.name, text=x.text,
+                      depth=x.depth, intent=iid)
+
+    async def write_response(self, node, command, defense, em, world, rng):
+        from hdsim import timing
+        self._decoy(world)
+        why = self.book.observe(node.opaque, command, em.t)
+        extra = 0.0
+        if self.team_lures and why and self.book.decoy and (
+                self.last_plan is None or em.t - self.last_plan >= self.min_gap_s):
+            self.last_plan = em.t
+            n0 = len(llm_client._CALLS)
+            await self._plan_and_lure(node, why, em.t)
+            extra = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
+            self.stats["team_planner_ms"] += int(1000 * extra)
+        text, lat = await super().write_response(node, command, defense, em, world, rng)
+        shown = self.book.note_reply(node.opaque, text, em.t)
+        self.stats["team_lures_shown"] += len(shown)
+        live.emit("defense_reply", node=node.opaque, depth=self.book.depth(node.opaque),
+                  probes=self.book.probes(node.opaque), lures_shown=shown)
+        return text, lat + extra
+
+    def team_record(self) -> Dict[str, Any]:
+        return {**self.book.to_dict(), "plans": list(self.plans_log)}

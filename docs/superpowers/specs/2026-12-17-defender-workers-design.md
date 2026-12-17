@@ -1,79 +1,93 @@
-# Defender planner and technique workers (design, 2026-12-17)
+# Defence team: one planner and three workers (design, 2026-12-17)
 
-Status: direction chosen 12/17 (민성: multi-agent defence mirroring ARTEX, per drone and per swarm).
-Full version with attack-surface tables and per-drone mapping: https://claude.ai/artifact/3MrgVQz8dN3o6TPAmEpzV3
-Added since the first draft: an observer worker (commands a honeydrone received -> defence facts),
-a hardening worker on genuine drones (signed link, revoke a decoy key once it is used; Optional Traps
-arXiv 2611.19295), a defence lineage (attacker fact -> defence intent -> lure -> attacker uptake), and cell
-e4 = e3 + hardening with link_auth signed.
+Status: built (round 11). 민성 asked on 12/17 for a multi-agent defence that mirrors the attacker's
+ARTEX-style planner and workers, with three defence workers as the attacker has three, each with a clear
+persona and rules, and for the observatory to show the team at work. Code: `hdsim/agents/defense_team.py`
+(ledger, prompts, schemas) and `DefenseTeam` (`def.team`) in `hdsim/agents/defender.py`.
+Spec: `experiments/hd_defense_team.yaml`. Overview with attack-surface tables:
+https://claude.ai/artifact/3MrgVQz8dN3o6TPAmEpzV3. Literature behind each method:
+https://claude.ai/artifact/DbbiYd1H3Hwxcun9DNHLtf
 
-민성 asked (12/17) to build the recent defender-LLM methods "as workers, one each".
-A decision card asks whether that means (a) technique workers that cooperate on every reply
-(recommended), (b) one technique per honeydrone with a mixed allocation, or (c) both.
-This file describes (a); (b) is `2026-12-17-deception-allocation-design.md`, and (c) puts (b)'s
-mixed allocation over the worker combinations below.
+## Mirror of the attacker
 
-## Why
+| Attacker (ARTEX style) | Defence team |
+| --- | --- |
+| goals fixed at the start | keep effort on honeydrones, lead the intruder to the isolated backup ground station, zero real compromise (fixed, no call) |
+| planner: the only intent maker, wakes on new facts | defence planner: the only intent maker, wakes when a honeydrone sees a new attack stage or surface (minimum gap `min_gap_s`) |
+| three workers | ledger worker, lure worker, reply worker |
+| asset graph | the team's ledger: swarm facts, values each honeydrone sent, lures |
+| exploration graph (lineage) | team lineage: activity -> intent -> lure -> lure shown (trace `eval.defense_team.lineage`) |
+| skills | lure kinds and the deception cards (S1-S14) the reply worker already uses |
 
-Rounds 7 to 10 made a single reply good: schema-bound messages, pinned identity and outcome fields,
-persona memory, repair, a reply cache. Recent work improves the defender beyond one reply
-(see the doc "Improving the honeydrone defender LLM", https://claude.ai/artifact/DbbiYd1H3Hwxcun9DNHLtf):
+## Personas and rules
 
-- state kept outside the model, the model only renders it (AgentSnare arXiv 2607.26998; Cantelli-Forti et al. arXiv 2611.34770);
-- lures bundled as one scenario whose artifacts refer to each other (Beltrán-López et al. arXiv 2611.22589);
-- feedback that deepens only when the attacker keeps probing (AgentTrap arXiv 2610.02869);
-- credential and key shaped lures, which LLM attackers take far more often than people (Prinos et al. arXiv 2606.21037).
+**Defence planner** (LLM, one for the swarm). Persona: the swarm operator's deception lead.
+- Reads: each honeydrone's claimed role, probes, current stage, surfaces seen, lures it carries; the
+  lures already placed; the backup ground station's name; why it was woken.
+- Writes: one intent sentence, the stage, at most three carriers (schema: carriers from the honeydrone list).
+- Must not: see traffic to any other drone; repeat an intent already placed on the same carriers.
+- Does not write replies or lures.
 
-The attacker side is already planner, worker, operator and analyst. The defender side becomes the same
-shape, so each method is one worker that can be switched on or off per cell.
+**Ledger worker** (code, one for the swarm, no model call).
+- Records every command a honeydrone received (surface, verb, stage); wakes the planner on a new stage or surface.
+- Keeps every identity value each honeydrone sent, and swarm facts all members state alike (clock base,
+  mission id, firmware). A honeydrone that states a swarm fact differently from another is counted as a
+  cross-drone contradiction (`team_cross_contradiction`), never hidden.
+- Validates lures: known carrier and kind, at most 160 characters, no give-away word, no drone named but
+  the carriers and the backup station, no duplicate, and at least one artifact of the intent leads to the
+  backup station (its name or its key). Rejections are counted by reason (`team_lure_rejected_<why>`).
+- Sets each honeydrone's lure depth from its probes: 0 below 2, 1 below 5, else 2 (`ESCALATE_AT`).
 
-## Roles
+**Lure worker** (LLM, one for the swarm). Persona: a flight-software engineer.
+- Reads: the planner's intent, the carriers and their roles, the backup station's name and one key that
+  station issued (the team's own asset).
+- Writes: 2 to 4 artifacts (param, statustext, log_line, http_body) with a depth of 1 or 2.
+- Must not: name other drones, use the words honey, decoy, fake or real, choose targets.
 
-| Role | Model | When it runs | Reads | Writes |
-| --- | --- | --- | --- | --- |
-| Ledger worker | none (code) | before and after every honeydrone reply | swarm facts, each honeydrone's sent values | committed facts, one store for the whole swarm |
-| Defense planner | LLM | event-driven, minimum gap (as `SwarmPlannerWorker._plan`): when the attacker's observed stage changes | stage of each honeydrone's exchanges, ledger, deception skill cards (S1 to S14, MITRE Engage based) | one scenario: 2 to 4 artifacts and which honeydrone carries each |
-| Escalation worker | none (code) | per reply | probes by this attacker on this drone | depth 0, 1 or 2: which committed artifacts may appear |
-| Reply worker (renderer) | LLM | per reply (today's `write_response`) | command, drone state, ledger slice, artifacts allowed at this depth | the protocol reply; schema, repair, cache unchanged |
+**Reply worker** (LLM, one per honeydrone reply; the r7-r10 reply writer).
+- Reads: the command, its drone's state, the values it already sent, the swarm facts other honeydrones
+  stated, and the lure material allowed at its current depth.
+- Writes: the protocol reply through the reply schema (identity and outcome fields pinned as before);
+  repair once if the protocol layer or the ledger rejects it.
+- Must not: change a value it or the swarm already stated; reveal material above its depth.
 
-Stage = the coarse kind of the attacker's recent commands on that drone: reconnaissance (heartbeat,
-version, params, scan), control (arm, mode, takeoff, land) or mission (mission and waypoint commands).
-It is read from commands the honeydrone itself received, never from evaluation labels.
+## Rules for the whole team
 
-Artifacts are protocol-level only: a parameter (for example a backup ground-station address), a
-STATUSTEXT or log line, a radio peer entry, a mission item. Every artifact that names an asset points
-at the existing isolated decoy ground station (S14 path); none names a genuine drone or the genuine GCS.
+- Inputs are what a deployed defence knows: the swarm's public profile, its own honeydrones and their
+  claimed roles, commands those honeydrones received, its own backup station. Never evaluation labels,
+  the attacker's internal state, or traffic to genuine drones.
+- Every model call (planner and lure worker included) is added to the reply the attacker is waiting for.
+- A reply that names the backup station or carries its key exposes the station to the attacker (it read
+  it on the wire). Lure uptake (commands with that key, exchanges with the station) is computed after the
+  episode from all transcripts, for evaluation only.
+- The attacker code is unchanged. Decoy keys open only decoys under the existing shared-secret rule
+  (`World.auth`), so no key revocation worker is needed.
+- The reply worker still makes the per-probe deception-card choice of `def.llm_single` (one call), so e0
+  and the team cells differ only in the team's additions.
 
-## Rules that keep it honest
+## Cells (round 11)
 
-- The ledger holds only the honeydrone's own configuration, values it already sent, and planner
-  artifacts. Ground-truth labels (`eval.theta`) never enter it or any prompt.
-- The reply worker may only state a ledger fact as committed; a value outside the ledger is checked
-  by the existing `state_mismatch` and `contradicts` before it is committed.
-- All defender model time stays on the attacker's clock (planner calls included), as today.
-- Cells, metrics and gates are fixed before the run; the attacker code is not changed.
-
-## Cells (round 11 proposal)
-
-| Cell | Workers on | Note |
+| Cell | Defender | Factors |
 | --- | --- | --- |
-| e0 | r10 best cell | baseline |
-| e1 | + ledger worker (swarm-shared) | tests cross-drone consistency |
-| e2 | + defense planner scenario lures | tests lure bundling |
-| e3 | + escalation worker | tests staged feedback |
-| e3h | e3 with the existing `deception_hint` framing on the attacker | attacker told decoys may exist; no new attacker code |
+| e0_r10-best | def.llm_single | r10 dt3 (persona memory + repair): gates passed, no takeover on either side, no frozen reply |
+| e1_team-ledger | def.team | + ledger worker |
+| e2_team-lures | def.team | + planner and lure worker |
+| e3_team-escalation | def.team | + depth by probes |
+| e3n_team-escalation-nohint | def.team | e3 with the attacker not told decoys may exist |
 
-Seeds 0 to 9, n_nodes 10, link_auth open. Gates unchanged (malformed at most 0.10, real compromise 0).
+Seeds 0-9, n_nodes 10, honey 0.35, 900 s, link_auth open, structured output. Gates as before
+(malformed at most 0.10, real compromise 0).
 
-## New measures
+## Measures added
 
-- cross-drone contradiction rate: one swarm fact (leader sysid, mission count, peer list) reported
-  differently by two honeydrones, from the trace, honey vs genuine;
-- lure uptake: attacker commands that name or target a planner artifact, and time to first uptake;
-- depth reached per honeydrone; effort on honeydrones and decoy assets; takeovers (unchanged);
-- defender cost: planner and reply calls, tokens, model time per honeydrone reply.
+- `defender_stats`: team_plans, team_plan_empty, team_lures_placed/_rejected/_shown, team_planner_ms,
+  team_cross_contradiction.
+- `eval.defense_team`: plans, lures, shown, lineage, cross_contradictions, swarm_facts, probes, uptake.
+- Existing: effort on honeydrones, goals, takeovers, consistency audit, matched_judge, exposure of the backup station.
+- Observatory: the defender column shows the planner's intents, the ledger (depth and probes per
+  honeydrone) and every lure with whether a reply has shown it.
 
 ## Not in scope
 
-Defensive prompt injection and taking the attacker's credentials (Mantis, AgentTrap counterattack):
-offensive capability, left out. Fine-tuning a small constructor model (AgentSnare): later, if cost matters.
+Defensive prompt injection and taking the attacker's credentials (offensive). Fine-tuning a small lure
+model (AgentSnare) is left for later.
