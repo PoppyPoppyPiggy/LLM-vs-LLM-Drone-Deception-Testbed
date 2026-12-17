@@ -77,8 +77,9 @@ Boundary (a rule, not an effort trade-off)
 ```
 
 Components
-1. SITL containers (`deploy/twin/compose.yaml`): one per drone, honeydrone bodies included; DVD flight-controller
-   image pinned by digest; `-I<i>`, `SYSID_THISMAV=<i+1>`, home offsets from the hdsim formation slot; MAVLink out
+1. SITL containers (`deploy/twin/compose.yaml`): one per drone, honeydrone bodies included; DVD flight-controller-lite
+   image (SITL built-in physics, no Gazebo/3D; 민성 12/17) pinned by digest, dedicated to this twin (never the
+   TIFS project's DVD containers); `-I<i>`, `SYSID_THISMAV=<i+1>`, home offsets from the hdsim formation slot; MAVLink out
    on UDP to the GCS address through the twin (not on a bypass bridge). `--speedup 1`.
 2. GCS container: pymavlink ground station (sysid 255). It is the swarm operator: arms and flies the formation in
    GUIDED mode along hdsim's `World` route and slots, fetches every drone's full parameter table, AUTOPILOT_VERSION

@@ -77,10 +77,50 @@ class ResponderTest(unittest.TestCase):
                      "http GET /login", "wifi scan"):
             self.assertEqual(_r(line), "EMULATOR", line)
 
+    def test_identity_override_keeps_live_values(self):
+        out = render_genuine(parse_command("mav heartbeat"), 3, _mirror(), 10.0, airframe="hexa",
+                             mission_id="M-1234", fallback=lambda: "", identity={"sysid": 7, "fw": "4.4.4"})
+        self.assertIn("sysid: 7", out)
+        self.assertIn("type: HEXAROTOR", out)
+        p = render_genuine(parse_command("mav param_request_read SYSID_THISMAV"), 3, _mirror(), 10.0,
+                           airframe="hexa", mission_id="M", fallback=lambda: "", identity={"sysid": 7})
+        self.assertIn("value: 7", p)
+
     def test_mode_overlay_after_accepted_control(self):
         out = render_genuine(parse_command("mav request_data_stream"), 3, _mirror(), 10.0, airframe="hexa",
                              mission_id="M-1234", fallback=lambda: "", overlay={"mode": "LAND"})
         self.assertIn("mode: LAND", out)
+
+
+class BodyStateTest(unittest.TestCase):
+    """A honeydrone on a live SITL body: the defender writes its reply from the body's own values."""
+    def test_body_view_uses_live_telemetry(self):
+        from hdsim.twin.responder import body_view
+        b = body_view(_mirror(), 3, 10.0)
+        self.assertEqual(b["position"]["lat"], 372419000)
+        self.assertEqual(b["position"]["relative_alt"], 50000)
+        self.assertEqual(b["position"]["mode"], "GUIDED")
+        self.assertEqual(b["flight_ops"]["battery_remaining"], 91)
+        self.assertEqual(b["flight_ops"]["satellites_visible"], 14)
+        self.assertEqual(b["clock"]["time_boot_ms"], 601000)
+        self.assertEqual(b["params"]["count"], 3)
+
+    def test_drone_state_takes_the_body_over_the_emulator(self):
+        from types import SimpleNamespace
+        from hdsim.agents.defender import drone_state
+        from hdsim.twin.responder import body_view
+        em = SimpleNamespace(track=lambda: {"pos": [0.0, 0.0], "hdg": 10.0, "mode": "auto", "spd": 9.0},
+                             mission=lambda: {"t": 0, "mission": "M-1", "leg": 1, "legs": 4},
+                             mission_items=lambda: 4, identity=lambda: {"sysid": 7, "fw": "4.4.4", "airframe": "hexa"},
+                             clock=lambda: {"time_unix_usec": 1, "time_boot_ms": 1},
+                             peers=lambda: {"from": [], "to": [], "msgs": []}, rssi=lambda: -60, frames=lambda: 10,
+                             ops=lambda: {"battery_remaining": 50}, body=body_view(_mirror(), 3, 10.0))
+        st = drone_state(em)
+        self.assertEqual(st["identity"]["sysid"], 7)               # the claim stays the story's
+        self.assertEqual(st["mission"]["mission"], "M-1")
+        self.assertEqual(st["position"]["lat"], 372419000)         # live values come from the body
+        self.assertEqual(st["flight_ops"]["battery_remaining"], 91)
+        self.assertEqual(st["clock"]["time_boot_ms"], 601000)
 
 
 if __name__ == "__main__":

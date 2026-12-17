@@ -1,7 +1,7 @@
 """SITL deployment for the swarm twin (spec section 4 item 1; section 4a items 1, 5, 6).
 
 One container per drone, honeydrone bodies included, all from Damn Vulnerable Drone's flight-controller image
-(ArduCopter V4.4.4) pinned by digest, with fixed neutral names (fc1..fcN, gcs). `deployment(n)` is written once:
+(lite: ArduCopter V4.4.4, built-in physics) pinned by digest, with fixed neutral names (fc1..fcN, gcs). `deployment(n)` is written once:
 compose file and network endpoints, which the one-time setup wires (sudo, once per boot). Each container runs a
 small supervisor loop: it starts the firmware with the arguments in /twin/args and restarts it whenever /twin/gen
 changes. `episode_files(world, slots, out_dir)` writes those files for one episode (frame, sysid, home from the
@@ -25,9 +25,10 @@ from typing import Any, Dict, List, Sequence
 
 from hdsim.twin.gcs import CRUISE_ALT_M, HOME_ALT_M, formation_target
 
-# n1ckaleks/damn-vulnerable-drone-flight-controller, the digest Damn Vulnerable Drone pins (PC survey 2026-12-17)
-FC_IMAGE = ("n1ckaleks/damn-vulnerable-drone-flight-controller"
-            "@sha256:3dccb72aed4b7922a3d613bc6e3953f71135ea2da3fec6b5c9cbb1675f88e891")
+# DVD flight-controller-lite (ArduCopter V4.4.4 with SITL's built-in physics, no Gazebo/3D), pinned by digest
+# (PC survey 2026-12-17). 민성 12/17: dedicated lite containers for this twin, no 3D simulator.
+FC_IMAGE = ("n1ckaleks/damn-vulnerable-drone-flight-controller-lite"
+            "@sha256:8af6d11c50f4346cc6c5a3d1cf8eebb225d124cc943629b0674701a024f0fc04")
 ARDUCOPTER = "/ardupilot/build/sitl/bin/arducopter"
 # DVD companion-computer-lite (runs mavlink-routerd in DVD itself; PC survey 2026-12-17)
 COMPANION_IMAGE = ("n1ckaleks/damn-vulnerable-drone-companion-computer-lite"

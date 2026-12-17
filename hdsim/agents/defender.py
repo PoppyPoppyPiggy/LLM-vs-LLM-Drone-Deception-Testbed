@@ -260,7 +260,9 @@ def drone_state(em) -> Dict[str, Any]:
                          "hdg_deg": tr["hdg"], "mode": tr["mode"],
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": {**em.peers(), "signal": em.rssi(), "frames": em.frames()},
-            "flight_ops": em.ops()}
+            "flight_ops": em.ops(),
+            # twin cells: the honeydrone flies a real firmware body; its live values replace the emulator's
+            **(getattr(em, "body", None) or {})}
 
 
 class _LLMDefender(DefenderBase):
