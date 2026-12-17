@@ -122,6 +122,21 @@ Each line is a value the paper states; none is tuned after a run.
    hold. Each drone's companion forwards MAVLink between its two radios (mavlink-router style), so an attacker
    probe to the GCS travels mesh → nearest drone → telemetry radio. INET models the telemetry radio with its
    generic APSK radio at those values. (My call; 민성 can override.)
+   2a. Telemetry topology (decided 12/17 after the first bring-up; 민성: "most valuable for the paper, with
+   evidence"): one SiK pair per drone, each pair with its own NETID, as ArduPilot documents for flying several
+   vehicles from one GCS (ardupilot.org "Multi-Vehicle Flying": a radio pair per vehicle, unique NetID per pair;
+   default AIR_SPEED 64 kbit/s). Two 915 MHz SiK pairs with different hopping sequences coexisting in one band
+   were flown by Li et al., Sensors 16(10):1696, 2016, doi 10.3390/s16101696. In INET each pair is a fixed
+   128 kHz channel at 903 + 0.5 (i-1) MHz (FHSS with distinct NETIDs modelled as non-overlapping channels: an
+   assumption, stated). The attacker has one listen-only receiver per channel (a wideband SDR capture). Rejected:
+   one shared 64 kbit/s channel: measured on the twin, one drone at the ground station's requested rates offers
+   ≈41 kbit/s, so 9 drones (≈370 kbit/s) cannot share it. A shared multipoint/mesh telemetry radio with a compact
+   swarm protocol is the large-swarm alternative (Liu et al., IEEE TSMC 2022, doi 10.1109/tsmc.2020.3033935);
+   it is not what a standard MAVLink GCS uses at 10 nodes, and is named as a limitation.
+   2b. Stream rates: what the GCS requests, Mission Planner's defaults (attitude 4 Hz -> EXTRA1/EXTRA2, position,
+   status, sensors, RC 2 Hz; MissionPlanner CurrentState.cs); the firmware's own SRn_* defaults are 0
+   (ArduCopter 4.4.4 GCS_Mavlink.cpp), so frame.parm resets the image's bench SR0_* values. frame.parm also pins
+   SYSID_THISMAV (the image's drone.parm sets 1 after --sysid).
 3. Attacker position: an INET host that follows 150 m behind formation slot 1 at the formation's altitude
    (same rule as the fake twin). A ground-fixed attacker at the launch point is a sensitivity cell, not the main one.
 4. Path loss (checked 12/17): Yanmaz, Kuschnig, Bettstetter, "Achieving air-ground communications in 802.11
