@@ -124,3 +124,16 @@ class ConfiguredIdentityTest(unittest.TestCase):
         p = self._p("wifi scan", ref)["BSS"]["properties"]
         self.assertEqual(p["ssid"]["enum"], ["m-4821-mesh"])
         self.assertEqual(p["signal"]["type"], "integer")
+
+
+class CommandResultPinnedTest(unittest.TestCase):
+    """smoke8 state mismatch by field: relative_alt 17, result 15. Whether a control command lands is decided
+    by the simulator (the consequence invariant, accept_p), not by the model, and the model was never told
+    the outcome. The schema pins COMMAND_ACK result to the drone's own outcome, as it pins configuration."""
+
+    def test_result_is_pinned(self):
+        ref = "COMMAND_ACK {command: MAV_CMD_DO_SET_MODE, mode: GUIDED, result: MAV_RESULT_DENIED}"
+        p = console.reply_schema(parse_command("mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=4"), ref)
+        f = p["properties"]["messages"]["properties"]["COMMAND_ACK"]["properties"]
+        self.assertEqual(f["result"]["enum"], ["MAV_RESULT_DENIED"])
+        self.assertEqual(f["mode"]["enum"], ["GUIDED"])

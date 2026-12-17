@@ -220,3 +220,9 @@ count, GLOBAL_POSITION_INT lat/lon/alt/relative_alt, battery, satellites), but t
 named some differently (items_held, leg, lat_degE7, alt_mm, hdg in degrees) and lacked the parameter count,
 so the model had to translate or invent them. The state now also carries every checked value under its wire
 name (old names kept). Confirm with `state_mismatch_by_field` from round 8 before reading this as the cause.
+smoke8 by field (59 honeydrone replies): relative_alt 17, result 15.
+- relative_alt: the state gave only alt_mm; the model wrote its own relative altitude. Fixed by the wire
+  names above (position.relative_alt).
+- result: whether a control command lands is decided by the simulator (consequence invariant, accept_p),
+  and the model was never told the outcome, so it guessed. COMMAND_ACK result and mode are now pinned in
+  the schema to the drone's own outcome (console.OUTCOME_FIELDS), like configuration.

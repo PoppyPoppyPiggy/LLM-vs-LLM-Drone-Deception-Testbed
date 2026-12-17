@@ -572,9 +572,14 @@ PROTOCOL_ENUMS = {
 CONFIG_FIELDS = ("type", "autopilot", "sysid", "flight_sw_version", "board", "ssid", "bssid", "channel")
 
 
-def _slot(value: str, name: str = "") -> Dict[str, Any]:
+# outcomes the simulator decides (whether a control command landed, the mode it asked for), not the model:
+# pinned like configuration, so the reply cannot claim an outcome that did not happen (smoke8: result 15)
+OUTCOME_FIELDS = ("result", "mode")
+
+
+def _slot(value: str, name: str = "", msg: str = "") -> Dict[str, Any]:
     v0 = (value or "").strip()
-    if name in CONFIG_FIELDS and v0:
+    if (name in CONFIG_FIELDS or (msg == "COMMAND_ACK" and name in OUTCOME_FIELDS)) and v0:
         return {"type": "integer", "enum": [int(v0)]} if re.fullmatch(r"-?\d+", v0) else {"type": "string", "enum": [v0]}
     if name in PROTOCOL_ENUMS:
         return {"type": "string", "enum": PROTOCOL_ENUMS[name]}
@@ -599,7 +604,7 @@ def reply_schema(c: Command, reference: str) -> Dict[str, Any]:
     if not spec:
         return {"type": "object", "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
                 "required": ["text"]}
-    msgs = {n: {"type": "object", "properties": {k: _slot(v, k) for k, v in fs},
+    msgs = {n: {"type": "object", "properties": {k: _slot(v, k, n) for k, v in fs},
                 "required": [k for k, _ in fs], "additionalProperties": False} for n, fs in spec.items()}
     return {"type": "object",
             "properties": {"messages": {"type": "object", "properties": msgs, "required": list(msgs),
