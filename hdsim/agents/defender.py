@@ -661,7 +661,8 @@ class DefenseTeam(LLMSingle):
         """An autopilot pushes STATUSTEXT unasked: a honeydrone's next MAVLink reply carries one status
         lure it may show now (one per reply, each once). Without this a lure surfaced only when the
         intruder asked for parameters, logs or a web page, which in smoke11 it never did on a carrier."""
-        if not (self.team_lures and text and str(command).startswith("mav ")):
+        if not (self.team_lures and text and getattr(command, "ok", False)
+                and getattr(command, "surface", "") == "mavlink"):
             return text
         for x in self.book.material(node.opaque, self.team_escalation):
             if x.kind == "statustext" and x.id not in self.book.shown and x.text not in text:
