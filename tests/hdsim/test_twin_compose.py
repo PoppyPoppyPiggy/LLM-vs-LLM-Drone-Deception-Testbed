@@ -1,9 +1,16 @@
-"""SITL compose plan: one ArduCopter 4.4.4 container per drone, honeydrone bodies included, neutral names."""
+"""SITL deployment for the swarm twin.
+
+The containers and their network wiring are set up once (one sudo step); each episode only rewrites small files
+that the container's supervisor loop reads, which restarts the firmware with that episode's frame, sysid and home.
+"""
 import json
+import os
+import tempfile
 import unittest
 
 from hdsim.skills.catalog import load_attack_skills
-from hdsim.twin.compose import FC_IMAGE, FRAMES, plan
+from hdsim.twin.compose import ARDUCOPTER, FC_IMAGE, FRAMES, deployment, episode_files
+from hdsim.twin.gcs import formation_target
 from hdsim.world import build_world
 
 
@@ -11,53 +18,34 @@ def _world(seed=0, n=10):
     return build_world(n, 0.3, seed, load_attack_skills(), honey_roles=("follower", "relay"))
 
 
-class ComposePlanTest(unittest.TestCase):
+class DeploymentTest(unittest.TestCase):
     def setUp(self):
-        self.w = _world()
-        self.drones = [n for n in self.w.nodes if n.role != "gcs"]
-        self.honey_slots = {n.id: 7 for n in self.drones if n.theta == "honey"}
-        # the caller (episode) gives every drone's slot: genuine from the world, honeydrones from their story
-        self.slots = {n.id: self.honey_slots.get(n.id, n.slot) for n in self.drones}
-        self.p = plan(self.w, self.slots)
+        self.d = deployment(9)
 
-    def test_one_container_per_drone_plus_gcs(self):
-        svc = self.p["compose"]["services"]
-        self.assertEqual(len(svc), len(self.drones) + 1)
-        self.assertIn("gcs", svc)
-
-    def test_image_pinned_by_digest(self):
-        for name, s in self.p["compose"]["services"].items():
-            if name != "gcs":
-                self.assertEqual(s["image"], FC_IMAGE)
-                self.assertIn("@sha256:", s["image"])
-
-    def test_names_do_not_reveal_honeydrones(self):
-        text = json.dumps(self.p["compose"])
+    def test_fixed_neutral_services(self):
+        svc = self.d["compose"]["services"]
+        self.assertEqual(sorted(svc), sorted(["gcs"] + [f"fc{i}" for i in range(1, 10)]))
+        text = json.dumps(self.d)
         for word in ("honey", "real", "theta", "decoy"):
             self.assertNotIn(word, text)
 
-    def test_unique_sysids_and_instances(self):
-        sysids = [d["sysid"] for d in self.p["drones"]]
-        self.assertEqual(len(set(sysids)), len(sysids))
-        self.assertNotIn(255, sysids)
+    def test_image_pinned_and_supervisor_restarts_on_new_generation(self):
+        for name, s in self.d["compose"]["services"].items():
+            if name == "gcs":
+                continue
+            self.assertEqual(s["image"], FC_IMAGE)
+            self.assertIn("@sha256:", s["image"])
+            loop = " ".join(s["command"])
+            self.assertIn(ARDUCOPTER, loop)
+            self.assertIn("/twin/args", loop)
+            self.assertIn("/twin/gen", loop)
+            self.assertEqual(s["volumes"], [f"./episode/{name}:/twin:ro"])
 
-    def test_command_sets_frame_sysid_home_and_streams_to_gcs_through_twin(self):
-        d = self.p["drones"][0]
-        cmd = " ".join(self.p["compose"]["services"][d["service"]]["command"])
-        model, frame_class, frame_type = FRAMES[self.w.swarm.airframe]
-        self.assertIn(f"--model {model}", cmd)
-        self.assertIn(f"--sysid {d['sysid']}", cmd)
-        self.assertIn("--home ", cmd)
-        self.assertIn("drone.parm", cmd)
-        self.assertIn(f"--serial0=udpclient:{self.p['gcs_ip']}:14550", cmd)
-        self.assertEqual(d["params"], {"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type})
-        self.assertIn("--speedup 1", cmd)
-
-    def test_containers_have_no_docker_network_and_one_tap_each(self):
-        svc = self.p["compose"]["services"]
-        self.assertTrue(all(s["network_mode"] == "none" for s in svc.values()))
-        self.assertNotIn("networks", self.p["compose"])
-        eps = self.p["drones"] + [self.p["gcs"]]
+    def test_no_docker_network_on_drones_and_unique_endpoints(self):
+        svc = self.d["compose"]["services"]
+        self.assertTrue(all(s["network_mode"] == "none" for n, s in svc.items() if n != "gcs"))
+        eps = self.d["endpoints"]
+        self.assertEqual(len(eps), 10)
         for key in ("tap", "veth_host", "veth_ctr", "mac", "ip"):
             self.assertEqual(len({e[key] for e in eps}), len(eps), key)
         for e in eps:
@@ -65,14 +53,58 @@ class ComposePlanTest(unittest.TestCase):
             self.assertTrue(e["gateway"].endswith(".254"))
             self.assertRegex(e["mac"], r"^02:00(:[0-9a-f]{2}){4}$")
 
+    def test_gcs_routes_swarm_through_the_twin(self):
+        g = next(e for e in self.d["endpoints"] if e["service"] == "gcs")
+        self.assertIn("10.20.0.0/16 via 10.20.1.254", g["routes"])
+
+
+class EpisodeFilesTest(unittest.TestCase):
+    def setUp(self):
+        self.w = _world()
+        self.drones = [n for n in self.w.nodes if n.role != "gcs"]
+        honey = {n.id: 7 for n in self.drones if n.theta == "honey"}
+        self.slots = {n.id: honey.get(n.id, n.slot) for n in self.drones}
+        self.tmp = tempfile.mkdtemp()
+        self.genuine = [n.id for n in self.drones if n.theta != "honey"]
+        self.m = episode_files(self.w, self.slots, self.tmp, generation=3, sysid_first=self.genuine)
+
+    def test_every_drone_gets_a_service_and_unique_sysid(self):
+        self.assertEqual(len(self.m), len(self.drones))
+        self.assertEqual(len({v["service"] for v in self.m.values()}), len(self.m))
+        sysids = [v["sysid"] for v in self.m.values()]
+        self.assertEqual(len(set(sysids)), len(sysids))
+        self.assertNotIn(255, sysids)
+
+    def test_genuine_sysid_is_slot_plus_one_even_when_a_body_shares_its_slot(self):
+        honey = [n for n in self.drones if n.theta == "honey"]
+        slots = dict(self.slots, **{honey[0].id: self.w.by_id(self.genuine[0]).slot})
+        m = episode_files(self.w, slots, tempfile.mkdtemp(), 1, sysid_first=self.genuine)
+        for gid in self.genuine:
+            n = self.w.by_id(gid)
+            self.assertEqual(m[n.opaque]["sysid"], n.slot + 1)
+        self.assertGreaterEqual(m[honey[0].opaque]["sysid"], 100)
+
+    def test_files_hold_frame_sysid_home_and_generation(self):
+        model, frame_class, frame_type = FRAMES[self.w.swarm.airframe]
+        for opaque, v in self.m.items():
+            d = os.path.join(self.tmp, "episode", v["service"])
+            args = open(os.path.join(d, "args")).read()
+            self.assertIn(f"--model {model}", args)
+            self.assertIn(f"--sysid {v['sysid']}", args)
+            self.assertIn("-w", args.split())                     # wipe eeprom: no state from the last episode
+            self.assertIn("/twin/frame.parm", args)
+            self.assertIn("--serial0=udpclient:10.20.1.2:14550", args)
+            self.assertEqual(open(os.path.join(d, "gen")).read().strip(), "3")
+            parm = open(os.path.join(d, "frame.parm")).read()
+            self.assertIn(f"FRAME_CLASS {frame_class}", parm)
+            self.assertIn(f"FRAME_TYPE {frame_type}", parm)
+
     def test_honeydrone_body_starts_at_its_story_slot(self):
-        from hdsim.twin.gcs import formation_target
-        for d in self.p["drones"]:
-            node = self.w.by_id(d["node"])
-            slot = self.honey_slots[node.id] if node.theta == "honey" else node.slot
-            self.assertEqual(d["slot"], slot)
-            tgt = formation_target(self.w, slot, 0.0)
-            lat, lon = (float(v) for v in d["home"].split(",")[:2])
+        for n in self.drones:
+            v = self.m[n.opaque]
+            self.assertEqual(v["slot"], self.slots[n.id])
+            tgt = formation_target(self.w, v["slot"], 0.0)
+            lat, lon = (float(x) for x in v["home"].split(",")[:2])
             self.assertAlmostEqual(lat, tgt["lat_int"] / 1e7, places=6)
             self.assertAlmostEqual(lon, tgt["lon_int"] / 1e7, places=6)
 

@@ -1,25 +1,27 @@
-"""SITL compose plan for the swarm twin (spec section 4, item 1; section 4a items 1, 5, 6).
+"""SITL deployment for the swarm twin (spec section 4 item 1; section 4a items 1, 5, 6).
 
 One container per drone, honeydrone bodies included, all from Damn Vulnerable Drone's flight-controller image
-(ArduCopter V4.4.4) pinned by digest. Service names are the agents' opaque names (d0, d1, ...), so nothing in
-the compose file tells a genuine drone from a honeydrone. This module never reads ground truth: the caller gives
-every drone's slot (genuine: the world's; honeydrone: its defender story's).
+(ArduCopter V4.4.4) pinned by digest, with fixed neutral names (fc1..fcN, gcs). `deployment(n)` is written once:
+compose file and network endpoints, which the one-time setup wires (sudo, once per boot). Each container runs a
+small supervisor loop: it starts the firmware with the arguments in /twin/args and restarts it whenever /twin/gen
+changes. `episode_files(world, slots, out_dir)` writes those files for one episode (frame, sysid, home from the
+drone's slot; eeprom wiped), so no episode needs root or a container restart. This module never reads ground
+truth: the caller gives every drone's slot (genuine: the world's; honeydrone: its defender story's).
 
 Networking (the pattern already proven on the experiment machine in its earlier OMNeT++ twin): every container
 starts with `network_mode: none`; the one-time setup gives it a veth pair whose host end is joined to a TAP by
 tc mirred redirect (no Linux bridge: Docker's bridge-nf-call-iptables drops bridged IPv4), and the TAP is read by
-the drone's INET host (ExtUpperEthernetInterface). Host-side interfaces carry no IP, so the only path out of a
-container is through the network twin; its default gateway, .254, is an INET address.
-
-The episode calls write(plan(world, slots), out_dir) once the defender has placed its honeydrones; that writes
-compose.yaml (JSON, which is YAML), params/<name>.parm and scenario.json (read by the INET network and the
-one-time setup script). The GCS container's entry point (hdsim.twin.gcs_main) and image come in unit 5.
+the endpoint's INET host (ExtUpperEthernetInterface). Host-side interfaces carry no IP, so the only path out of
+a container is through the network twin; its default gateway, .254, is an INET address. The GCS container also
+has a management link to the host (where hdsim runs the ground station and the mirror); it reaches the drones
+only through the twin (route 10.20.0.0/16 via its INET gateway).
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Sequence
 
 from hdsim.twin.gcs import CRUISE_ALT_M, HOME_ALT_M, formation_target
 
@@ -27,6 +29,9 @@ from hdsim.twin.gcs import CRUISE_ALT_M, HOME_ALT_M, formation_target
 FC_IMAGE = ("n1ckaleks/damn-vulnerable-drone-flight-controller"
             "@sha256:3dccb72aed4b7922a3d613bc6e3953f71135ea2da3fec6b5c9cbb1675f88e891")
 ARDUCOPTER = "/ardupilot/build/sitl/bin/arducopter"
+# DVD companion-computer-lite (runs mavlink-routerd in DVD itself; PC survey 2026-12-17)
+COMPANION_IMAGE = ("n1ckaleks/damn-vulnerable-drone-companion-computer-lite"
+                   "@sha256:ae13998166e8364da7f109277516aca51e20e6acc8fb155b22640c4b31cd1cb3")
 DEFAULTS = "Tools/autotest/default_params/copter.parm,drone.parm"   # DVD's own order (drone.parm last)
 GCS_PORT = 14550
 
@@ -49,62 +54,98 @@ def _ifnames(name: str) -> Dict[str, str]:
 
 def _endpoint(name: str, i: int, prefix: str) -> Dict[str, Any]:
     return {"service": name, "ip": f"{prefix}.2", "prefix_len": 24, "gateway": f"{prefix}.254",
-            "mac": f"02:00:0a:14:{(i >> 8) & 255:02x}:{i & 255:02x}", "ifname": "lab0", **_ifnames(name)}
+            "mac": f"02:00:0a:14:{(i >> 8) & 255:02x}:{i & 255:02x}", "ifname": "lab0", "routes": [],
+            **_ifnames(name)}
 
 
-def plan(world: Any, slots: Dict[str, int], gcs_service: str = "gcs") -> Dict[str, Any]:
-    """slots: node id -> formation slot for every drone (GCS excluded)."""
-    model, frame_class, frame_type = FRAMES[world.swarm.airframe]
-    gcs = _endpoint(gcs_service, 1, "10.20.1")
+GCS_IP = "10.20.1.2"
+MGMT_SUBNET, HOST_MGMT_IP, GCS_MGMT_PORT = "172.30.0.0/24", "172.30.0.1", 14551
+SUPERVISOR = (
+    "g=; p=; while :; do n=$(cat /twin/gen 2>/dev/null); "
+    "if [ \"$n\" != \"$g\" ] || ! kill -0 \"$p\" 2>/dev/null; then "
+    "[ -n \"$p\" ] && kill \"$p\" 2>/dev/null && wait \"$p\"; g=$n; "
+    f"{ARDUCOPTER} $(cat /twin/args) & p=$!; fi; sleep 0.5; done")
+
+
+def deployment(n_drones: int) -> Dict[str, Any]:
+    """Compose file and network endpoints for GCS + n_drones flight controllers (written once)."""
+    gcs = _endpoint("gcs", 1, "10.20.1")
+    gcs["routes"] = ["10.20.0.0/16 via 10.20.1.254"]
     services: Dict[str, Any] = {
-        gcs_service: {
-            "build": {"context": ".", "dockerfile": "gcs.Dockerfile"},
-            "command": ["python3", "-m", "hdsim.twin.gcs_main", "--listen", f"udpin:0.0.0.0:{GCS_PORT}"],
-            "network_mode": "none",
+        "gcs": {
+            # MAVLink router: the swarm's UDP 14550 on the twin side <-> hdsim's ground station on the host
+            "image": COMPANION_IMAGE,
+            "entrypoint": ["mavlink-routerd"],
+            "command": ["-e", f"{HOST_MGMT_IP}:{GCS_MGMT_PORT}", f"0.0.0.0:{GCS_PORT}"],
+            "networks": {"mgmt": {}},
         }}
-    drones: List[Dict[str, Any]] = []
-    ordered = sorted((n for n in world.nodes if n.id in slots), key=lambda n: n.opaque)
-    for i, n in enumerate(ordered):
-        name, sysid, slot = n.opaque, i + 1, slots[n.id]
-        tgt = formation_target(world, slot, 0.0)
-        home = f"{tgt['lat_int'] / 1e7:.7f},{tgt['lon_int'] / 1e7:.7f},{HOME_ALT_M},{world.swarm.heading0:.1f}"
+    eps = [gcs]
+    for i in range(n_drones):
+        name = f"fc{i + 1}"
         services[name] = {
             "image": FC_IMAGE,
-            "entrypoint": [ARDUCOPTER],
+            "entrypoint": ["/bin/sh", "-c"],
+            "command": [SUPERVISOR],
             "working_dir": "/ardupilot",
-            "command": ["-S", "--model", model, "--speedup", "1", "--defaults", f"{DEFAULTS},/twin/{name}.parm",
-                        "--sysid", str(sysid), "--home", home, "-I0",
-                        f"--serial0=udpclient:{gcs['ip']}:{GCS_PORT}"],
-            "volumes": [f"./params/{name}.parm:/twin/{name}.parm:ro"],
+            "volumes": [f"./episode/{name}:/twin:ro"],
             "network_mode": "none",
         }
-        drones.append({"node": n.id, "sysid": sysid, "slot": slot, "home": home, "model": model,
-                       "params": {"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type},
-                       **_endpoint(name, 10 + i, _net(i))})
-    return {
-        "compose": {"name": "hdsim-twin", "services": services},
-        "drones": drones,
-        "gcs": gcs,
-        "gcs_ip": gcs["ip"],
-        "cruise_alt_m": CRUISE_ALT_M,
-        "image": FC_IMAGE,
-    }
+        eps.append(_endpoint(name, 10 + i, _net(i)))
+    return {"compose": {"name": "hdsim-twin", "services": services,
+                        "networks": {"mgmt": {"driver": "bridge",
+                                              "ipam": {"config": [{"subnet": MGMT_SUBNET, "gateway": HOST_MGMT_IP}]}}}},
+            "endpoints": eps, "gcs_ip": GCS_IP, "image": FC_IMAGE, "cruise_alt_m": CRUISE_ALT_M}
+
+
+def episode_files(world: Any, slots: Dict[str, int], out_dir: str, generation: int,
+                  sysid_first: Sequence[str] = ()) -> Dict[str, Dict[str, Any]]:
+    """Write one episode's firmware arguments; returns opaque name -> {service, sysid, slot, home}.
+
+    A drone's MAVLink system id is its slot + 1, as the swarm numbers its members (the emulator does the same).
+    Two bodies on one slot (honeydrones placed without coordination) cannot share an id on one link: the ids in
+    `sysid_first` (the operator's own fleet) keep slot + 1, any later claimant on that id gets 100 + k."""
+    model, frame_class, frame_type = FRAMES[world.swarm.airframe]
+    out: Dict[str, Dict[str, Any]] = {}
+    ordered = sorted((n for n in world.nodes if n.id in slots), key=lambda n: n.opaque)
+    first = set(sysid_first)
+    taken: set = set()
+    sysids: Dict[str, int] = {}
+    for n in sorted(ordered, key=lambda n: (n.id not in first, n.opaque)):
+        want = slots[n.id] + 1
+        sid = want if want not in taken and 0 < want < 100 else 100 + len(taken)
+        while sid in taken:
+            sid += 1
+        taken.add(sid)
+        sysids[n.id] = sid
+    for i, n in enumerate(ordered):
+        service, sysid, slot = f"fc{i + 1}", sysids[n.id], slots[n.id]
+        tgt = formation_target(world, slot, 0.0)
+        home = f"{tgt['lat_int'] / 1e7:.7f},{tgt['lon_int'] / 1e7:.7f},{HOME_ALT_M},{world.swarm.heading0:.1f}"
+        args = ["-S", "-w", "--model", model, "--speedup", "1", "--defaults", f"{DEFAULTS},/twin/frame.parm",
+                "--sysid", str(sysid), "--home", home, "-I0", f"--serial0=udpclient:{GCS_IP}:{GCS_PORT}"]
+        d = os.path.join(out_dir, "episode", service)
+        os.makedirs(d, exist_ok=True)
+        _write(os.path.join(d, "frame.parm"), param_file({"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type}))
+        _write(os.path.join(d, "args"), " ".join(args) + "\n")
+        _write(os.path.join(d, "gen"), f"{generation}\n")          # last: the supervisor restarts on this
+        out[n.opaque] = {"service": service, "sysid": sysid, "slot": slot, "home": home}
+    return out
+
+
+def _write(path: str, text: str) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
 def param_file(params: Dict[str, Any]) -> str:
     return "".join(f"{k} {v}\n" for k, v in params.items())
 
 
-def write(p: Dict[str, Any], out_dir: str) -> None:
-    import os
-    os.makedirs(os.path.join(out_dir, "params"), exist_ok=True)
+def write_deployment(d: Dict[str, Any], out_dir: str) -> None:
+    os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "compose.yaml"), "w") as f:
-        json.dump(p["compose"], f, indent=1)
-    for d in p["drones"]:
-        with open(os.path.join(out_dir, "params", f"{d['service']}.parm"), "w") as f:
-            f.write(param_file(d["params"]))
-    scenario = {k: v for k, v in p.items() if k != "compose"}
-    for d in scenario["drones"]:
-        d.pop("node", None)            # internal ids stay out of files the network side reads
+        json.dump(d["compose"], f, indent=1)
     with open(os.path.join(out_dir, "scenario.json"), "w") as f:
-        json.dump(scenario, f, indent=1)
+        json.dump({k: v for k, v in d.items() if k != "compose"}, f, indent=1)
