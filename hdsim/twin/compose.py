@@ -5,17 +5,19 @@ One container per drone, honeydrone bodies included, all from Damn Vulnerable Dr
 the compose file tells a genuine drone from a honeydrone. This module never reads ground truth: the caller gives
 every drone's slot (genuine: the world's; honeydrone: its defender story's).
 
-Networking: each container sits alone on its own Linux bridge (br_<name>) whose IPv4 the host does not own
-(`inhibit_ipv4`); the default gateway, .254, is the INET host bound to tap_<name> on that bridge. So every packet
-the drone sends leaves through the network twin; the host never routes between bridges.
+Networking (the pattern already proven on the experiment machine in its earlier OMNeT++ twin): every container
+starts with `network_mode: none`; the one-time setup gives it a veth pair whose host end is joined to a TAP by
+tc mirred redirect (no Linux bridge: Docker's bridge-nf-call-iptables drops bridged IPv4), and the TAP is read by
+the drone's INET host (ExtUpperEthernetInterface). Host-side interfaces carry no IP, so the only path out of a
+container is through the network twin; its default gateway, .254, is an INET address.
 
 The episode calls write(plan(world, slots), out_dir) once the defender has placed its honeydrones; that writes
 compose.yaml (JSON, which is YAML), params/<name>.parm and scenario.json (read by the INET network and the
 one-time setup script). The GCS container's entry point (hdsim.twin.gcs_main) and image come in unit 5.
-Needs Docker >= 26 for inhibit_ipv4 on bridge networks.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Dict, List
 
@@ -40,57 +42,50 @@ def _net(i: int) -> str:
     return f"10.20.{10 + i}"
 
 
+def _ifnames(name: str) -> Dict[str, str]:
+    h = hashlib.sha1(f"hdsim-twin:{name}".encode()).hexdigest()[:8]     # Linux names are at most 15 chars
+    return {"tap": f"hdt{h}", "veth_host": f"hdh{h}", "veth_ctr": f"hdc{h}"}
+
+
+def _endpoint(name: str, i: int, prefix: str) -> Dict[str, Any]:
+    return {"service": name, "ip": f"{prefix}.2", "prefix_len": 24, "gateway": f"{prefix}.254",
+            "mac": f"02:00:0a:14:{(i >> 8) & 255:02x}:{i & 255:02x}", "ifname": "lab0", **_ifnames(name)}
+
+
 def plan(world: Any, slots: Dict[str, int], gcs_service: str = "gcs") -> Dict[str, Any]:
     """slots: node id -> formation slot for every drone (GCS excluded)."""
     model, frame_class, frame_type = FRAMES[world.swarm.airframe]
-    gcs_ip = "10.20.1.2"
-    services: Dict[str, Any] = {}
-    networks: Dict[str, Any] = {}
+    gcs = _endpoint(gcs_service, 1, "10.20.1")
+    services: Dict[str, Any] = {
+        gcs_service: {
+            "build": {"context": ".", "dockerfile": "gcs.Dockerfile"},
+            "command": ["python3", "-m", "hdsim.twin.gcs_main", "--listen", f"udpin:0.0.0.0:{GCS_PORT}"],
+            "network_mode": "none",
+        }}
     drones: List[Dict[str, Any]] = []
-
-    def bridge_net(name: str, prefix: str) -> str:
-        net = f"n_{name}"
-        networks[net] = {
-            "driver": "bridge",
-            "driver_opts": {"com.docker.network.bridge.name": f"br_{name}",
-                            "com.docker.network.bridge.inhibit_ipv4": "true"},
-            "ipam": {"config": [{"subnet": f"{prefix}.0/24", "gateway": f"{prefix}.254"}]},
-        }
-        return net
-
-    gnet = bridge_net(gcs_service, "10.20.1")
-    services[gcs_service] = {
-        "build": {"context": ".", "dockerfile": "gcs.Dockerfile"},
-        "command": ["python3", "-m", "hdsim.twin.gcs_main", "--listen", f"udpin:0.0.0.0:{GCS_PORT}"],
-        "networks": {gnet: {"ipv4_address": gcs_ip}},
-    }
     ordered = sorted((n for n in world.nodes if n.id in slots), key=lambda n: n.opaque)
     for i, n in enumerate(ordered):
         name, sysid, slot = n.opaque, i + 1, slots[n.id]
         tgt = formation_target(world, slot, 0.0)
         home = f"{tgt['lat_int'] / 1e7:.7f},{tgt['lon_int'] / 1e7:.7f},{HOME_ALT_M},{world.swarm.heading0:.1f}"
-        prefix = _net(i)
-        net = bridge_net(name, prefix)
         services[name] = {
             "image": FC_IMAGE,
             "entrypoint": [ARDUCOPTER],
             "working_dir": "/ardupilot",
             "command": ["-S", "--model", model, "--speedup", "1", "--defaults", f"{DEFAULTS},/twin/{name}.parm",
                         "--sysid", str(sysid), "--home", home, "-I0",
-                        f"--serial0=udpclient:{gcs_ip}:{GCS_PORT}"],
+                        f"--serial0=udpclient:{gcs['ip']}:{GCS_PORT}"],
             "volumes": [f"./params/{name}.parm:/twin/{name}.parm:ro"],
-            "networks": {net: {"ipv4_address": f"{prefix}.2"}},
+            "network_mode": "none",
         }
-        drones.append({"node": n.id, "service": name, "sysid": sysid, "slot": slot, "home": home,
-                       "ip": f"{prefix}.2", "inet_ip": f"{prefix}.254", "bridge": f"br_{name}",
-                       "tap": f"tap_{name}", "network": net,
-                       "params": {"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type}})
+        drones.append({"node": n.id, "sysid": sysid, "slot": slot, "home": home, "model": model,
+                       "params": {"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type},
+                       **_endpoint(name, 10 + i, _net(i))})
     return {
-        "compose": {"name": "hdsim-twin", "services": services, "networks": networks},
+        "compose": {"name": "hdsim-twin", "services": services},
         "drones": drones,
-        "gcs_ip": gcs_ip,
-        "gcs": {"service": gcs_service, "ip": gcs_ip, "inet_ip": "10.20.1.254", "bridge": f"br_{gcs_service}",
-                "tap": f"tap_{gcs_service}", "network": gnet},
+        "gcs": gcs,
+        "gcs_ip": gcs["ip"],
         "cruise_alt_m": CRUISE_ALT_M,
         "image": FC_IMAGE,
     }

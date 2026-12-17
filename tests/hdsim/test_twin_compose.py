@@ -53,13 +53,17 @@ class ComposePlanTest(unittest.TestCase):
         self.assertEqual(d["params"], {"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type})
         self.assertIn("--speedup 1", cmd)
 
-    def test_each_drone_on_its_own_bridge_routed_by_inet(self):
-        nets = self.p["compose"]["networks"]
-        for d in self.p["drones"]:
-            net = nets[d["network"]]
-            self.assertEqual(net["driver_opts"]["com.docker.network.bridge.name"], d["bridge"])
-            self.assertTrue(d["tap"].startswith("tap"))
-        self.assertEqual(len({d["bridge"] for d in self.p["drones"]}), len(self.p["drones"]))
+    def test_containers_have_no_docker_network_and_one_tap_each(self):
+        svc = self.p["compose"]["services"]
+        self.assertTrue(all(s["network_mode"] == "none" for s in svc.values()))
+        self.assertNotIn("networks", self.p["compose"])
+        eps = self.p["drones"] + [self.p["gcs"]]
+        for key in ("tap", "veth_host", "veth_ctr", "mac", "ip"):
+            self.assertEqual(len({e[key] for e in eps}), len(eps), key)
+        for e in eps:
+            self.assertLessEqual(len(e["tap"]), 15)
+            self.assertTrue(e["gateway"].endswith(".254"))
+            self.assertRegex(e["mac"], r"^02:00(:[0-9a-f]{2}){4}$")
 
     def test_honeydrone_body_starts_at_its_story_slot(self):
         from hdsim.twin.gcs import formation_target
