@@ -18,6 +18,11 @@ HOME_ALT_M = 137.0
 CRUISE_ALT_M = 50.0
 GUIDED, AUTO = 4, 3                           # ArduCopter custom modes
 MSG_AUTOPILOT_VERSION = 148
+# Telemetry rates the ground station requests from each drone, as Mission Planner does by default
+# (ArduPilot/MissionPlanner ExtLibs/ArduPilot/CurrentState.cs: attitude 4 Hz -> EXTRA1/EXTRA2, position 2,
+# status 2 -> EXTENDED_STATUS, sensors 2 -> EXTRA3/RAW_SENSORS, rc 2). The firmware's own defaults are 0.
+STREAM_RATES_HZ = {"EXTENDED_STATUS": 2, "POSITION": 2, "EXTRA1": 4, "EXTRA2": 4, "EXTRA3": 2,
+                   "RAW_SENSORS": 2, "RC_CHANNELS": 2}
 
 
 def formation_target(world: Any, slot: int, t: float) -> Dict[str, Any]:
@@ -126,6 +131,8 @@ class SwarmGcs:
             self.problem = f"no heartbeat from sysid {', '.join(map(str, missing))}"
             return False
         for sid in self.sysids:
+            for stream, hz in STREAM_RATES_HZ.items():
+                self.link.send(sid, "REQUEST_DATA_STREAM", stream=stream, rate_hz=hz)
             now = self.clock()
             self.link.send(sid, "PARAM_REQUEST_LIST")
             self.mirror.request(sid, "PARAM_VALUE", now)
@@ -170,6 +177,8 @@ class PymavlinkLink:
         mv, ml = self.m.mav, self.mavutil.mavlink
         if mtype == "PARAM_REQUEST_LIST":
             mv.param_request_list_send(sysid, 1)
+        elif mtype == "REQUEST_DATA_STREAM":
+            mv.request_data_stream_send(sysid, 1, getattr(ml, "MAV_DATA_STREAM_" + f["stream"]), int(f["rate_hz"]), 1)
         elif mtype == "MISSION_REQUEST_LIST":
             mv.mission_request_list_send(sysid, 1)
         elif mtype == "SET_MODE":

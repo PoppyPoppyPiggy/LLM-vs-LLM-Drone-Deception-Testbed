@@ -112,6 +112,20 @@ class _Drones(_Link):
 
 
 class GcsTest(unittest.TestCase):
+    def test_bring_up_requests_mission_planner_default_stream_rates(self):
+        link = _Drones([1, 2])
+        gcs = SwarmGcs(link, Mirror(), world(), sysids=[1, 2], clock=lambda: 5.0, slots={1: 0, 2: 1},
+                       horizon_s=600.0)
+        gcs.ARM_RETRY_S = 0.0
+        self.assertTrue(asyncio.run(gcs.bring_up(timeout_s=2.0)), gcs.problem)
+        for sid in (1, 2):
+            got = {f["stream"]: f["rate_hz"] for s, m, f in link.sent if s == sid and m == "REQUEST_DATA_STREAM"}
+            self.assertEqual(got, {"EXTENDED_STATUS": 2, "POSITION": 2, "EXTRA1": 4, "EXTRA2": 4, "EXTRA3": 2,
+                                   "RAW_SENSORS": 2, "RC_CHANNELS": 2})
+            first = next(i for i, (s, m, f) in enumerate(link.sent) if s == sid and m == "REQUEST_DATA_STREAM")
+            mission = next(i for i, (s, m, f) in enumerate(link.sent) if s == sid and m == "MISSION_COUNT")
+            self.assertLess(first, mission)
+
     def test_bring_up_tables_mission_arm_takeoff_auto(self):
         link = _Drones([1, 2])
         gcs = SwarmGcs(link, Mirror(), world(), sysids=[1, 2], clock=lambda: 5.0, slots={1: 0, 2: 1},

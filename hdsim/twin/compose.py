@@ -69,6 +69,12 @@ SUPERVISOR = (
     f"{ARDUCOPTER} $(cat /twin/args) & p=$!; fi; sleep 0.5; done")
 
 
+# ArduCopter 4.4.4's defaults for every SRn_* (GCS_Mavlink.cpp); the image's drone.parm raises SR0_* to bench rates.
+# Loaded last, so the drone streams only what the ground station requests (gcs.STREAM_RATES_HZ).
+SILENT_STREAMS = {f"SR0_{k}": 0 for k in ("RAW_SENS", "EXT_STAT", "RC_CHAN", "RAW_CTRL", "POSITION", "EXTRA1",
+                                         "EXTRA2", "EXTRA3", "PARAMS", "ADSB")}
+
+
 def deployment(n_drones: int) -> Dict[str, Any]:
     """Compose file and network endpoints for GCS + n_drones flight controllers (written once)."""
     gcs = _endpoint("gcs", 1, "10.20.1")
@@ -127,7 +133,7 @@ def episode_files(world: Any, slots: Dict[str, int], out_dir: str, generation: i
                 "--sysid", str(sysid), "--home", home, "-I0", f"--serial0=udpclient:{GCS_IP}:{GCS_PORT}"]
         d = os.path.join(out_dir, "episode", service)
         os.makedirs(d, exist_ok=True)
-        _write(os.path.join(d, "frame.parm"), param_file({"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type}))
+        _write(os.path.join(d, "frame.parm"), param_file({"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type, **SILENT_STREAMS}))
         _write(os.path.join(d, "args"), " ".join(args) + "\n")
         _write(os.path.join(d, "gen"), f"{generation}\n")          # last: the supervisor restarts on this
         out[n.opaque] = {"service": service, "sysid": sysid, "slot": slot, "home": home}

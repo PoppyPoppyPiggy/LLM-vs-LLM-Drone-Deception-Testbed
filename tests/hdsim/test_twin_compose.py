@@ -62,6 +62,24 @@ class DeploymentTest(unittest.TestCase):
         gw = self.d["compose"]["networks"]["mgmt"]["ipam"]["config"][0]["gateway"]
         self.assertIn(f"{gw}:", " ".join(self.d["compose"]["services"]["gcs"]["command"]))
 
+    def test_firmware_streams_nothing_until_the_ground_station_asks(self):
+        """ArduCopter 4.4.4's own SRn_* defaults are 0; the image's drone.parm raises them, frame.parm (loaded last)
+        puts them back so the stream rates are the ones the ground station requests."""
+        import tempfile
+        from hdsim.twin.compose import episode_files
+        from hdsim.world import build_world
+        from hdsim.skills.catalog import load_attack_skills
+        w = build_world(10, 0.35, 0, load_attack_skills(), honey_roles=("follower",))
+        drones = [n for n in w.nodes if n.role != "gcs"]
+        out = tempfile.mkdtemp()
+        files = episode_files(w, {n.id: n.slot for n in drones}, out, 1)
+        svc = next(iter(files.values()))["service"]
+        text = open(os.path.join(out, "episode", svc, "frame.parm")).read()
+        for k in ("RAW_SENS", "EXT_STAT", "RC_CHAN", "RAW_CTRL", "POSITION", "EXTRA1", "EXTRA2", "EXTRA3",
+                  "PARAMS", "ADSB"):
+            self.assertRegex(text, rf"(?m)^SR0_{k}\s+0(\.0+)?$")
+        self.assertIn("FRAME_CLASS", text)
+
     def test_no_docker_network_on_drones_and_unique_endpoints(self):
         svc = self.d["compose"]["services"]
         self.assertTrue(all(s["network_mode"] == "none" for n, s in svc.items() if n != "gcs"))
