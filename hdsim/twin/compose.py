@@ -133,7 +133,7 @@ def episode_files(world: Any, slots: Dict[str, int], out_dir: str, generation: i
                 "--sysid", str(sysid), "--home", home, "-I0", f"--serial0=udpclient:{GCS_IP}:{GCS_PORT}"]
         d = os.path.join(out_dir, "episode", service)
         os.makedirs(d, exist_ok=True)
-        _write(os.path.join(d, "frame.parm"), param_file({"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type, **SILENT_STREAMS}))
+        _write(os.path.join(d, "frame.parm"), param_file({"FRAME_CLASS": frame_class, "FRAME_TYPE": frame_type, "SYSID_THISMAV": sysid, **SILENT_STREAMS}))
         _write(os.path.join(d, "args"), " ".join(args) + "\n")
         _write(os.path.join(d, "gen"), f"{generation}\n")          # last: the supervisor restarts on this
         out[n.opaque] = {"service": service, "sysid": sysid, "slot": slot, "home": home}

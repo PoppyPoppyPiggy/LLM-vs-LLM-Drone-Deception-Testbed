@@ -80,6 +80,19 @@ class DeploymentTest(unittest.TestCase):
             self.assertRegex(text, rf"(?m)^SR0_{k}\s+0(\.0+)?$")
         self.assertIn("FRAME_CLASS", text)
 
+    def test_frame_parm_pins_each_drones_own_sysid(self):
+        """drone.parm in the image sets SYSID_THISMAV 1 and is loaded after --sysid: frame.parm (last) must pin it."""
+        import tempfile
+        from hdsim.twin.compose import episode_files
+        from hdsim.world import build_world
+        from hdsim.skills.catalog import load_attack_skills
+        w = build_world(10, 0.35, 0, load_attack_skills(), honey_roles=("follower",))
+        drones = [n for n in w.nodes if n.role != "gcs"]
+        out = tempfile.mkdtemp()
+        for f in episode_files(w, {n.id: n.slot for n in drones}, out, 1).values():
+            text = open(os.path.join(out, "episode", f["service"], "frame.parm")).read()
+            self.assertRegex(text, rf"(?m)^SYSID_THISMAV\s+{f['sysid']}(\.0+)?$")
+
     def test_no_docker_network_on_drones_and_unique_endpoints(self):
         svc = self.d["compose"]["services"]
         self.assertTrue(all(s["network_mode"] == "none" for n, s in svc.items() if n != "gcs"))
