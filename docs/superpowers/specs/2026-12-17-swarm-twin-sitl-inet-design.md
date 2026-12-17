@@ -170,6 +170,6 @@ Components
 
 ## 11. Open questions for 민성
 
-- Q1. May a honeydrone's controller change its own SITL body to keep a reply true (Section 4, item 6)?
+- Q1 (answered 12/17: yes). May a honeydrone's controller change its own SITL body to keep a reply true (Section 4, item 6)?
   Recommended: yes, logged as a defence action.
-- Q2. Keep ArduCopter 4.4.4 from DVD (recommended: yes, pinned by digest, cited as DVD's firmware).
+- Q2 (answered 12/17: yes). Keep ArduCopter 4.4.4 from DVD (recommended: yes, pinned by digest, cited as DVD's firmware).

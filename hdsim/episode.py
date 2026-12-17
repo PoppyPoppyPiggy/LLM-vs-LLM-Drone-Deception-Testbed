@@ -89,6 +89,10 @@ class _Episode:
         self.inflight: Dict[int, Any] = {}           # worker -> kernel event
         self.spent = 0.0
         self.end_reason: Optional[str] = None
+        # swarm twin (spec 2026-12-17): off = emulator link model; fake = in-process model; inet = OMNeT++/INET
+        self.twin: Any = None
+        self.twin_state: Dict[str, Any] = {"mode": self.cfg.get("twin", "off"), "valid": True, "reason": "",
+                                           "exchanges": 0, "lost": 0}
         self.retry_scheduled: Optional[float] = None
         self.first_real: Optional[float] = None
         self.first_honey: Optional[float] = None
@@ -316,12 +320,21 @@ class _Episode:
             rng = (self.__dict__.setdefault("_hrng", {}).setdefault(node.id, random.Random(f"honey:{self.seed}:{node.id}"))
                    if node.theta == "honey" else self.k.rng)
             em = _Emitter(node, self.world, defense, self.inv[node.id], rng, now)
-            if node.theta == "honey" and defense is not None and defense.skill_id is not None:
-                text, lat = await self.dfn.write_response(node, c, defense, em, self.world, rng)
+
+            async def answer():
+                if node.theta == "honey" and defense is not None and defense.skill_id is not None:
+                    return await self.dfn.write_response(node, c, defense, em, self.world, rng)
+                return render_response(c, node, em, self.world, rng), 0.0
+            twin_rec = None
+            if self.twin is not None:          # the probe and the reply cross the twin; a model's time comes on top
+                text, link_s, twin_rec, lat = await self._twin_carry(node, c, answer)
+                if text is None:
+                    break
+                lat += link_s
             else:
-                text, lat = render_response(c, node, em, self.world, rng), 0.0
-            if self.cfg.get("link_delay", True):   # every reply crosses the link; a model's time comes on top
-                lat += em.link_delay_s()
+                text, lat = await answer()
+                if self.cfg.get("link_delay", True):   # every reply crosses the link; a model's time comes on top
+                    lat += em.link_delay_s()
             total_lat += lat
             if node.theta == "honey" and getattr(self.dfn, "team_lures", False):
                 self._expose_named(text, node.opaque)   # a honeydrone reply that names the backup ground station
@@ -330,7 +343,7 @@ class _Episode:
             if marks_session(c, text):            # a granted companion login: this drone's shell answers from now on
                 self.inv[node.id].session = True
             command, response = c.raw, text
-            hist.append({"command": c.raw, "response": text, "t": round(em.t, 3)})
+            hist.append({"command": c.raw, "response": text, "t": round(em.t, 3), **({"twin": twin_rec} if twin_rec else {})})
             self.bb.remember(node.opaque, c.raw, text, now)
             line = text.splitlines()[0] if text else "(no response)"
             wire = f"$ {c.raw} -> {line}"
@@ -515,6 +528,7 @@ class _Episode:
             live.emit("goal", goal=g.id, goal_kind=g.kind, change="added", on=None, parent=None, card=None,
                       roles=list(g.roles))
         self._goals()
+        await self._twin_open()
         await self.wake("start")
         await self.dispatch()
         await self.k.run_until(float(self.cfg["window_s"]), self.handler, stop=lambda: self.end_reason is not None)
@@ -524,7 +538,60 @@ class _Episode:
         if getattr(self.atk, "ask_p", True) is False and hasattr(self.atk, "final_judgment"):
             await self.atk.final_judgment(self.bb, self.k.now)   # end-only framing: asked once, after the window
         self.cancel_inflight()
+        if self.twin is not None:
+            await self.twin.close()
         live.emit("end", reason=self.end_reason, spent=self.spent, think=dict(self.think))
+
+    async def _twin_open(self) -> None:
+        mode = self.twin_state["mode"]
+        if mode in (None, "off", False):
+            return
+        from hdsim.twin.gateway import InetGateway
+        try:
+            if mode == "fake":
+                from hdsim.twin.fake import FakeTwin
+                self.twin = FakeTwin(self.world, self.seed)
+            elif mode == "inet":
+                self.twin = await InetGateway.connect(str(self.cfg.get("twin_addr", "127.0.0.1:47800")))
+            else:
+                raise ValueError(f"twin mode {mode!r}")
+            h = await self.twin.health()
+            if not h.get("ok"):
+                self._twin_invalid(h.get("reason") or "unhealthy at start")
+        except Exception as e:          # no twin, no valid episode: never fall back to the emulator silently
+            self._twin_invalid(f"open: {e}")
+
+    def _twin_invalid(self, reason: str) -> None:
+        self.twin_state.update(valid=False, reason=str(reason)[:200])
+        live.emit("twin_invalid", reason=str(reason)[:200])
+        self._end("twin_invalid")
+
+    async def _twin_carry(self, node, c, reply_fn):
+        """One exchange through the twin: the probe (sizes only) to the target, the reply written there, the
+        reply back. Returns (text, link seconds, twin record); text None when the twin went invalid."""
+        from hdsim.twin import protocol
+        from hdsim.twin.gateway import TwinInvalid
+        kind = c.surface if c.surface in protocol.KINDS else "radio"
+        try:
+            out = await self.twin.probe("atk", node.opaque, protocol.wire_bytes(kind, c.raw), kind, t=self.k.now)
+            self.twin_state["exchanges"] += 1
+            if out["lost"]:
+                self.twin_state["lost"] += 1
+                return "(no response)", 2.0, {"hops": out["hops"], "out_s": out["delay_s"], "back_s": None, "lost": True}, 0.0
+            text, model_s = await reply_fn()
+            back = await self.twin.reply(node.opaque, "atk", protocol.wire_bytes(kind, text), kind, t=self.k.now)
+            h = await self.twin.health()
+        except TwinInvalid as e:
+            self._twin_invalid(str(e))
+            return None, 0.0, None, 0.0
+        if not h.get("ok"):
+            self._twin_invalid(h.get("reason") or "unhealthy")
+            return None, 0.0, None, 0.0
+        rec = {"hops": out["hops"], "out_s": out["delay_s"], "back_s": back["delay_s"], "lost": bool(back["lost"])}
+        if back["lost"]:
+            self.twin_state["lost"] += 1
+            return "(no response)", 2.0, rec, model_s
+        return text, out["delay_s"] + back["delay_s"], rec, model_s
 
     # ── legacy bridge: one target per visit, sequential decisions, 7 actions ──
     async def run_legacy(self) -> None:
@@ -637,6 +704,7 @@ class _Episode:
                 "first_real_compromise_s": self.first_real,
                 "first_honey_compromise_s": self.first_honey,
                 "window_s": float(self.cfg["window_s"]),
+                **({"twin": dict(self.twin_state)} if self.twin_state["mode"] not in (None, "off", False) else {}),
                 "end_reason": self.end_reason,
                 "end_time_s": round(self.k.now, 3),
                 "spent": self.spent,

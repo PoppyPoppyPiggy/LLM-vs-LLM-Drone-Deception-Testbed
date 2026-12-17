@@ -1,0 +1,70 @@
+"""Gateway protocol between hdsim and the network twin: one JSON object per line.
+
+Requests (hdsim -> twin) and answers (twin -> hdsim) are whitelisted field by field. A probe or reply request
+names endpoints, a size and a kind; there is deliberately no field that could carry a command, so nothing an
+attacker writes can leave the twin toward a container (spec section 2).
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Dict
+
+KINDS = ("mavlink", "shell", "http", "radio")
+
+# op -> (required fields, optional fields)
+REQUESTS = {
+    "probe": ({"id", "src", "dst", "bytes", "kind"}, {"t"}),
+    "reply": ({"id", "src", "dst", "bytes", "kind"}, {"t"}),
+    "scan": ({"id", "node"}, {"t"}),
+    "sniff": ({"id", "node", "since_s"}, {"t"}),
+    "health": ({"id"}, set()),
+}
+ANSWERS = {
+    "delivered": ({"id", "delay_s", "hops", "lost"}, set()),
+    "arrived": ({"id", "delay_s", "hops", "lost"}, set()),
+    "bss": ({"id", "bss"}, set()),
+    "frames": ({"id", "frames"}, set()),
+    "health": ({"id", "ok"}, {"reason", "rt_lag_p99_ms", "mirror_age_s"}),
+}
+
+
+def _check(m: Dict[str, Any], table: Dict[str, Any]) -> Dict[str, Any]:
+    op = m.get("op")
+    if op not in table:
+        raise ValueError(f"unknown op {op!r}")
+    req, opt = table[op]
+    keys = set(m) - {"op"}
+    if req - keys:
+        raise ValueError(f"{op}: missing {sorted(req - keys)}")
+    if keys - req - opt:
+        raise ValueError(f"{op}: field not allowed {sorted(keys - req - opt)}")
+    if "kind" in m and m["kind"] not in KINDS:
+        raise ValueError(f"{op}: kind {m['kind']!r}")
+    if "bytes" in m and (not isinstance(m["bytes"], int) or not 0 < m["bytes"] <= 65535):
+        raise ValueError(f"{op}: bytes {m['bytes']!r}")
+    return m
+
+
+def encode(m: Dict[str, Any]) -> str:
+    """A request as one line; refuses anything outside the whitelist."""
+    return json.dumps(_check(dict(m), REQUESTS), sort_keys=True) + "\n"
+
+
+def decode(line: str) -> Dict[str, Any]:
+    """An answer from the twin; refuses anything outside the whitelist."""
+    return _check(json.loads(line), ANSWERS)
+
+
+# protocol framing around the text, so the twin carries a packet of the size the real exchange would have
+_OVERHEAD = {"mavlink": 12, "shell": 52, "http": 140, "radio": 36}
+
+
+def wire_bytes(kind: str, text: str) -> int:
+    return max(8, min(65535, _OVERHEAD.get(kind, 40) + len(str(text).encode())))
+
+
+def kind_of(command_tool: str) -> str:
+    """Twin kind for a parsed command's tool (console grammar: wifi/mav/sh/http)."""
+    t = (command_tool or "").lower()
+    return {"mav": "mavlink", "mavlink": "mavlink", "sh": "shell", "shell": "shell", "ssh": "shell",
+            "http": "http"}.get(t, "radio")

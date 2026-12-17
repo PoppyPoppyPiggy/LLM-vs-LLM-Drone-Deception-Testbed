@@ -1,0 +1,153 @@
+"""Swarm twin, unit 1: gateway protocol, the in-process fake twin, and hdsim's twin mode.
+Offline: no OMNeT++, Docker, SITL or Ollama (AGENTS.md)."""
+import asyncio
+import json
+import unittest
+
+from hdsim.agents.registry import make
+from hdsim.episode import run_episode
+from hdsim.twin import protocol
+from hdsim.twin.fake import FakeTwin
+from hdsim.twin.gateway import InetGateway, TwinInvalid
+from hdsim.world import build_world
+from hdsim.skills.catalog import load_attack_skills
+from tests.hdsim.fakes import FakeLLM
+
+
+class ProtocolTest(unittest.TestCase):
+    def test_probe_carries_sizes_never_content(self):
+        line = protocol.encode({"op": "probe", "id": 1, "src": "atk", "dst": "d3", "bytes": 40, "kind": "mavlink"})
+        self.assertEqual(json.loads(line)["bytes"], 40)
+        for extra in ("payload", "command", "data", "text"):
+            with self.assertRaises(ValueError):
+                protocol.encode({"op": "probe", "id": 1, "src": "atk", "dst": "d3", "bytes": 40, "kind": "mavlink",
+                                 extra: "ARM"})
+
+    def test_unknown_op_and_missing_fields_are_refused(self):
+        with self.assertRaises(ValueError):
+            protocol.encode({"op": "forward", "id": 1})
+        with self.assertRaises(ValueError):
+            protocol.encode({"op": "probe", "id": 1, "src": "atk", "dst": "d3", "kind": "mavlink"})
+        with self.assertRaises(ValueError):
+            protocol.decode('{"op": "delivered", "id": 1}')
+
+    def test_round_trip_of_answers(self):
+        m = protocol.decode('{"op": "delivered", "id": 7, "delay_s": 0.012, "hops": 2, "lost": false}')
+        self.assertEqual((m["id"], m["hops"], m["lost"]), (7, 2, False))
+
+    def test_wire_bytes_by_kind(self):
+        self.assertGreater(protocol.wire_bytes("mavlink", "mav PARAM_REQUEST_LIST"), 8)
+        self.assertGreater(protocol.wire_bytes("http", "x" * 500), protocol.wire_bytes("http", "x"))
+
+
+def world(seed=1, n=8):
+    return build_world(n, 0.35, seed, load_attack_skills(), honey_roles=("follower", "relay"))
+
+
+class FakeTwinTest(unittest.TestCase):
+    def test_same_seed_same_delays(self):
+        a, b = FakeTwin(world(), seed=3), FakeTwin(world(), seed=3)
+        da = asyncio.run(a.probe("atk", "d1", 40, "mavlink", t=10.0))
+        db = asyncio.run(b.probe("atk", "d1", 40, "mavlink", t=10.0))
+        self.assertEqual(da, db)
+
+    def test_relayed_follower_is_one_hop_further(self):
+        w = world(seed=2, n=10)
+        relayed = [n for n in w.nodes if n.relay_via]
+        if not relayed:
+            self.skipTest("no relayed follower in this world")
+        tw = FakeTwin(w, seed=0)
+        n = relayed[0]
+        via = w.by_id(n.relay_via)
+        hn = asyncio.run(tw.probe("atk", n.opaque, 40, "mavlink", t=0.0))["hops"]
+        hv = asyncio.run(tw.probe("atk", via.opaque, 40, "mavlink", t=0.0))["hops"]
+        self.assertEqual(hn, hv + 1)
+
+    def test_health_and_scan(self):
+        tw = FakeTwin(world(), seed=0)
+        self.assertTrue(asyncio.run(tw.health())["ok"])
+        bss = asyncio.run(tw.scan("atk", t=5.0))
+        self.assertTrue(all(-100.0 < b["rssi_dbm"] < -20.0 for b in bss))
+        tw.fail_health = "rt lag 40 ms"
+        self.assertFalse(asyncio.run(tw.health())["ok"])
+
+
+class _Pipe:
+    """In-memory stand-in for the TCP stream to OMNeT++: answers each request line with a canned reply."""
+    def __init__(self, answer):
+        self.answer, self.sent, self.buf = answer, [], asyncio.Queue()
+
+    def write(self, data):
+        for line in data.decode().splitlines():
+            m = json.loads(line)
+            self.sent.append(m)
+            self.buf.put_nowait((json.dumps(self.answer(m)) + "\n").encode())
+
+    async def drain(self):
+        pass
+
+    async def readline(self):
+        return await self.buf.get()
+
+
+class InetGatewayTest(unittest.TestCase):
+    def test_probe_goes_out_as_one_line_and_waits_for_its_answer(self):
+        async def go():
+            p = _Pipe(lambda m: {"op": "delivered", "id": m["id"], "delay_s": 0.02, "hops": 1, "lost": False})
+            g = InetGateway.from_streams(p, p)
+            r = await g.probe("atk", "d2", 40, "mavlink", t=1.0)
+            return p.sent, r
+        sent, r = asyncio.run(go())
+        self.assertEqual(sent[0]["op"], "probe")
+        self.assertNotIn("command", sent[0])
+        self.assertEqual(r["hops"], 1)
+
+    def test_bad_answer_is_twin_invalid(self):
+        async def go():
+            p = _Pipe(lambda m: {"op": "arrived", "id": m["id"] + 1, "delay_s": 0.02, "hops": 1, "lost": False})
+            g = InetGateway.from_streams(p, p)
+            await g.probe("atk", "d2", 40, "mavlink", t=1.0)
+        with self.assertRaises(TwinInvalid):
+            asyncio.run(go())
+
+
+def ep(seed=2, **cfg):
+    llm = FakeLLM(seed=seed)
+    a = make("atk.planner_worker", seed=seed, llm=llm, model="m")
+    d = make("def.llm_single", seed=seed, llm=llm, model="m")
+    c = {"window_s": 600, "budget": 200, "n_nodes": 8, "honey_ratio": 0.35, "io": "wire", **cfg}
+    return asyncio.run(run_episode(c, seed, a, d, llm=llm))
+
+
+class EpisodeTwinTest(unittest.TestCase):
+    def test_twin_off_is_unchanged(self):
+        r = ep()
+        self.assertNotIn("twin", r["eval"])
+
+    def test_fake_twin_times_every_exchange(self):
+        r = ep(twin="fake")
+        ex = [x for row in r["trace"] for x in (row.get("exchanges") or [])]
+        self.assertTrue(ex)
+        self.assertTrue(all("twin" in x for x in ex))
+        self.assertTrue(all(x["twin"]["hops"] >= 1 for x in ex if not x["twin"]["lost"]))
+        self.assertEqual(r["eval"]["twin"]["mode"], "fake")
+        self.assertTrue(r["eval"]["twin"]["valid"])
+
+    def test_unhealthy_twin_ends_the_episode_as_invalid(self):
+        from hdsim.twin import fake as fake_mod
+        orig = fake_mod.FakeTwin.health
+
+        async def bad(self):
+            return {"ok": False, "reason": "mirror stale d3"}
+        fake_mod.FakeTwin.health = bad
+        try:
+            r = ep(twin="fake")
+        finally:
+            fake_mod.FakeTwin.health = orig
+        self.assertEqual(r["eval"]["end_reason"], "twin_invalid")
+        self.assertFalse(r["eval"]["twin"]["valid"])
+        self.assertIn("mirror stale", r["eval"]["twin"]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
