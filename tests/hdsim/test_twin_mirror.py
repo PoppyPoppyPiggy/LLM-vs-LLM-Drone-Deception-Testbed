@@ -214,3 +214,56 @@ class GcsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PymavlinkBatchTest(unittest.TestCase):
+    def test_recv_drains_waiting_messages_in_one_trip_to_the_reader_thread(self):
+        """At ~600 msg/s one executor round trip per message congests the episode loop: read in batches."""
+        from hdsim.twin.gcs import PymavlinkLink
+
+        class Msg:
+            def __init__(self, i):
+                self.i = i
+
+            def get_type(self):
+                return "HEARTBEAT"
+
+            def get_srcSystem(self):
+                return 1
+
+            def to_dict(self):
+                return {"i": self.i}
+
+        class Conn:
+            def __init__(self, n):
+                self.left, self.calls_blocking = list(range(n)), 0
+
+            def recv_match(self, blocking=False, timeout=None):
+                if blocking:
+                    self.calls_blocking += 1
+                return Msg(self.left.pop(0)) if self.left else None
+
+        link = object.__new__(PymavlinkLink)
+        link.m = Conn(300)
+        trips = []
+        loop = asyncio.new_event_loop()
+        orig = loop.run_in_executor
+
+        def counting(ex, fn, *a):
+            trips.append(1)
+            return orig(ex, fn, *a)
+        loop.run_in_executor = counting
+
+        async def go():
+            got = []
+            while True:
+                m = await link.recv(0.01)
+                if m is None:
+                    return got
+                got.append(m[2]["i"])
+        try:
+            got = loop.run_until_complete(go())
+        finally:
+            loop.close()
+        self.assertEqual(got, list(range(300)))          # order kept, nothing lost
+        self.assertLessEqual(len(trips), 5)

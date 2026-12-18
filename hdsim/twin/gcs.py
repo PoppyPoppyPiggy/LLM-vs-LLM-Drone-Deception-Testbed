@@ -7,6 +7,7 @@ attacker wrote.
 from __future__ import annotations
 
 import asyncio
+import collections
 import math
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -244,8 +245,24 @@ class PymavlinkLink:
         else:
             raise ValueError(mtype)
 
+    BATCH = 256
+
+    def _read_batch(self, timeout: float) -> list:
+        """Reader thread: wait up to `timeout` for one message, then take whatever else is already waiting."""
+        out = []
+        m = self.m.recv_match(blocking=True, timeout=timeout)
+        while m is not None and len(out) < self.BATCH:
+            if m.get_type() != "BAD_DATA":
+                out.append((m.get_srcSystem(), m.get_type(), m.to_dict()))
+            m = self.m.recv_match(blocking=False)
+        if m is not None and m.get_type() != "BAD_DATA":
+            out.append((m.get_srcSystem(), m.get_type(), m.to_dict()))
+        return out
+
     async def recv(self, timeout: float):
-        msg = await asyncio.get_event_loop().run_in_executor(None, lambda: self.m.recv_match(blocking=True, timeout=timeout))
-        if msg is None or msg.get_type() == "BAD_DATA":
-            return None
-        return msg.get_srcSystem(), msg.get_type(), msg.to_dict()
+        """One message, or None after `timeout` with nothing; messages come from the reader thread in batches so
+        the episode's loop makes one round trip per batch, not per message."""
+        buf = self.__dict__.setdefault("_buf", collections.deque())
+        if not buf:
+            buf.extend(await asyncio.get_event_loop().run_in_executor(None, self._read_batch, timeout))
+        return buf.popleft() if buf else None

@@ -572,10 +572,17 @@ class _Episode:
                 "mirror": m.summary(), "files": getattr(self.twin, "files", {})}
 
     def _clock_report(self) -> Dict[str, Any]:
-        lags = sorted(self.k.lags)
-        q = (lambda p: round(lags[min(len(lags) - 1, int(p * len(lags)))], 3)) if lags else (lambda p: None)
-        return {"mode": "realtime", "scale": self.k.scale, "events": len(lags), "lag_p50_s": q(0.5),
-                "lag_p99_s": q(0.99), "lag_max_s": round(lags[-1], 3) if lags else None}
+        def stats(xs, name):
+            xs = sorted(xs)
+            q = (lambda p: round(xs[min(len(xs) - 1, int(p * len(xs)))], 3)) if xs else (lambda p: None)
+            return {f"{name}_p50_s": q(0.5), f"{name}_p99_s": q(0.99), f"{name}_max_s": round(xs[-1], 3) if xs else None}
+        late = list(self.k.late_at_schedule)
+        loop = [max(0.0, a - b) for a, b in zip(self.k.lags, late)]
+        # lag = scheduled late (a handler's unmeasured work before it scheduled a follow-up at its own time)
+        #     + loop (the event loop busy when the event came due)
+        return {"mode": "realtime", "scale": self.k.scale, "events": len(self.k.lags), **stats(self.k.lags, "lag"),
+                "scheduled_late_events": sum(1 for x in late if x > 0), **stats(late, "scheduled_late"),
+                **stats(loop, "loop_lag")}
 
     async def _twin_open(self) -> None:
         mode = self.twin_state["mode"]
