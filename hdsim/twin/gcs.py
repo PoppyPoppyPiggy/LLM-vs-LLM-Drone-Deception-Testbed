@@ -53,11 +53,17 @@ class SwarmGcs:
         self.mission_ok: set = set()
         self._missions: Dict[int, List[Dict[str, Any]]] = {}
 
+    PUMP_BUDGET_S = 0.1
+
     # ── link ──
     async def pump(self, timeout: float = 0.05) -> int:
-        """Move everything waiting on the link into the mirror and serve mission uploads; returns how many."""
+        """Move what is waiting on the link into the mirror and serve mission uploads; returns how many. Returns
+        after a `timeout` gap or after PUMP_BUDGET_S, whichever first: a swarm streaming at the requested rates
+        never leaves a gap, and the caller's deadlines and uploads must still run."""
         n = 0
-        while True:
+        loop = asyncio.get_event_loop()
+        stop = loop.time() + max(timeout, self.PUMP_BUDGET_S)
+        while loop.time() < stop:
             m = await self.link.recv(timeout)
             if m is None:
                 return n
@@ -72,6 +78,7 @@ class SwarmGcs:
             elif mtype == "MISSION_ACK" and sid in self._missions and int(fields.get("type", 1)) == 0:
                 self.mission_ok.add(sid)
             n += 1
+        return n
 
     def _armed(self, sid: int) -> bool:
         hb = self.mirror.state(sid, self.clock()).get("heartbeat", {}) if sid in self.mirror.series else {}

@@ -112,6 +112,21 @@ class _Drones(_Link):
 
 
 class GcsTest(unittest.TestCase):
+    def test_pump_returns_under_a_continuous_stream(self):
+        """Nine drones at the requested rates never leave a 50 ms gap: pump must still hand control back."""
+        class Flood:
+            def send(self, *a, **k):
+                pass
+
+            async def recv(self, timeout):
+                await asyncio.sleep(0.001)
+                return 1, "HEARTBEAT", {"type": 2}
+        gcs = SwarmGcs(Flood(), Mirror(), world(), sysids=[1], clock=lambda: 0.0, slots={1: 0}, horizon_s=60.0)
+
+        async def go():
+            return await asyncio.wait_for(gcs.pump(0.05), timeout=2.0)
+        self.assertGreater(asyncio.run(go()), 0)
+
     def test_bring_up_requests_mission_planner_default_stream_rates(self):
         link = _Drones([1, 2])
         gcs = SwarmGcs(link, Mirror(), world(), sysids=[1, 2], clock=lambda: 5.0, slots={1: 0, 2: 1},
