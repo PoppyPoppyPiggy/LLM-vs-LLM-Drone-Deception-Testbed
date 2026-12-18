@@ -12,6 +12,13 @@ simple V1EchoApp extends UdpEchoApp
     @statistic[oneWay](title="one-way delay"; source="dataAge(packetSent)"; unit=s; record=vector; interpolationmode=none);
 }
 
+// V1 under load: radio c at (0 m, 10 m) sends Poisson background UDP to b (as v1_hwsim.sh load).
+network V1Loaded extends V1Pair
+{
+    submodules:
+        c: AdhocHost { @display("p=200,200"); }
+}
+
 network V1Pair
 {
     submodules:
