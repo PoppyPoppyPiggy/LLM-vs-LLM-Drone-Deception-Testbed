@@ -130,6 +130,14 @@ class IdentityTest(unittest.TestCase):
                              mission_id="M-1234", fallback=lambda: "EMU", identity={"sysid": None, "fw": None})
         self.assertIn("sysid: 3", out)
 
+    def test_node_without_a_firmware_body_gets_the_emulator_reply(self):
+        """The ground station has no SITL firmware (no sysid in the twin): its replies stay the emulator's, as in
+        the emulator cell, instead of crashing the episode (smoke_twin5, attacker probed the GCS)."""
+        for verb in ("mav heartbeat", "mav request_data_stream", "mav param_request_list"):
+            out = render_genuine(parse_command(verb), None, _mirror(), 10.0, airframe="hexa",
+                                 mission_id="M-1234", fallback=lambda: "EMU")
+            self.assertEqual(out, "EMU", verb)
+
 
 if __name__ == "__main__":
     unittest.main()

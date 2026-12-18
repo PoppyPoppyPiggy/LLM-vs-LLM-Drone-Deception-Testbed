@@ -13,6 +13,17 @@ def _run(k, t_end, handler):
     asyncio.run(k.run_until(t_end, handler))
 
 
+class LateSummaryTest(unittest.TestCase):
+    def test_late_events_grouped_by_the_handler_that_caused_them(self):
+        from hdsim.kernel import late_summary
+        ev = [(10.0, "reply", "action", 2.0), (20.0, "reply", "action", 5.0), (30.0, "plan", "observe", 1.0)]
+        out = late_summary(ev, top=2)
+        self.assertEqual(out["by_handler"], {"action": {"n": 2, "max_s": 5.0, "sum_s": 7.0},
+                                             "observe": {"n": 1, "max_s": 1.0, "sum_s": 1.0}})
+        self.assertEqual(out["worst"], [{"t": 20.0, "kind": "reply", "by": "action", "late_s": 5.0},
+                                        {"t": 10.0, "kind": "reply", "by": "action", "late_s": 2.0}])
+
+
 class RealtimeKernelTest(unittest.TestCase):
     def test_lag_split_into_scheduled_late_and_loop_delay(self):
         """A handler that schedules its follow-up at its own event time after unmeasured work puts that event in
@@ -31,6 +42,9 @@ class RealtimeKernelTest(unittest.TestCase):
         self.assertGreater(k.late_at_schedule[1], 9.0)
         self.assertLess(k.lags[1], 3.0)                # the event happens when it really can, not in the past
         self.assertEqual(k.late_at_schedule[0], 0.0)
+        # each late event is named, so a report can say which handler's unmeasured work made it late
+        self.assertEqual([(kind, by, late >= 9.0) for _, kind, by, late in k.late_events],
+                         [("second", "first", True)])
 
     def test_event_scheduled_in_the_past_carries_the_real_time(self):
         k = Kernel(0, realtime=True, scale=SCALE)

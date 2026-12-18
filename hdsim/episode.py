@@ -22,7 +22,7 @@ from hdsim.agents.base import Blackboard, Decision
 from hdsim.analysis import features, oddness
 from hdsim.graph import ExplorationGraph, Fact, Intent
 from hdsim.invariants import InvariantState
-from hdsim.kernel import Kernel
+from hdsim.kernel import Kernel, late_summary
 from hdsim.observe import CRED_KINDS, Defense, Observation, _Emitter, _center, _slot_pos, execute
 from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
@@ -582,7 +582,7 @@ class _Episode:
         #     + loop (the event loop busy when the event came due)
         return {"mode": "realtime", "scale": self.k.scale, "events": len(self.k.lags), **stats(self.k.lags, "lag"),
                 "scheduled_late_events": sum(1 for x in late if x > 0), **stats(late, "scheduled_late"),
-                **stats(loop, "loop_lag")}
+                **stats(loop, "loop_lag"), "scheduled_late_detail": late_summary(self.k.late_events)}
 
     async def _twin_open(self) -> None:
         mode = self.twin_state["mode"]

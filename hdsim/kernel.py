@@ -13,7 +13,7 @@ import heapq
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Awaitable, Callable, List, Optional, Set
+from typing import Dict, Awaitable, Callable, List, Optional, Set, Tuple
 
 
 @dataclass(order=True)
@@ -35,7 +35,10 @@ class Kernel:
         self.lags: List[float] = []
         self.late_at_schedule: List[float] = []   # per fired event: how far in the past it already was when scheduled
         self._late: Dict[int, float] = {}
+        # (event time, kind, kind of the handler that scheduled it, how late) for each late event
+        self.late_events: List[Tuple[float, str, str, float]] = []
         self._ctx_now: contextvars.ContextVar = contextvars.ContextVar(f"now{id(self)}", default=None)
+        self._ctx_kind: contextvars.ContextVar = contextvars.ContextVar(f"kind{id(self)}", default="")
         self._t0: Optional[float] = None
 
     @property
@@ -61,6 +64,7 @@ class Kernel:
         ev = Event(t, self._seq, kind, payload)
         if late > 0:
             self._late[ev.seq] = late
+            self.late_events.append((round(t, 3), kind, self._ctx_kind.get(), round(late, 3)))
         self._seq += 1
         heapq.heappush(self._q, ev)
         return ev
@@ -104,6 +108,7 @@ class Kernel:
 
         async def run(ev: Event) -> None:
             self._ctx_now.set(ev.time)
+            self._ctx_kind.set(ev.kind)
             try:
                 await handler(ev)
             except asyncio.CancelledError:
@@ -140,3 +145,15 @@ class Kernel:
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
         self._now = max(self._now, t_end) if not stop() else self._now
+
+
+def late_summary(late_events: List[Tuple[float, str, str, float]], top: int = 10) -> Dict[str, object]:
+    """Late events grouped by the handler whose unmeasured work made them late, plus the `top` worst."""
+    by: Dict[str, Dict[str, float]] = {}
+    for _, _, h, late in late_events:
+        d = by.setdefault(h or "(top level)", {"n": 0, "max_s": 0.0, "sum_s": 0.0})
+        d["n"] += 1
+        d["max_s"] = max(d["max_s"], late)
+        d["sum_s"] = round(d["sum_s"] + late, 3)
+    worst = sorted(late_events, key=lambda e: -e[3])[:top]
+    return {"by_handler": by, "worst": [{"t": t, "kind": k, "by": h, "late_s": x} for t, k, h, x in worst]}

@@ -48,8 +48,8 @@ def render_genuine(c: Command, sysid: int, mirror: Mirror, t: float, airframe: s
                    identity: Optional[Dict[str, Any]] = None) -> str:
     """`identity` (sysid, fw) replaces the body's own identity values: a honeydrone's reference reply carries the
     identity its story claims while every live value comes from its body."""
-    if not c.ok or c.surface != "mavlink" or c.verb not in STATE_VERBS:
-        return fallback()
+    if sysid is None or not c.ok or c.surface != "mavlink" or c.verb not in STATE_VERBS:
+        return fallback()                         # no firmware body (the ground station): the emulator's reply
     overlay = overlay or {}
     ident = identity or {}
     shown_sid = int(ident.get("sysid") if ident.get("sysid") is not None else sysid)
