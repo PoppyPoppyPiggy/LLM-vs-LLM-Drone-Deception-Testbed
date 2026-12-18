@@ -78,6 +78,11 @@ class MavlinkFramesTest(unittest.TestCase):
         m = protocol.decode('{"op": "arrived", "id": 1, "delay_s": 0.3, "hops": 1, "lost": false, "lost_frames": [1]}')
         self.assertEqual(m["lost_frames"], [1])
 
+    def test_sniff_answer_frames_are_records_not_sizes(self):
+        """The size check is for reply.frames and arrived.lost_frames only (smoke_twin8 died on a sniff answer)."""
+        m = protocol.decode('{"op": "frames", "id": 2, "frames": [{"t": 1.0, "src": "fc1", "dst": "gcs", "hex": ""}]}')
+        self.assertEqual(m["frames"][0]["src"], "fc1")
+
     def test_lost_frames_drop_their_messages_from_the_reply(self):
         text = "PARAM_VALUE id: A\nPARAM_VALUE id: B\nPARAM_VALUE id: C"
         self.assertEqual(protocol.drop_frames(text, [1]), "PARAM_VALUE id: A\nPARAM_VALUE id: C")

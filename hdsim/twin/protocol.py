@@ -51,7 +51,7 @@ def _check(m: Dict[str, Any], table: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError(f"{op}: kind {m['kind']!r}")
     if "bytes" in m and (not isinstance(m["bytes"], int) or not 0 < m["bytes"] <= 65535):
         raise ValueError(f"{op}: bytes {m['bytes']!r}")
-    for key in ("frames", "lost_frames"):
+    for key in {"reply": ("frames",), "arrived": ("lost_frames",)}.get(op, ()):
         if key in m:
             v = m[key]
             lo = 1 if key == "frames" else 0
