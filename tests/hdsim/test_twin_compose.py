@@ -60,7 +60,7 @@ class DeploymentTest(unittest.TestCase):
         for u in in_use:
             self.assertFalse(net.overlaps(ipaddress.ip_network(u)), u)
         gw = self.d["compose"]["networks"]["mgmt"]["ipam"]["config"][0]["gateway"]
-        self.assertIn(f"{gw}:", " ".join(self.d["compose"]["services"]["gcs"]["command"]))
+        self.assertIn(f"Address = {gw}", self.d["gcs_conf"])
 
     def test_firmware_streams_nothing_until_the_ground_station_asks(self):
         """ArduCopter 4.4.4's own SRn_* defaults are 0; the image's drone.parm raises them, frame.parm (loaded last)
@@ -86,9 +86,6 @@ class DeploymentTest(unittest.TestCase):
         from hdsim.twin.compose import episode_files, drone_port
         from hdsim.world import build_world
         from hdsim.skills.catalog import load_attack_skills
-        cmd = self.d["compose"]["services"]["gcs"]["command"]
-        for i in range(1, 10):
-            self.assertIn(f"0.0.0.0:{drone_port(f'fc{i}')}", cmd)
         w = build_world(10, 0.35, 0, load_attack_skills(), honey_roles=("follower",))
         drones = [n for n in w.nodes if n.role != "gcs"]
         out = tempfile.mkdtemp()
@@ -98,6 +95,26 @@ class DeploymentTest(unittest.TestCase):
             self.assertIn(f"--serial0=udpclient:10.20.1.2:{drone_port(f['service'])}", args)
             ports.add(drone_port(f["service"]))
         self.assertEqual(len(ports), len(drones))
+
+    def test_each_drone_link_carries_only_ground_station_traffic(self):
+        """A SiK pair joins one drone and the GCS: the router must not forward drone i's telemetry onto drone j's
+        link. Per-drone endpoints pass only messages from the GCS's own system id (255)."""
+        import configparser, tempfile
+        from hdsim.twin.compose import write_deployment, drone_port
+        out = tempfile.mkdtemp()
+        write_deployment(self.d, out)
+        g = self.d["compose"]["services"]["gcs"]
+        self.assertEqual(g["command"], ["-c", "/twin-gcs/main.conf"])
+        self.assertIn("./gcs:/twin-gcs:ro", g["volumes"])
+        cp = configparser.ConfigParser(); cp.optionxform = str
+        cp.read(os.path.join(out, "gcs", "main.conf"))
+        host = cp["UdpEndpoint host"]
+        self.assertEqual((host["Mode"], host["Address"], host["Port"]), ("Normal", "192.168.77.1", "14551"))
+        self.assertNotIn("AllowSrcSysOut", host)
+        for i in range(1, 10):
+            e = cp[f"UdpEndpoint fc{i}"]
+            self.assertEqual((e["Mode"], e["Address"], e["Port"]), ("Server", "0.0.0.0", str(drone_port(f"fc{i}"))))
+            self.assertEqual(e["AllowSrcSysOut"], "255")
 
     def test_frame_parm_pins_each_drones_own_sysid(self):
         """drone.parm in the image sets SYSID_THISMAV 1 and is loaded after --sysid: frame.parm (last) must pin it."""

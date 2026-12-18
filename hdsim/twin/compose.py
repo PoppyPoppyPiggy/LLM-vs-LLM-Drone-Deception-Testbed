@@ -81,6 +81,21 @@ SILENT_STREAMS = {f"SR0_{k}": 0 for k in ("RAW_SENS", "EXT_STAT", "RC_CHAN", "RA
                                          "EXTRA2", "EXTRA3", "PARAMS", "ADSB")}
 
 
+GCS_SYSID = 255          # hdsim's ground station (gcs.PymavlinkLink source_system)
+
+
+def gcs_router_conf(n_drones: int) -> str:
+    """mavlink-router configuration of the ground-station container. Each drone's endpoint stands for that
+    drone's own SiK pair, so it passes only what the ground station sends (AllowSrcSysOut); without the filter the
+    router floods every drone's telemetry onto every other drone's link. The host endpoint is unfiltered."""
+    out = ["[General]", "TcpServerPort = 0", "",
+           "[UdpEndpoint host]", "Mode = Normal", f"Address = {HOST_MGMT_IP}", f"Port = {GCS_MGMT_PORT}", ""]
+    for i in range(n_drones):
+        out += [f"[UdpEndpoint fc{i + 1}]", "Mode = Server", "Address = 0.0.0.0",
+                f"Port = {drone_port(f'fc{i + 1}')}", f"AllowSrcSysOut = {GCS_SYSID}", ""]
+    return "\n".join(out)
+
+
 def deployment(n_drones: int) -> Dict[str, Any]:
     """Compose file and network endpoints for GCS + n_drones flight controllers (written once)."""
     gcs = _endpoint("gcs", 1, "10.20.1")
@@ -90,8 +105,8 @@ def deployment(n_drones: int) -> Dict[str, Any]:
             # MAVLink router: the swarm's UDP 14550 on the twin side <-> hdsim's ground station on the host
             "image": COMPANION_IMAGE,
             "entrypoint": ["mavlink-routerd"],
-            "command": ["-e", f"{HOST_MGMT_IP}:{GCS_MGMT_PORT}"]
-                       + [f"0.0.0.0:{drone_port(f'fc{i + 1}')}" for i in range(n_drones)],
+            "command": ["-c", "/twin-gcs/main.conf"],
+            "volumes": ["./gcs:/twin-gcs:ro"],
             "networks": {"mgmt": {}},
         }}
     eps = [gcs]
@@ -109,7 +124,7 @@ def deployment(n_drones: int) -> Dict[str, Any]:
     return {"compose": {"name": "hdsim-twin", "services": services,
                         "networks": {"mgmt": {"driver": "bridge",
                                               "ipam": {"config": [{"subnet": MGMT_SUBNET, "gateway": HOST_MGMT_IP}]}}}},
-            "endpoints": eps, "gcs_ip": GCS_IP, "image": FC_IMAGE, "cruise_alt_m": CRUISE_ALT_M}
+            "endpoints": eps, "gcs_conf": gcs_router_conf(n_drones), "gcs_ip": GCS_IP, "image": FC_IMAGE, "cruise_alt_m": CRUISE_ALT_M}
 
 
 def episode_files(world: Any, slots: Dict[str, int], out_dir: str, generation: int,
@@ -163,7 +178,10 @@ def write_deployment(d: Dict[str, Any], out_dir: str) -> None:
     with open(os.path.join(out_dir, "compose.yaml"), "w") as f:
         json.dump(d["compose"], f, indent=1)
     with open(os.path.join(out_dir, "scenario.json"), "w") as f:
-        json.dump({k: v for k, v in d.items() if k != "compose"}, f, indent=1)
+        json.dump({k: v for k, v in d.items() if k not in ("compose", "gcs_conf")}, f, indent=1)
+    os.makedirs(os.path.join(out_dir, "gcs"), exist_ok=True)
+    with open(os.path.join(out_dir, "gcs", "main.conf"), "w") as f:
+        f.write(d["gcs_conf"])
 
 
 def main(argv=None) -> int:
