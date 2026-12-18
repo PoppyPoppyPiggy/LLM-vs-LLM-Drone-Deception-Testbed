@@ -282,6 +282,36 @@ class RadioValuesTest(unittest.TestCase):
         self.assertIn("ownGuardUntil = simTime() + OWN_PACKET_GUARD", cc)
         self.assertIn("if (now < ownGuardUntil)", cc)
 
+    def _src(self, name):
+        with open(os.path.join(ROOT, "twin", "omnet", "src", name)) as f:
+            return f.read()
+
+    def test_gateway_sends_a_frame_reply_frame_by_frame(self):
+        """reply.frames (hdsim/twin/protocol.py): each frame its own datagram, back to back, shaped as a MAVLink v2
+        frame so the SiK radio frames it; the answer carries lost_frames, delay to the last frame that arrived,
+        and lost only when no frame arrived. Without frames the reply is one datagram, as before."""
+        gw, app = self._src("TwinGateway.cc"), self._src("TwinProbeApp.cc")
+        self.assertIn('answer == "arrived" && m.has("frames")', gw)
+        self.assertIn("frames do not add up to bytes", gw)
+        self.assertIn("from.app->sendFrame(p.frameKeys[i], dest, f.bytes)", gw)
+        self.assertIn("if (p.frames.empty()) {\n        startLeg(key);", gw)
+        self.assertIn("isLost = arrived == 0;", gw)
+        self.assertIn('",\\"lost_frames\\":["', gw)
+        self.assertIn("(p.frames.empty() ? simTime() : p.lastArrival) - p.t0", gw)
+        self.assertIn("{0xFD, (uint8_t)(bytes - 12), 0, 0, mavSeq++, 0, 0, 0xFF, 0xFF, 0xFF}", app)
+        self.assertIn("head->getByte(0) == 0xFD", app)
+
+    def test_serial_input_fills_at_the_line_rate(self):
+        """A datagram's bytes reach the SiK radio's serial input buffer at the serial line rate; it is admitted, or
+        overflows the buffer, when its last byte has arrived, not when the datagram was handed to the line."""
+        mac, h = self._src("TwinSikMac.cc"), self._src("TwinSikMac.h")
+        self.assertIn("std::deque<LineEntry> line;", h)
+        self.assertIn("line.push_back({packet, std::move(air), now, serialInBusyUntil});", mac)
+        upper = mac[mac.index("void TwinSikMac::handleUpperPacket"):mac.index("void TwinSikMac::admit")]
+        self.assertNotIn("inputOverflow++", upper)
+        admit = mac[mac.index("void TwinSikMac::admit"):]
+        self.assertIn("if (queuedBytes + n > rxBufferBytes - 1)", admit[:admit.index("inputOverflow++")])
+
     def test_sik_link_is_point_to_point(self):
         """A SiK pair is a transparent serial bridge: no address resolution on the air, so the twin's SiK
         interface is point-to-point (a broadcast interface made INET run ARP over it, 120 s cache, 1 s retry)."""
