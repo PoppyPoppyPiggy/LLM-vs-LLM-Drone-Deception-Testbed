@@ -20,7 +20,10 @@ from hdsim.twin.responder import body_view, render_genuine
 
 ATTACKER_BEHIND_M = 150.0
 POSITIONS_PERIOD_S = 0.5
-MIRROR_MAX_AGE_S = 1.0
+# A ground station declares the link lost after 3.5 s without hearing the vehicle (QGroundControl
+# src/Vehicle/VehicleLinkManager.h _heartbeatMaxElpasedMSecs = 3500); shorter gaps are part of a real radio link and
+# are recorded (eval.twin.mirror.gaps), not treated as a broken twin.
+MIRROR_MAX_AGE_S = 3.5
 
 
 def attacker_position(world: Any, t: float) -> List[float]:

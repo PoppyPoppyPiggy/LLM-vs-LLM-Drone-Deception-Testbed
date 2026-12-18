@@ -61,6 +61,12 @@ class MirrorTest(unittest.TestCase):
         m.ingest(1, "AUTOPILOT_VERSION", {"flight_sw_version": 1}, 0.5)
         self.assertEqual(m.response_times("AUTOPILOT_VERSION"), [1.5])
 
+    def test_gaps_over_one_second_are_recorded_per_drone(self):
+        m = Mirror()
+        for t in (0.0, 0.5, 2.0, 2.5, 5.5):
+            m.ingest(3, "HEARTBEAT", {"type": 2}, t)
+        self.assertEqual(m.summary()["gaps"], {3: [1.5, 3.0]})
+
     def test_unknown_drone_has_no_state(self):
         with self.assertRaises(KeyError):
             self.m.state(9, t=1.0)

@@ -174,8 +174,11 @@ Each line is a value the paper states; none is tuned after a run.
   would again need the token-rate model that R2 questioned.
 - GPU contention: one run at a time on the GPU (no parallel smokes), and Ollama's own durations
   (prompt_eval, eval, load) are logged per call so queueing can be reported separately.
-- Twin health is part of the clock: INET real-time lag (p99 must stay under 5 ms), mirror freshness (< 1 s per
-  drone), SITL heartbeat rate. A breach marks the episode invalid and stops it; it is never silently continued.
+- Twin health is part of the clock: INET real-time lag (p99 over the whole episode must stay under 5 ms; max and
+  count over 5 ms reported), mirror freshness (no drone silent for more than 3.5 s, the comm-loss limit of a ground
+  station: QGroundControl VehicleLinkManager _heartbeatMaxElpasedMSecs; changed 12/18 from 1 s, which flagged
+  ordinary gaps of a faded SiK link; every silence over 1 s is reported in eval.twin.mirror.gaps), SITL heartbeat
+  rate. A breach marks the episode invalid and stops it; it is never silently continued.
 
 ## 6. Validation for the paper
 

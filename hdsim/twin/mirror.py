@@ -14,12 +14,14 @@ POSITION = "GLOBAL_POSITION_INT"
 
 
 class Mirror:
+    GAP_S = 1.0
     def __init__(self) -> None:
         self.series: Dict[int, Dict[str, Tuple[List[float], List[Dict[str, Any]]]]] = defaultdict(dict)
         self.params: Dict[int, Dict[str, float]] = defaultdict(dict)
         self.param_count: Dict[int, int] = {}
         self.param_seen: Dict[int, List[Tuple[float, str]]] = defaultdict(list)
         self.last: Dict[int, float] = {}
+        self.gaps: Dict[int, List[float]] = defaultdict(list)    # silences over GAP_S between a drone's messages
         self.pending: Dict[Tuple[int, str], List[float]] = defaultdict(list)
         self.rtt: Dict[str, List[float]] = defaultdict(list)
 
@@ -27,6 +29,9 @@ class Mirror:
         ts, vs = self.series[sysid].setdefault(mtype, ([], []))
         i = bisect.bisect_right(ts, t)
         ts.insert(i, t); vs.insert(i, dict(fields))
+        prev = self.last.get(sysid)
+        if prev is not None and t - prev > self.GAP_S:
+            self.gaps[sysid].append(round(t - prev, 3))
         self.last[sysid] = max(self.last.get(sysid, t), t)
         if mtype == "PARAM_VALUE":
             name = str(fields.get("param_id", "")).rstrip("\x00")
@@ -95,4 +100,5 @@ class Mirror:
         return {"drones": sorted(self.series), "messages": {s: {m: len(v[0]) for m, v in d.items()}
                                                            for s, d in self.series.items()},
                 "param_count": dict(self.param_count),
+                "gaps": {s: list(g) for s, g in self.gaps.items()},
                 "response_times": {m: len(v) for m, v in self.rtt.items()}}

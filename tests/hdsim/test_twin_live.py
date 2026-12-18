@@ -114,10 +114,25 @@ class LiveTwinTest(unittest.TestCase):
             tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
             for f in tw.files.values():
                 tw.mirror.ingest(f["sysid"], "HEARTBEAT", {"type": 2}, 1.0)
-            clock["t"] = 3.0
+            clock["t"] = 5.0
             return (await tw.health())["ok"]
         self.assertTrue(asyncio.run(ok_at(50.0)))
         self.assertFalse(asyncio.run(ok_at(1.0)))
+
+    def test_a_telemetry_gap_shorter_than_comm_loss_keeps_the_episode_valid(self):
+        """A ground station declares the link lost after 3.5 s without a message (QGroundControl
+        VehicleLinkManager _heartbeatMaxElpasedMSecs); shorter gaps happen on a real radio and are recorded."""
+        from hdsim.twin.compose import episode_files
+
+        async def ok_after(gap):
+            w, drones, gcs, tw, clock = _setup()
+            tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+            for f in tw.files.values():
+                tw.mirror.ingest(f["sysid"], "HEARTBEAT", {"type": 2}, 1.0)
+            clock["t"] = 1.0 + gap
+            return (await tw.health())["ok"]
+        self.assertTrue(asyncio.run(ok_after(2.0)))
+        self.assertFalse(asyncio.run(ok_after(4.0)))
 
     def test_attacker_follows_behind_the_formation(self):
         w, *_ = _setup()
