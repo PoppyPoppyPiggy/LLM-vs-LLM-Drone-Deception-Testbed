@@ -65,7 +65,17 @@ class MirrorTest(unittest.TestCase):
         m = Mirror()
         for t in (0.0, 0.5, 2.0, 2.5, 5.5):
             m.ingest(3, "HEARTBEAT", {"type": 2}, t)
-        self.assertEqual(m.summary()["gaps"], {3: [1.5, 3.0]})
+        gaps = m.summary()["gaps"][3]
+        self.assertEqual([(g["t"], g["s"]) for g in gaps], [(0.5, 1.5), (2.5, 3.0)])
+        self.assertTrue(all(isinstance(g["wall"], float) for g in gaps))
+
+    def test_gap_start_moves_with_the_episode_clock(self):
+        """Each gap carries its start time so it can be matched against the radio's per-pair vectors."""
+        m = Mirror()
+        m.ingest(3, "HEARTBEAT", {"type": 2}, 10.0)
+        m.ingest(3, "HEARTBEAT", {"type": 2}, 12.0)
+        m.shift(-10.0)
+        self.assertEqual(m.summary()["gaps"][3][0]["t"], 0.0)
 
     def test_unknown_drone_has_no_state(self):
         with self.assertRaises(KeyError):
@@ -155,6 +165,8 @@ class GcsTest(unittest.TestCase):
             return calls["n"] > 2
         asyncio.run(gcs.keep(until, period_s=0.01))
         self.assertIn("REQUEST_DATA_STREAM", [mt for s, mt, f in link.sent])
+        # every in-episode re-request is logged with its time, to check it against stalls seen on the radio side
+        self.assertEqual(m.summary()["stream_rerequests"], {1: [10.0]})
 
     def test_bring_up_repeats_requests_a_booting_firmware_ignored(self):
         """The firmware restarts when the episode starts; what the GCS sends in its first seconds is dropped.

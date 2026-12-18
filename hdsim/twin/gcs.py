@@ -223,6 +223,7 @@ class SwarmGcs:
                 if sid in self.mirror.last and not self._streaming(sid) \
                         and loop.time() - asked.get(sid, -1e9) >= self.RETRY_S:
                     self._request_streams(sid)
+                    self.mirror.stream_rerequest(sid, self.clock())
                     asked[sid] = loop.time()
 
 

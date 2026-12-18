@@ -7,6 +7,7 @@ mobility feed read from it.
 from __future__ import annotations
 
 import bisect
+import time
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -21,8 +22,11 @@ class Mirror:
         self.param_count: Dict[int, int] = {}
         self.param_seen: Dict[int, List[Tuple[float, str]]] = defaultdict(list)
         self.last: Dict[int, float] = {}
-        self.gaps: Dict[int, List[float]] = defaultdict(list)    # silences over GAP_S between a drone's messages
+        # silences over GAP_S between a drone's messages: t = start (episode clock), s = length, wall = unix time
+        # the gap ended (to match it against the network twin's per-pair radio vectors)
+        self.gaps: Dict[int, List[Dict[str, float]]] = defaultdict(list)
         self.pending: Dict[Tuple[int, str], List[float]] = defaultdict(list)
+        self.rerequests: Dict[int, List[float]] = defaultdict(list)   # in-episode stream re-requests (GCS keep())
         self.rtt: Dict[str, List[float]] = defaultdict(list)
 
     def ingest(self, sysid: int, mtype: str, fields: Dict[str, Any], t: float) -> None:
@@ -31,7 +35,7 @@ class Mirror:
         ts.insert(i, t); vs.insert(i, dict(fields))
         prev = self.last.get(sysid)
         if prev is not None and t - prev > self.GAP_S:
-            self.gaps[sysid].append(round(t - prev, 3))
+            self.gaps[sysid].append({"t": round(prev, 3), "s": round(t - prev, 3), "wall": time.time()})
         self.last[sysid] = max(self.last.get(sysid, t), t)
         if mtype == "PARAM_VALUE":
             name = str(fields.get("param_id", "")).rstrip("\x00")
@@ -52,8 +56,15 @@ class Mirror:
         for k in self.param_seen:
             self.param_seen[k] = [(x + dt, n) for x, n in self.param_seen[k]]
         self.last = {k: v + dt for k, v in self.last.items()}
+        for g in self.gaps.values():
+            for x in g:
+                x["t"] = round(x["t"] + dt, 3)
         for k in self.pending:
             self.pending[k] = [x + dt for x in self.pending[k]]
+
+    def stream_rerequest(self, sysid: int, t: float) -> None:
+        """The ground station asked a heard drone for its streams again during the episode."""
+        self.rerequests[sysid].append(round(t, 3))
 
     def request(self, sysid: int, answer_type: str, t: float) -> None:
         """The ground station sent a request whose answer is `answer_type`: time the firmware's answer."""
@@ -100,5 +111,6 @@ class Mirror:
         return {"drones": sorted(self.series), "messages": {s: {m: len(v[0]) for m, v in d.items()}
                                                            for s, d in self.series.items()},
                 "param_count": dict(self.param_count),
-                "gaps": {s: list(g) for s, g in self.gaps.items()},
+                "gaps": {s: [dict(x) for x in g] for s, g in self.gaps.items()},
+                "stream_rerequests": {s: list(v) for s, v in self.rerequests.items()},
                 "response_times": {m: len(v) for m, v in self.rtt.items()}}
