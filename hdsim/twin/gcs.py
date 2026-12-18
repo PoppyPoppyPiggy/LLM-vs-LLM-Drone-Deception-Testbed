@@ -104,9 +104,22 @@ class SwarmGcs:
         items += [{"command": "MAV_CMD_NAV_WAYPOINT", "x": q["lat_int"], "y": q["lon_int"], "z": alt} for q in pts[1:]]
         return [dict(it, seq=i, count=len(items)) for i, it in enumerate(items)]
 
+    STREAM_MIN_POS = 3          # positions within STREAM_WINDOW_S that show a configured stream (2 Hz requested)
+    STREAM_WINDOW_S = 2.0
+
+    def _streaming(self, sid: int) -> bool:
+        ts = self.mirror.series.get(sid, {}).get("GLOBAL_POSITION_INT", ([], []))[0]
+        now = self.clock()
+        return sum(1 for x in ts if now - self.STREAM_WINDOW_S <= x <= now + 1e-9) >= self.STREAM_MIN_POS
+
     def _answered(self, sid: int) -> bool:
-        series = self.mirror.series.get(sid, {})
-        return bool(self.mirror.params.get(sid)) and "GLOBAL_POSITION_INT" in series
+        """Parameters received and positions arriving at the requested rate (a firmware that is still booting can
+        send one message of each stream and fall silent)."""
+        return bool(self.mirror.params.get(sid)) and self._streaming(sid)
+
+    def _request_streams(self, sid: int) -> None:
+        for stream, hz in STREAM_RATES_HZ.items():
+            self.link.send(sid, "REQUEST_DATA_STREAM", stream=stream, rate_hz=hz)
 
     async def _setup(self, deadline: float) -> bool:
         """Stream rates, parameter download, version and speed; repeated every RETRY_S to a drone that has not yet
@@ -118,8 +131,7 @@ class SwarmGcs:
             if not todo:
                 return True
             for sid in todo:
-                for stream, hz in STREAM_RATES_HZ.items():
-                    self.link.send(sid, "REQUEST_DATA_STREAM", stream=stream, rate_hz=hz)
+                self._request_streams(sid)
                 now = self.clock()
                 if not self.mirror.params.get(sid):
                     self.link.send(sid, "PARAM_REQUEST_LIST")
@@ -201,9 +213,17 @@ class SwarmGcs:
         return True
 
     async def keep(self, until: Callable[[], bool], period_s: float = 0.5) -> None:
-        """During the episode: keep the mirror current (the drones fly their missions in AUTO)."""
+        """During the episode: keep the mirror current (the drones fly their missions in AUTO). A drone still heard
+        whose stream has stopped is asked for its streams again, every RETRY_S at most, as ground stations do."""
+        asked: Dict[int, float] = {}
+        loop = asyncio.get_event_loop()
         while not until():
             await self.pump(period_s)
+            for sid in self.sysids:
+                if sid in self.mirror.last and not self._streaming(sid) \
+                        and loop.time() - asked.get(sid, -1e9) >= self.RETRY_S:
+                    self._request_streams(sid)
+                    asked[sid] = loop.time()
 
 
 class PymavlinkLink:

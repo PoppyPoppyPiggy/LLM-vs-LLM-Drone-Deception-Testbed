@@ -123,5 +123,13 @@ class BodyStateTest(unittest.TestCase):
         self.assertEqual(st["clock"]["time_boot_ms"], 601000)
 
 
+
+class IdentityTest(unittest.TestCase):
+    def test_identity_without_a_sysid_shows_the_bodys_own(self):
+        out = render_genuine(parse_command("mav heartbeat"), 3, _mirror(), 10.0, airframe="hexa",
+                             mission_id="M-1234", fallback=lambda: "EMU", identity={"sysid": None, "fw": None})
+        self.assertIn("sysid: 3", out)
+
+
 if __name__ == "__main__":
     unittest.main()

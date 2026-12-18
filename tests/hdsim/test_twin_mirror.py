@@ -116,13 +116,46 @@ class _Drones(_Link):
         elif mtype == "PARAM_REQUEST_LIST":
             self.incoming.append((sysid, "PARAM_VALUE", {"param_id": "SYSID_THISMAV", "param_value": float(sysid),
                                                          "param_count": 1}))
-        elif mtype == "REQUEST_DATA_STREAM" and f.get("stream") == "POSITION":
-            self.incoming.append((sysid, "GLOBAL_POSITION_INT", {"relative_alt": 0, "lat": 0, "lon": 0}))
+        elif mtype == "REQUEST_DATA_STREAM" and f.get("stream") == "POSITION" and not getattr(self, "mute", set()) & {sysid}:
+            for _ in range(3):
+                self.incoming.append((sysid, "GLOBAL_POSITION_INT", {"relative_alt": 0, "lat": 0, "lon": 0}))
         elif mtype == "COMMAND_LONG" and f.get("command") == "MAV_CMD_NAV_TAKEOFF":
             self.incoming.append((sysid, "GLOBAL_POSITION_INT", {"relative_alt": 50000, "lat": 0, "lon": 0}))
 
 
 class GcsTest(unittest.TestCase):
+    def test_one_stray_position_is_not_a_configured_stream(self):
+        """A firmware still booting can send each stream message once and fall silent: setup is done only when
+        positions keep coming."""
+        class OneShot(_Drones):
+            def send(self, sysid, mtype, **f):
+                if mtype == "REQUEST_DATA_STREAM" and f.get("stream") == "POSITION":
+                    self.n = getattr(self, "n", 0) + 1
+                    if self.n <= 2:                       # first requests: one position, then silence
+                        _Link.send(self, sysid, mtype, **f)
+                        self.incoming.append((sysid, "GLOBAL_POSITION_INT", {"relative_alt": 0}))
+                        return
+                super().send(sysid, mtype, **f)
+        link = OneShot([1], ready_after=0)
+        gcs = SwarmGcs(link, Mirror(), world(), sysids=[1], clock=lambda: 5.0, slots={1: 0}, horizon_s=600.0)
+        gcs.ARM_RETRY_S = gcs.RETRY_S = 0.0
+        self.assertTrue(asyncio.run(gcs.bring_up(timeout_s=3.0)), gcs.problem)
+        self.assertGreater(sum(1 for s, m, f in link.sent if m == "REQUEST_DATA_STREAM" and f["stream"] == "POSITION"), 2)
+
+    def test_keep_asks_again_when_a_drones_stream_stops(self):
+        t = {"now": 10.0}
+        link = _Link([(1, "HEARTBEAT", {"type": 2})])
+        m = Mirror()
+        m.ingest(1, "GLOBAL_POSITION_INT", {"lat": 0}, 5.0)          # last position 5 s ago
+        gcs = SwarmGcs(link, m, world(), sysids=[1], clock=lambda: t["now"], slots={1: 0}, horizon_s=60.0)
+        calls = {"n": 0}
+
+        def until():
+            calls["n"] += 1
+            return calls["n"] > 2
+        asyncio.run(gcs.keep(until, period_s=0.01))
+        self.assertIn("REQUEST_DATA_STREAM", [mt for s, mt, f in link.sent])
+
     def test_bring_up_repeats_requests_a_booting_firmware_ignored(self):
         """The firmware restarts when the episode starts; what the GCS sends in its first seconds is dropped.
         A ground station repeats unanswered requests (stream rates, parameters, mission count) until answered."""

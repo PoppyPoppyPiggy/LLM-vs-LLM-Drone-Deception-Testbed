@@ -52,7 +52,7 @@ def render_genuine(c: Command, sysid: int, mirror: Mirror, t: float, airframe: s
         return fallback()
     overlay = overlay or {}
     ident = identity or {}
-    shown_sid = int(ident.get("sysid", sysid))
+    shown_sid = int(ident.get("sysid") if ident.get("sysid") is not None else sysid)
     st = mirror.state(sysid, t) if sysid in mirror.series else {}
     if c.verb == "heartbeat":
         hb = st.get("heartbeat")
