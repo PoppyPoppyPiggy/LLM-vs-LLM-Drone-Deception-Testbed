@@ -1,6 +1,8 @@
 package twin;
 
 import inet.applications.contract.IApp;
+import inet.linklayer.base.MacProtocolBase;
+import inet.linklayer.contract.IMacProtocol;
 import inet.mobility.base.MovingMobilityBase;
 import inet.physicallayer.wireless.common.contract.packetlevel.IPathLoss;
 import inet.routing.aodv.Aodv;
@@ -96,4 +98,44 @@ simple TwinGateway
         double lagBound @unit(s) = default(5ms);       // spec section 5: real-time lag p99 must stay under 5 ms
         int maxSniffFrames = default(500);
         int maxAnswerBytes = default(60000);           // one answer line stays under asyncio's 64 KiB limit
+}
+
+// SiK telemetry radio link layer (ArduPilot/SiK master dc90d9d, Firmware/radio): TDM windows, MAVLink framing,
+// serial buffers; no ACK, no retransmission. Defaults are SiK's; radio.ini sets and cites each value.
+simple TwinSikMac extends MacProtocolBase like IMacProtocol
+{
+    parameters:
+        @class(twin::TwinSikMac);
+        @display("i=block/rxtx");
+        string address @mutable = default("auto");
+        int mtu @unit(B) = default(1500B);
+        int airRate = default(64);                    // AIR_SPEED, kbit/s (parameters.c:59)
+        int serialSpeed = default(57600);             // SERIAL_SPEED 57 = 57600 baud (parameters.c:58)
+        bool ecc = default(false);                    // ECC (parameters.c:62); true is not modelled
+        bool mavlinkFraming = default(true);          // MAVLINK (parameters.c:63)
+        int maxWindow = default(131);                 // MAX_WINDOW, ms (parameters.c:72)
+        int preambleNibbles = default(16);            // radio_443x.c:857
+        bool hopping = default(true);                 // NUM_CHANNELS > 1: the 0.4 s regulatory cap applies
+        int serialInputBuffer = default(1850);        // RX_BUFF_MAX, bytes (serial.c:61)
+        int serialOutputBuffer = default(645);        // TX_BUFF_MAX, bytes (serial.c:62)
+        int tdmPhase = default(0);                    // 0 or 1: which half of the TDM round is this radio's window
+        bool listenOnly = default(false);             // a receive-only radio (the attacker's capture)
+        double retention @unit(s) = default(5s);      // bookkeeping: how long sent datagrams stay for the receiver
+}
+
+// Offline stand-in for a MAVLink stream (one MAVLink 2 frame per UDP datagram, one periodic stream per type).
+simple TwinMavLoadApp like IApp
+{
+    parameters:
+        @class(twin::TwinMavLoadApp);
+        @display("i=block/app");
+        int localPort = default(14550);
+        string destAddresses = default("");           // space-separated; empty: receive only
+        int destPort = default(14550);
+        string streams = default("");                 // "payloadBytes@hz ..."
+        int sysid = default(1);
+        double startTime @unit(s) = default(2s);
+    gates:
+        input socketIn @labels(UdpCommand/up);
+        output socketOut @labels(UdpCommand/down);
 }

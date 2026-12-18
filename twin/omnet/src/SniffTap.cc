@@ -16,6 +16,7 @@
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/transportlayer/udp/UdpHeader_m.h"
 #include "TwinGateway.h"
+#include "TwinSikMac.h"
 
 namespace twin {
 
@@ -31,7 +32,7 @@ class Collector : public PacketDissector::ICallback
   public:
     SniffedFrame& f;
     MacAddress tx, rx;
-    bool seenUdp = false, havePayload = false;
+    bool seenUdp = false, havePayload = false, sik = false;
     Ptr<const Chunk> payload;
 
     explicit Collector(SniffedFrame& frame) : f(frame) {}
@@ -51,6 +52,16 @@ class Collector : public PacketDissector::ICallback
         else if (auto h = dynamicPtrCast<const CsmaCaMacHeader>(chunk)) {
             tx = h->getTransmitterAddress();
             rx = h->getReceiverAddress();
+        }
+        else if (auto h = dynamicPtrCast<const SikHeader>(chunk)) {
+            // a SiK packet carries no addresses and no IP: what a receiver hears is the serial bytes (MAVLink)
+            tx = h->getTransmitter();
+            sik = true;
+            f.proto = "sik";
+        }
+        else if (sik && !havePayload) {
+            payload = chunk;
+            havePayload = true;
         }
         else if (auto h = dynamicPtrCast<const Ipv4Header>(chunk)) {
             f.ipSrc = h->getSrcAddress().str();
@@ -156,7 +167,7 @@ void SniffTap::capture(Packet *packet, const std::string& medium)
         delete copy;
     }
     f.src = collector.tx.isUnspecified() ? "" : gateway->nameOfMac(collector.tx);   // ACKs carry no transmitter
-    f.dst = collector.rx.isBroadcast() ? "broadcast" : gateway->nameOfMac(collector.rx);
+    f.dst = collector.sik ? "" : collector.rx.isBroadcast() ? "broadcast" : gateway->nameOfMac(collector.rx);
     if (collector.havePayload && collector.payload != nullptr) {
         try {
             if (auto bytes = dynamicPtrCast<const BytesChunk>(collector.payload))

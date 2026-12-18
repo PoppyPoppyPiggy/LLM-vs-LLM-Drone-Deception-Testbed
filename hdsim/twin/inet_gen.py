@@ -12,7 +12,8 @@
   twin.ini         gateway hosts and origin, MAC addresses, initial positions, the GCS's and the attacker's radio
                    counts, and each pair's channel (903 MHz + 0.5 MHz x (N - 1); see radio.ini)
   live.ini         TAP device per container stand-in (ExtUpperEthernetInterface)
-  offline.ini      simulated stand-ins instead (no TAP): each drone sends SITL-sized telemetry to the GCS
+  offline.ini      simulated stand-ins instead (no TAP): each drone sends the measured MAVLink stream to the GCS,
+                   the GCS its heartbeat to each drone
   net-up.sh        the one-time wiring (sudo): per endpoint a TAP owned by the invoking user, a veth pair, tc mirred
                    redirects both ways, lab0 in the container with its address and routes; no IP on the host side
   net-down.sh      removes what net-up.sh made
@@ -222,24 +223,40 @@ def live_ini(p: Dict[str, Any]) -> str:
     return "\n".join(out + [""])
 
 
+# A drone's MAVLink stream as the live twin measured it (bring-up seed 0 on 2026-12-18, firmware streaming at the
+# rates hdsim's ground station requests, parameter download included): one stream per message type, "MAVLink
+# payload bytes@Hz" (payload length from pymavlink's definition; the six types under 8 bytes are counted as 8, the
+# stand-in's smallest frame). 68.1 messages/s in all, as counted at the drone container's interface.
+DRONE_STREAMS = (
+    "25@11.983 28@3.347 20@2.585 44@2.161 24@2.025 43@1.695 28@1.686 8@1.686 8@1.686 26@1.686 8@1.686 37@1.686 "
+    "42@1.686 29@1.686 24@1.686 24@1.686 16@1.686 16@1.686 52@1.678 12@1.678 28@1.678 8@1.678 39@1.669 22@1.669 "
+    "26@1.669 32@1.653 54@1.619 44@1.466 12@1.458 28@1.441 44@1.119 9@1.102 51@0.932 18@0.500 54@0.466 10@0.364 "
+    "16@0.102 8@0.042 78@0.025 20@0.017 60@0.017 8@0.008 8@0.008 8@0.008")
+GCS_STREAMS = "9@1"            # the ground station's HEARTBEAT to each drone, 1 Hz
+
+
 def offline_ini(p: Dict[str, Any]) -> str:
-    """Simulated stand-ins: each flight controller sends a MAVLink-sized datagram to the GCS at 4 Hz (DVD's
-    SR0_* stream rate), so the telemetry path, its routes and the attacker's capture can be checked offline."""
+    """Simulated stand-ins: each flight controller sends the measured MAVLink stream (DRONE_STREAMS, one MAVLink 2
+    frame per UDP datagram) to the GCS, which sends its heartbeat to each; both record one-way delay and losses, so
+    the telemetry links (SiK TDM), their routes and the attacker's capture can be checked offline."""
     gcs = p["gcs"]
-    return "\n".join([
+    drones = " ".join(d["ep"]["ip"] for d in p["drones"])
+    lines = [
         f"# {HEADER}",
         '*.*_ctr.eth[*].typename = "EthernetInterface"',
         "*.*_ctr.hasUdp = true",
         "*.*_ctr.numApps = 1",
-        '*.gcs_ctr.app[0].typename = "UdpSink"',
-        "*.gcs_ctr.app[0].localPort = 14550",
-        '*.fc*_ctr.app[0].typename = "UdpBasicApp"',
+        '*.*_ctr.app[0].typename = "TwinMavLoadApp"',
+        "*.*_ctr.app[0].localPort = 14550",
+        "*.*_ctr.app[0].destPort = 14550",
+        "*.*_ctr.app[0].startTime = uniform(2s, 3s)",
+        f'*.gcs_ctr.app[0].destAddresses = "{drones}"',
+        f'*.gcs_ctr.app[0].streams = "{GCS_STREAMS}"',
+        "*.gcs_ctr.app[0].sysid = 255",
         f'*.fc*_ctr.app[0].destAddresses = "{gcs["ip"]}"',
-        "*.fc*_ctr.app[0].destPort = 14550",
-        "*.fc*_ctr.app[0].messageLength = 40B",
-        "*.fc*_ctr.app[0].sendInterval = 0.25s",
-        "*.fc*_ctr.app[0].startTime = uniform(2s, 3s)",
-        ""])
+        f'*.fc*_ctr.app[0].streams = "{DRONE_STREAMS}"']
+    lines += [f"*.{d['name']}_ctr.app[0].sysid = {d['pair']}" for d in p["drones"]]
+    return "\n".join(lines + [""])
 
 
 _NET_UP_HEAD = r"""#!/usr/bin/env bash

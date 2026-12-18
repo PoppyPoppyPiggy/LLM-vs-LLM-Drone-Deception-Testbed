@@ -5,7 +5,8 @@ import inet.node.inet.Router;
 import inet.node.inet.StandardHost;
 
 // A swarm drone's network side: the companion with both radios, its flight controller's container behind eth0.
-// wlan0 = mesh (802.11a ad hoc + AODV), wlan1 = telemetry (APSK, CSMA/CA; this drone's own SiK pair with the GCS);
+// wlan0 = mesh (802.11a ad hoc + AODV), wlan1 = telemetry (APSK radio, SiK TDM link layer: this drone's own SiK
+// pair with the GCS);
 // IP forwarding between them and eth0.
 module TwinDrone extends Router
 {
@@ -25,8 +26,9 @@ module TwinDrone extends Router
         wlan[0].radio.radioMediumModule = "meshMedium";
         wlan[1].typename = "WirelessInterface";
         wlan[1].radio.typename = "ApskScalarRadio";
-        wlan[1].mac.typename = "CsmaCaMac";
-        wlan[1].queue.typename = "DropTailQueue";
+        wlan[1].mac.typename = "TwinSikMac";
+        wlan[1].mac.tdmPhase = 1;                          // the pair's GCS radio holds phase 0
+        wlan[1].queue.typename = "PacketQueue";            // TwinSikMac drains it into its serial input buffer
         wlan[1].radio.radioMediumModule = "telemetryMedium";
     submodules:
         aodv: TwinAodv {
@@ -61,15 +63,16 @@ module TwinGcs extends Router
         mobility.typename = "LivePositionMobility";
         wlan[*].typename = "WirelessInterface";
         wlan[*].radio.typename = "ApskScalarRadio";
-        wlan[*].mac.typename = "CsmaCaMac";
-        wlan[*].queue.typename = "DropTailQueue";
+        wlan[*].mac.typename = "TwinSikMac";
+        wlan[*].mac.tdmPhase = 0;
+        wlan[*].queue.typename = "PacketQueue";
         wlan[*].radio.radioMediumModule = "telemetryMedium";
 }
 
 // The simulated attacker: a mesh radio with AODV (it talks to the swarm only as a mesh peer) and, for the telemetry
 // band, one receiver per SiK pair's channel (a wideband SDR capture of the band), wlan[1..N], none with an IP
-// address, so nothing is ever sent on them (no route, no ARP; frames to other stations get no ACK): it overhears
-// every GCS link. SniffTap counts any transmission on them, and one fails the twin's health. (INET 4.5.4's
+// address and a listen-only TwinSikMac, so nothing is ever sent on them (SiK has no ACK): it overhears every GCS
+// link. SniffTap counts any transmission on them, and one fails the twin's health. (INET 4.5.4's
 // initialRadioMode = receiver crashes in the radio medium's cache at initialization, so the MAC's own receiver
 // mode is relied on instead.) It forwards nothing. The generator sets the count and SniffTap's radio list.
 module TwinAttacker extends AdhocHost
@@ -89,8 +92,9 @@ module TwinAttacker extends AdhocHost
         wlan[0].radio.radioMediumModule = "meshMedium";
         wlan[1..].typename = "WirelessInterface";
         wlan[1..].radio.typename = "ApskScalarRadio";
-        wlan[1..].mac.typename = "CsmaCaMac";
-        wlan[1..].queue.typename = "DropTailQueue";
+        wlan[1..].mac.typename = "TwinSikMac";
+        wlan[1..].mac.listenOnly = true;
+        wlan[1..].queue.typename = "PacketQueue";
         wlan[1..].radio.radioMediumModule = "telemetryMedium";
     submodules:
         aodv: TwinAodv {

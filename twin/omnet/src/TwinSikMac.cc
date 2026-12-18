@@ -1,0 +1,644 @@
+#include "TwinSikMac.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+#include "inet/common/ModuleAccess.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/Simsignals.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/common/packet/dissector/ProtocolDissector.h"
+#include "inet/common/packet/dissector/ProtocolDissectorRegistry.h"
+#include "inet/linklayer/common/InterfaceTag_m.h"
+#include "inet/linklayer/common/MacAddressTag_m.h"
+#include "inet/networklayer/common/IpProtocolId_m.h"
+#include "inet/networklayer/ipv4/Ipv4Header_m.h"
+
+namespace twin {
+
+using namespace omnetpp;
+using namespace inet;
+using namespace inet::physicallayer;
+
+const Protocol sikTdm("sikTdm", "SiK TDM", Protocol::LinkLayer);
+
+Define_Module(TwinSikMac);
+
+namespace {
+
+constexpr int MAX_PACKET_LENGTH = 252;          // radio.h:58
+constexpr int TRAILER_BYTES = 2;                // struct tdm_trailer, tdm.c:142-150 (no AES)
+constexpr int PACKET_OVERHEAD = TRAILER_BYTES + 16;     // tdm.c:157
+constexpr int64_t REGULATORY_MAX_WINDOW = ((1000000L / 16) * 4) / 10;   // tdm.c:1173
+constexpr int64_t LINK_UPDATE_TICKS = 32768;    // tdm.c:803 (0.5 s)
+constexpr int STATISTICS_BYTES = 4;             // struct statistics, radio.h:135-139
+constexpr short DELIVER_KIND = 4711;
+
+simtime_t ticks(int64_t n) { return SimTime(n * 16, SIMTIME_US); }
+
+// the packet's bytes for the SikProtocolDissector (the sniffer reads them as an SDR would)
+class SikProtocolDissector : public ProtocolDissector
+{
+  public:
+    virtual void dissect(Packet *packet, const Protocol *protocol, ICallback& callback) const override
+    {
+        auto header = packet->popAtFront<SikHeader>();
+        callback.startProtocolDataUnit(&sikTdm);
+        callback.visitChunk(header, &sikTdm);
+        if (packet->getDataLength() > b(0)) {
+            auto data = packet->popAtFront(packet->getDataLength());
+            callback.visitChunk(data, nullptr);
+        }
+        callback.endProtocolDataUnit(&sikTdm);
+    }
+};
+
+Register_Protocol_Dissector(&sikTdm, SikProtocolDissector);
+
+}  // namespace
+
+TwinSikMac::Timing TwinSikMac::timing(int airRateKbps, int preambleNibbles, int maxWindowMs, bool hopping)
+{
+    Timing t;
+    t.ticksPerByte = (8 + (8000000L / (airRateKbps * 1000L))) / 16;    // tdm.c:1179
+    t.ticksPerByte++;                                                   // tdm.c:1180
+    t.packetLatency = (8 + (10 / 2)) * t.ticksPerByte + 13;             // tdm.c:1187 (40-bit preamble at first)
+    t.maxDataPacketLength = MAX_PACKET_LENGTH - TRAILER_BYTES;          // tdm.c:1198 (ECC off, parameters.c:62)
+    t.silencePeriod = 2 * t.packetLatency;                              // tdm.c:1202
+    int64_t w = 3 * (t.packetLatency + t.maxDataPacketLength * t.ticksPerByte);   // tdm.c:1205
+    if (w >= REGULATORY_MAX_WINDOW && hopping)                          // tdm.c:1217-1219
+        w = REGULATORY_MAX_WINDOW;
+    if (w > maxWindowMs * (1000 / 16))                                  // tdm.c:1222-1224 (integer 1000/16)
+        w = maxWindowMs * (1000 / 16);
+    if (w > 0x1fff)                                                     // tdm.c:1227-1229
+        w = 0x1fff;
+    t.txWindowWidth = w;                                                // tdm.c:1231
+    t.packetLatency += ((preambleNibbles - 10) / 2) * t.ticksPerByte;   // tdm.c:1236
+    int64_t i = (t.txWindowWidth - t.packetLatency) / t.ticksPerByte;   // tdm.c:1240-1244
+    t.mavMaxXmit = (int)std::min<int64_t>(i, t.maxDataPacketLength);
+    return t;
+}
+
+TwinSikMac::~TwinSikMac()
+{
+    cancelAndDelete(tdmTimer);
+    cancelAndDelete(linkTimer);
+    for (auto& kv : datagrams)
+        delete kv.second.packet;
+}
+
+void TwinSikMac::initialize(int stage)
+{
+    MacProtocolBase::initialize(stage);
+    if (stage == INITSTAGE_LOCAL) {
+        airRateKbps = par("airRate");
+        serialBytesPerS = par("serialSpeed").intValue() / 10;      // 8N1: ten bits per byte on the serial line
+        rxBufferBytes = par("serialInputBuffer");
+        txBufferBytes = par("serialOutputBuffer");
+        mavlinkFraming = par("mavlinkFraming");
+        listenOnly = par("listenOnly");
+        phase = par("tdmPhase");
+        retention = par("retention");
+        if (par("ecc").boolValue())
+            throw cRuntimeError("TwinSikMac: ECC is not modelled (SiK default ECC=0, parameters.c:62)");
+        t = timing(airRateKbps, par("preambleNibbles"), par("maxWindow"), par("hopping"));
+        round = 2 * (t.txWindowWidth + t.silencePeriod);
+        cModule *radioModule = gate("lowerLayerOut")->getPathEndGate()->getOwnerModule();
+        radioModule->subscribe(IRadio::transmissionStateChangedSignal, this);
+        radio = check_and_cast<IRadio *>(radioModule);
+        txQueue = getQueue(gate(upperLayerInGateId));
+        tdmTimer = new cMessage("tdm");
+        linkTimer = new cMessage("link-update");
+        WATCH(queuedBytes);
+        WATCH(txData);
+        WATCH(txYield);
+        WATCH(delivered);
+    }
+    else if (stage == INITSTAGE_LINK_LAYER) {
+        radio->setRadioMode(IRadio::RADIO_MODE_RECEIVER);
+        transmissionState = radio->getTransmissionState();
+        if (!listenOnly) {
+            scheduleAt(simTime() + ticks(LINK_UPDATE_TICKS), linkTimer);
+            scheduleAt(simTime(), tdmTimer);
+        }
+    }
+}
+
+void TwinSikMac::configureNetworkInterface()
+{
+    MacAddress address = parseMacAddressParameter(par("address"));
+    networkInterface->setDatarate(airRateKbps * 1000.0);
+    networkInterface->setMacAddress(address);
+    networkInterface->setInterfaceToken(address.formInterfaceIdentifier());
+    networkInterface->setMtu(par("mtu"));
+    networkInterface->setMulticast(true);
+    networkInterface->setBroadcast(true);
+}
+
+// ---------------------------------------------------------------- TDM clock
+
+int64_t TwinSikMac::nowTicks() const
+{
+    return simTime().raw() / ticks(1).raw();
+}
+
+int64_t TwinSikMac::period(int64_t tk) const
+{
+    int64_t p = tk + phase * (t.txWindowWidth + t.silencePeriod);
+    return (p / round) * 4 + stateAt(p % round, t);
+}
+
+TwinSikMac::TdmState TwinSikMac::stateAt(int64_t pos, const Timing& t)
+{
+    if (pos < t.txWindowWidth)
+        return TDM_TRANSMIT;
+    if (pos < t.txWindowWidth + t.silencePeriod)
+        return TDM_SILENCE1;
+    if (pos < 2 * t.txWindowWidth + t.silencePeriod)
+        return TDM_RECEIVE;
+    return TDM_SILENCE2;
+}
+
+int64_t TwinSikMac::remainingAt(int64_t pos) const
+{
+    switch (stateAt(pos, t)) {
+        case TDM_TRANSMIT: return t.txWindowWidth - pos;
+        case TDM_SILENCE1: return t.txWindowWidth + t.silencePeriod - pos;
+        case TDM_RECEIVE: return 2 * t.txWindowWidth + t.silencePeriod - pos;
+        default: return round - pos;
+    }
+}
+
+simtime_t TwinSikMac::nextTransmitWindow(int64_t tk) const
+{
+    return ticks(tk + (round - position(tk)));
+}
+
+void TwinSikMac::wakeAt(simtime_t when)
+{
+    if (when < simTime())
+        when = simTime();
+    if (tdmTimer->isScheduled()) {
+        if (tdmTimer->getArrivalTime() <= when)
+            return;
+        cancelEvent(tdmTimer);
+    }
+    scheduleAt(when, tdmTimer);
+}
+
+// ---------------------------------------------------------------- host side: serial input
+
+std::vector<uint8_t> TwinSikMac::airBytes(Packet *packet) const
+{
+    // only the UDP payload crosses the air: on a real SiK link the flight controller's serial bytes are the MAVLink
+    // frames; the IP/UDP headers exist only because the emulated hosts talk UDP
+    try {
+        auto proto = packet->getTag<PacketProtocolTag>()->getProtocol();
+        if (proto == &Protocol::ipv4) {
+            auto ip = packet->peekAtFront<Ipv4Header>();
+            B total = packet->getDataLength();
+            B off = ip->getHeaderLength() + B(8);
+            if (ip->getProtocolId() == IP_PROT_UDP && !ip->getMoreFragments() && ip->getFragmentOffset() == 0 &&
+                total > off)
+                return packet->peekDataAt<BytesChunk>(off, total - off)->getBytes();
+        }
+        return packet->peekDataAsBytes()->getBytes();
+    }
+    catch (std::exception& e) {
+        return std::vector<uint8_t>((size_t)std::max<int64_t>(1, B(packet->getDataLength()).get()), 0);
+    }
+}
+
+void TwinSikMac::splitUnits(long id, const std::vector<uint8_t>& air, simtime_t availableAt)
+{
+    // MAVLink frame boundaries as packet.c finds them (packet.c:127-152, 308-343); other bytes form raw runs
+    const size_t n = air.size();
+    long rawStart = -1;
+    auto flushRaw = [&](size_t end) {
+        if (rawStart >= 0)
+            units.push_back({id, (int)rawStart, (int)(end - rawStart), false, availableAt});
+        rawStart = -1;
+    };
+    size_t i = 0;
+    while (i < n) {
+        uint8_t c = air[i];
+        if ((c == 0xFE || c == 0xFD) && n - i >= 8) {              // MAVLINK10_STX / MAVLINK20_STX; slen >= 8
+            int extra = 8;
+            if (c == 0xFD) {
+                extra += 4;
+                if (air[i + 2] & 1)                                 // signed frame
+                    extra += 13;
+            }
+            int len = air[i + 1];
+            bool tooBig = len >= 255 - (8 + 4 + 13) || len + (8 + 4 + 13) > t.mavMaxXmit;   // packet.c:324-325
+            if (!tooBig && i + len + extra <= n) {
+                flushRaw(i);
+                units.push_back({id, (int)i, len + extra, true, availableAt});
+                i += len + extra;
+                continue;
+            }
+        }
+        if (rawStart < 0)
+            rawStart = (long)i;
+        i++;
+    }
+    flushRaw(n);
+}
+
+void TwinSikMac::handleUpperPacket(Packet *packet)
+{
+    datagramsIn++;
+    if (listenOnly) {
+        PacketDropDetails details;
+        details.setReason(INTERFACE_DOWN);
+        emit(packetDroppedSignal, packet, &details);
+        delete packet;
+        return;
+    }
+    std::vector<uint8_t> air = airBytes(packet);
+    if (air.empty())
+        air.push_back(0);
+    int n = (int)air.size();
+    if (queuedBytes + n > rxBufferBytes - 1) {          // ring buffer keeps one byte free (serial.c BUF_FULL)
+        inputOverflow++;                                 // serial.c:147-148 counts serial_rx_overflow
+        PacketDropDetails details;
+        details.setReason(QUEUE_OVERFLOW);
+        emit(packetDroppedSignal, packet, &details);
+        delete packet;
+        return;
+    }
+    simtime_t now = simTime();
+    serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
+    long id = nextDatagram++;
+    Datagram& d = datagrams[id];
+    d.packet = packet;
+    d.air = std::move(air);
+    d.created = now;
+    splitUnits(id, d.air, serialInBusyUntil);
+    queuedBytes += n;
+    wakeAt(serialInBusyUntil);
+}
+
+// ---------------------------------------------------------------- transmit side
+
+std::vector<SikSegment> TwinSikMac::nextPacket(int maxXmit)
+{
+    // packet_get_next (packet.c:222-365) with MAVLink framing: whole frames while they fit (mavlink_frame,
+    // packet.c:116-167); other bytes as they come; a packet never mixes a run of other bytes with frames after it
+    std::vector<SikSegment> out;
+    int used = 0;
+    bool lastWasFrame = false;
+    while (!units.empty()) {
+        Unit& u = units.front();
+        if (u.availableAt > simTime())                  // still arriving on the serial line (packet.c:351-356)
+            break;
+        const Datagram& d = datagrams.at(u.datagram);
+        SikSegment s;
+        s.datagram = u.datagram;
+        s.offset = u.offset;
+        s.datagramLength = (int)d.air.size();
+        if (mavlinkFraming && u.frame) {
+            if (!out.empty() && !lastWasFrame)          // packet.c:344-350
+                break;
+            if (u.length > maxXmit - used)              // packet.c:143-146
+                break;
+            s.length = u.length;
+            units.pop_front();
+            lastWasFrame = true;
+        }
+        else {
+            if (mavlinkFraming && !out.empty() && lastWasFrame)     // mavlink_frame stops at a non-STX byte
+                break;
+            int k = std::min(u.length, maxXmit - used);
+            if (k <= 0)
+                break;
+            s.length = k;
+            u.offset += k;
+            u.length -= k;
+            lastWasFrame = false;
+            if (u.length == 0)
+                units.pop_front();
+        }
+        out.push_back(s);
+        used += s.length;
+        if (used >= maxXmit)
+            break;
+    }
+    return out;
+}
+
+void TwinSikMac::tryTransmit()
+{
+    if (listenOnly)
+        return;
+    purge();
+    if (transmissionState == IRadio::TRANSMISSION_STATE_TRANSMITTING)
+        return;                                          // the end of this transmission calls again
+    simtime_t now = simTime();
+    int64_t tk = nowTicks();
+    int64_t pos = position(tk);
+    TdmState state = stateAt(pos, t);
+    int64_t per = period(tk);
+    bool bonus = state == TDM_RECEIVE && bonusPeriod == per;
+    if (state != TDM_TRANSMIT && !bonus) {                       // tdm.c:828-833
+        wakeAt(nextTransmitWindow(tk));
+        return;
+    }
+    if (yieldPeriod == per) {                                    // tdm.c:840-843
+        wakeAt(nextTransmitWindow(tk));
+        return;
+    }
+    if (now < nextTxAllowed) {                                   // tdm.c:845-848
+        wakeAt(nextTxAllowed);
+        return;
+    }
+    if (radio->getReceptionState() == IRadio::RECEPTION_STATE_RECEIVING) {   // tdm.c:850-857
+        nextTxAllowed = now + ticks(t.packetLatency);
+        wakeAt(nextTxAllowed);
+        return;
+    }
+    int64_t remaining = remainingAt(pos);
+    if (remaining < t.packetLatency) {                           // tdm.c:871-874
+        wakeAt(nextTransmitWindow(tk));
+        return;
+    }
+    int64_t room = std::min<int64_t>((remaining - t.packetLatency) / t.ticksPerByte, 255);   // tdm.c:878-882
+    if (room < PACKET_OVERHEAD) {                                // tdm.c:883-886
+        wakeAt(nextTransmitWindow(tk));
+        return;
+    }
+    int maxXmit = std::min<int>((int)room - (TRAILER_BYTES + 1), t.maxDataPacketLength);    // tdm.c:888, 902-904
+    std::vector<SikSegment> segments = nextPacket(maxXmit);
+    int len = 0;
+    for (auto& s : segments)
+        len += s.length;
+    if (state == TDM_TRANSMIT && len == 0 && sendStatistics && maxXmit >= STATISTICS_BYTES) {   // tdm.c:940-951
+        sendStatistics = false;
+        transmit(segments, STATISTICS_BYTES, false, true);
+    }
+    else {
+        if (len == 0)
+            yieldPeriod = per;                                   // tdm.c:993-998
+        transmit(segments, len, bonus, false);
+    }
+    nextTxAllowed = now + ticks(t.packetLatency);                // tdm.c:1000-1003
+}
+
+void TwinSikMac::transmit(const std::vector<SikSegment>& segments, int payloadLength, bool bonus, bool statistics)
+{
+    simtime_t now = simTime();
+    auto header = makeShared<SikHeader>();
+    header->setPayloadLength(statistics ? 0 : payloadLength);
+    header->setBonus(bonus);
+    header->setStatistics(statistics);
+    header->setTransmitter(networkInterface->getMacAddress());
+    header->setSenderModuleId(getId());
+    header->setSegmentsArraySize(segments.size());
+    std::vector<uint8_t> bytes;
+    bytes.reserve(payloadLength);
+    for (size_t i = 0; i < segments.size(); i++) {
+        const SikSegment& s = segments[i];
+        header->setSegments(i, s);
+        Datagram& d = datagrams.at(s.datagram);
+        bytes.insert(bytes.end(), d.air.begin() + s.offset, d.air.begin() + s.offset + s.length);
+        d.sent += s.length;
+        if (d.sent >= (int)d.air.size())
+            d.doneAt = now;
+        queuedBytes -= s.length;
+    }
+    if (statistics)
+        bytes.assign(STATISTICS_BYTES, 0);
+    const char *name = statistics ? "sik-stats" : payloadLength == 0 ? "sik-yield" : bonus ? "sik-bonus" : "sik-data";
+    auto frame = new Packet(name);
+    frame->insertAtFront(header);
+    if (!bytes.empty())
+        frame->insertAtBack(makeShared<BytesChunk>(bytes));
+    frame->addTag<PacketProtocolTag>()->setProtocol(&sikTdm);
+    if (statistics)
+        txStatistics++;
+    else if (payloadLength == 0)
+        txYield++;
+    else {
+        (bonus ? txBonus : txData)++;
+        payloadBytesSent += payloadLength;
+    }
+    radio->setRadioMode(IRadio::RADIO_MODE_TRANSMITTER);
+    sendDown(frame);
+}
+
+void TwinSikMac::receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details)
+{
+    Enter_Method("%s", cComponent::getSignalName(signal));
+    if (signal != IRadio::transmissionStateChangedSignal)
+        return;
+    auto state = static_cast<IRadio::TransmissionState>(value);
+    if (transmissionState == IRadio::TRANSMISSION_STATE_TRANSMITTING && state == IRadio::TRANSMISSION_STATE_IDLE) {
+        txAirSeconds += (simTime() - txStartedAt).dbl();
+        transmissionState = state;
+        radio->setRadioMode(IRadio::RADIO_MODE_RECEIVER);
+        tryTransmit();
+    }
+    else {
+        if (state == IRadio::TRANSMISSION_STATE_TRANSMITTING)
+            txStartedAt = simTime();
+        transmissionState = state;
+    }
+}
+
+void TwinSikMac::purge()
+{
+    simtime_t now = simTime();
+    for (auto it = datagrams.begin(); it != datagrams.end();) {
+        if (it->second.doneAt >= 0 && now - it->second.doneAt > retention) {
+            delete it->second.packet;
+            it = datagrams.erase(it);
+        }
+        else
+            ++it;
+    }
+}
+
+Packet *TwinSikMac::copyOfDatagram(long id) const
+{
+    auto it = datagrams.find(id);
+    return it == datagrams.end() ? nullptr : it->second.packet->dup();
+}
+
+simtime_t TwinSikMac::createdAt(long id) const
+{
+    auto it = datagrams.find(id);
+    return it == datagrams.end() ? SIMTIME_ZERO : it->second.created;
+}
+
+// ---------------------------------------------------------------- receive side
+
+void TwinSikMac::handleLowerPacket(Packet *frame)
+{
+    if (listenOnly) {                   // a receive-only radio: the sniffer took its copy at the radio
+        delete frame;
+        return;
+    }
+    if (frame->hasBitError()) {         // CRC failure: no ACK, no retransmission; the bytes are gone
+        rxErrors++;
+        PacketDropDetails details;
+        details.setReason(INCORRECTLY_RECEIVED);
+        emit(packetDroppedSignal, frame, &details);
+        delete frame;
+        return;
+    }
+    auto header = frame->popAtFront<SikHeader>();
+    rxPackets++;
+    nextTxAllowed = simTime();          // tdm.c:687-689: no longer waiting for a preamble
+    if (!header->getStatistics()) {     // window != 0: sync_tx_windows (tdm.c:712-719, 356-363)
+        int64_t tk = nowTicks();
+        TdmState state = stateAt(position(tk), t);
+        if (state != TDM_TRANSMIT)
+            yieldPeriod = -1;
+        bonusPeriod = (state == TDM_RECEIVE && header->getPayloadLength() == 0) ? period(tk) : -1;
+        if (header->getPayloadLength() > 0)
+            deliver(*header);
+    }
+    delete frame;
+    tryTransmit();
+}
+
+void TwinSikMac::deliver(const SikHeader& h)
+{
+    simtime_t now = simTime();
+    int n = h.getPayloadLength();
+    RxState& s = rx[h.getSenderModuleId()];
+    auto peer = dynamic_cast<TwinSikMac *>(getSimulation()->getModule(h.getSenderModuleId()));
+    double backlog = std::max(0.0, (serialOutBusyUntil - now).dbl()) * serialBytesPerS;
+    int room = txBufferBytes - 1 - (int)std::ceil(backlog - 1e-9);
+    simtime_t start = std::max(now, serialOutBusyUntil);
+    if (n > room) {                     // serial.c:366-374 discards what does not fit; tdm.c:778-781 loses framing
+        outputOverflow++;
+        serialOutBusyUntil = start + SimTime((double)std::max(room, 0) / serialBytesPerS);
+        std::set<long> lost;
+        for (size_t i = 0; i < h.getSegmentsArraySize(); i++)
+            lost.insert(h.getSegments(i).datagram);
+        if (s.datagram != -1)
+            lost.insert(s.datagram);
+        gapLost += lost.size();
+        s.datagram = -1;
+        return;
+    }
+    int written = 0;
+    for (size_t i = 0; i < h.getSegmentsArraySize(); i++) {
+        const SikSegment& seg = h.getSegments(i);
+        written += seg.length;
+        if (seg.offset == 0) {
+            if (s.datagram != -1)       // the rest of the previous datagram never came
+                gapLost++;
+            s.datagram = seg.datagram;
+            s.next = 0;
+        }
+        if (seg.datagram != s.datagram || seg.offset != s.next) {   // an earlier packet with its bytes was lost
+            if (s.datagram != -1 || seg.offset != 0)
+                gapLost++;
+            s.datagram = -1;
+            continue;
+        }
+        s.next += seg.length;
+        if (s.next < seg.datagramLength)
+            continue;
+        s.datagram = -1;
+        Packet *copy = peer ? peer->copyOfDatagram(seg.datagram) : nullptr;
+        if (copy == nullptr) {
+            missing++;
+            continue;
+        }
+        simtime_t at = start + SimTime((double)written / serialBytesPerS);    // its last byte leaves the serial port
+        auto proto = copy->getTag<PacketProtocolTag>()->getProtocol();
+        copy->clearTags();
+        copy->addTag<PacketProtocolTag>()->setProtocol(proto);
+        copy->addTag<DispatchProtocolReq>()->setProtocol(proto);
+        copy->addTag<InterfaceInd>()->setInterfaceId(networkInterface->getInterfaceId());
+        auto mac = copy->addTag<MacAddressInd>();
+        mac->setSrcAddress(h.getTransmitter());
+        mac->setDestAddress(networkInterface->getMacAddress());
+        copy->setKind(DELIVER_KIND);
+        if (delays.size() < 2000000)
+            delays.push_back((at - peer->createdAt(seg.datagram)).dbl());
+        delivered++;
+        scheduleAt(at, copy);
+    }
+    serialOutBusyUntil = start + SimTime((double)n / serialBytesPerS);
+}
+
+void TwinSikMac::handleSelfMessage(cMessage *message)
+{
+    if (message == tdmTimer)
+        tryTransmit();
+    else if (message == linkTimer) {
+        sendStatistics = true;          // link_update, tdm.c:803-805 and 568
+        scheduleAfter(ticks(LINK_UPDATE_TICKS), linkTimer);
+        tryTransmit();
+    }
+    else if (message->getKind() == DELIVER_KIND) {
+        auto packet = check_and_cast<Packet *>(message);
+        packet->setKind(0);
+        sendUp(packet);
+    }
+    else
+        MacProtocolBase::handleSelfMessage(message);
+}
+
+// ---------------------------------------------------------------- queue in front (drained at once)
+
+queueing::IPassivePacketSource *TwinSikMac::getProvider(cGate *gate)
+{
+    return gate->getId() == upperLayerInGateId ? txQueue.get() : nullptr;
+}
+
+void TwinSikMac::handleCanPullPacketChanged(cGate *gate)
+{
+    Enter_Method("handleCanPullPacketChanged");
+    while (canDequeuePacket())
+        handleUpperPacket(dequeuePacket());
+}
+
+void TwinSikMac::handlePullPacketProcessed(Packet *packet, cGate *gate, bool successful)
+{
+    throw cRuntimeError("TwinSikMac: not supported");
+}
+
+void TwinSikMac::finish()
+{
+    double T = simTime().dbl();
+    recordScalar("airRateKbps", airRateKbps);
+    recordScalar("txWindowWidthTicks", (double)t.txWindowWidth);
+    recordScalar("silencePeriodTicks", (double)t.silencePeriod);
+    recordScalar("packetLatencyTicks", (double)t.packetLatency);
+    recordScalar("datagramsIn", datagramsIn);
+    recordScalar("inputOverflow", inputOverflow);
+    recordScalar("txData", txData);
+    recordScalar("txBonus", txBonus);
+    recordScalar("txYield", txYield);
+    recordScalar("txStatistics", txStatistics);
+    recordScalar("payloadBytesSent", payloadBytesSent);
+    recordScalar("airtimeFraction", T > 0 ? txAirSeconds / T : 0);
+    recordScalar("queuedBytesAtEnd", queuedBytes);
+    recordScalar("rxPackets", rxPackets);
+    recordScalar("rxErrors", rxErrors);
+    recordScalar("outputOverflow", outputOverflow);
+    recordScalar("gapLost", gapLost);
+    recordScalar("missing", missing);
+    recordScalar("delivered", delivered);
+    if (!delays.empty()) {
+        std::vector<double> d = delays;
+        std::sort(d.begin(), d.end());
+        auto q = [&](double p) { return d[std::min(d.size() - 1, (size_t)(p * (d.size() - 1) + 0.5))]; };
+        double sum = 0;
+        for (double x : d)
+            sum += x;
+        recordScalar("delayMean", sum / d.size());
+        recordScalar("delayP50", q(0.5));
+        recordScalar("delayP95", q(0.95));
+        recordScalar("delayP99", q(0.99));
+        recordScalar("delayMax", d.back());
+    }
+}
+
+}  // namespace twin

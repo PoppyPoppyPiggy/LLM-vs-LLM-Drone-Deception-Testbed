@@ -1,0 +1,142 @@
+// SiK telemetry radio link layer (spec section 4a item 2): the TDM, framing and buffering of the ArduPilot SiK
+// firmware (github.com/ArduPilot/SiK, master dc90d9d, Firmware/radio), on one radio of a SiK pair. The radio below
+// (APSK, path loss, noise, frame errors) is INET's; this module decides when and what it sends.
+//
+//   TDM (tdm.c): two radios alternate transmit windows of tx_window_width ticks (16 us), each followed by a silence
+//   of silence_period; no carrier sense, no link-layer ACK, no retransmission. A radio with nothing to send sends a
+//   zero-length packet and gives up the rest of its window, which the other radio may then use ("bonus").
+//   Framing (packet.c): serial bytes are gathered into packets of at most max_data_packet_length bytes, MAVLink
+//   frames kept whole; a frame that does not fit what is left of the window waits for the next window.
+//   Buffers (serial.c): a datagram from the host enters the radio's serial input buffer at SERIAL_SPEED and is
+//   dropped when the buffer cannot hold it; received bytes leave through the serial output buffer at SERIAL_SPEED,
+//   and a packet that does not fit it is lost.
+//
+// What the emulation adds: the hosts exchange IP/UDP datagrams, the radios carry only their payload (the MAVLink
+// bytes, as SiK does on a serial line). The receiving MAC delivers the sender's datagram once all of its bytes have
+// arrived in order; a datagram with a missing byte is lost, as a MAVLink frame with a gap is.
+// Not modelled (stated with the twin): frequency hopping (each pair has a fixed channel), link acquisition (the two
+// radios start in sync), RADIO_STATUS injection and the flight controller's flow control on it, ECC, AES, LBT.
+#ifndef TWIN_TWINSIKMAC_H
+#define TWIN_TWINSIKMAC_H
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <vector>
+
+#include "inet/linklayer/base/MacProtocolBase.h"
+#include "inet/linklayer/common/MacAddress.h"
+#include "inet/linklayer/contract/IMacProtocol.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
+#include "inet/queueing/contract/IActivePacketSink.h"
+#include "SikFrame_m.h"
+
+namespace twin {
+
+extern const inet::Protocol sikTdm;
+
+class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, public inet::queueing::IActivePacketSink
+{
+  public:
+    enum TdmState { TDM_TRANSMIT = 0, TDM_SILENCE1 = 1, TDM_RECEIVE = 2, TDM_SILENCE2 = 3 };   // tdm.c:53
+
+    static constexpr double TICK_S = 16e-6;     // timer2 tick, 16 us (tdm.c:297)
+
+    struct Timing {
+        int64_t ticksPerByte = 0, packetLatency = 0, silencePeriod = 0, txWindowWidth = 0;
+        int maxDataPacketLength = 0, mavMaxXmit = 0;
+    };
+    /** The firmware's TDM timing (tdm.c:1176-1244) for an air rate in kbit/s. */
+    static Timing timing(int airRateKbps, int preambleNibbles, int maxWindowMs, bool hopping);
+
+  protected:
+    struct Datagram {
+        inet::Packet *packet = nullptr;        // the host's IP datagram, as it reached this radio
+        std::vector<uint8_t> air;              // its bytes on air (UDP payload, else the whole datagram)
+        omnetpp::simtime_t created;
+        int sent = 0;                          // air bytes already transmitted
+        omnetpp::simtime_t doneAt = -1;        // all bytes transmitted
+    };
+    struct Unit {                              // a MAVLink frame (kept whole) or a run of other bytes
+        long datagram;
+        int offset, length;
+        bool frame;
+        omnetpp::simtime_t availableAt;        // its last byte has arrived over the serial line
+    };
+    struct RxState { long datagram = -1; int next = 0; };
+
+    // parameters
+    int airRateKbps = 64, serialBytesPerS = 5760, rxBufferBytes = 1850, txBufferBytes = 645, phase = 0;
+    bool mavlinkFraming = true, listenOnly = false;
+    omnetpp::simtime_t retention;
+    Timing t;
+    int64_t round = 0;
+
+    inet::physicallayer::IRadio *radio = nullptr;
+    inet::physicallayer::IRadio::TransmissionState transmissionState =
+            inet::physicallayer::IRadio::TRANSMISSION_STATE_UNDEFINED;
+    omnetpp::cMessage *tdmTimer = nullptr, *linkTimer = nullptr;
+
+    // sender side
+    std::map<long, Datagram> datagrams;
+    std::deque<Unit> units;
+    long nextDatagram = 0;
+    int queuedBytes = 0;
+    omnetpp::simtime_t serialInBusyUntil, nextTxAllowed, txStartedAt = -1;
+    int64_t yieldPeriod = -1, bonusPeriod = -1;
+    bool sendStatistics = false;
+
+    // receiver side
+    std::map<int, RxState> rx;                 // per sending MAC
+    omnetpp::simtime_t serialOutBusyUntil;
+
+    // counters (scalars at the end)
+    long datagramsIn = 0, inputOverflow = 0, txData = 0, txBonus = 0, txYield = 0, txStatistics = 0;
+    long rxPackets = 0, rxErrors = 0, outputOverflow = 0, gapLost = 0, delivered = 0, missing = 0;
+    double txAirSeconds = 0, payloadBytesSent = 0;
+    std::vector<double> delays;
+
+    virtual int numInitStages() const override { return inet::NUM_INIT_STAGES; }
+    virtual void initialize(int stage) override;
+    virtual void finish() override;
+    virtual void configureNetworkInterface() override;
+
+    virtual void handleUpperPacket(inet::Packet *packet) override;
+    virtual void handleLowerPacket(inet::Packet *packet) override;
+    virtual void handleSelfMessage(omnetpp::cMessage *message) override;
+    virtual void receiveSignal(omnetpp::cComponent *source, omnetpp::simsignal_t signal, omnetpp::intval_t value,
+                               omnetpp::cObject *details) override;
+
+    // TDM clock: both radios of a pair share it; phase 1 is half a round later (the other radio's view)
+    int64_t nowTicks() const;
+    int64_t position(int64_t ticks) const { return (ticks + phase * (t.txWindowWidth + t.silencePeriod)) % round; }
+    int64_t period(int64_t ticks) const;
+    static TdmState stateAt(int64_t pos, const Timing& t);
+    int64_t remainingAt(int64_t pos) const;
+    omnetpp::simtime_t nextTransmitWindow(int64_t ticks) const;
+
+    std::vector<uint8_t> airBytes(inet::Packet *packet) const;
+    void splitUnits(long id, const std::vector<uint8_t>& air, omnetpp::simtime_t availableAt);
+    std::vector<SikSegment> nextPacket(int maxXmit);
+    void tryTransmit();
+    void wakeAt(omnetpp::simtime_t when);
+    void transmit(const std::vector<SikSegment>& segments, int payloadLength, bool bonus, bool statistics);
+    void purge();
+    void deliver(const SikHeader& header);
+
+  public:
+    TwinSikMac() {}
+    virtual ~TwinSikMac();
+    /** A copy of a datagram this MAC sent (nullptr once forgotten). */
+    inet::Packet *copyOfDatagram(long id) const;
+    omnetpp::simtime_t createdAt(long id) const;
+
+    // IActivePacketSink
+    virtual inet::queueing::IPassivePacketSource *getProvider(omnetpp::cGate *gate) override;
+    virtual void handleCanPullPacketChanged(omnetpp::cGate *gate) override;
+    virtual void handlePullPacketProcessed(inet::Packet *packet, omnetpp::cGate *gate, bool successful) override;
+};
+
+}  // namespace twin
+
+#endif

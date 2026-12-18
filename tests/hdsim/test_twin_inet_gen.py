@@ -206,6 +206,58 @@ class RadioValuesTest(unittest.TestCase):
                     r"902-928 MHz", r"NETID", r"903 MHz \+ 0\.5 MHz", r"64kbps", r"6566747"):
             self.assertRegex(ini, pat)
 
+    def test_sik_link_layer_values_are_cited(self):
+        """Telemetry is SiK's TDM link layer (ArduPilot/SiK source), not CSMA/CA with ACKs."""
+        with open(os.path.join(ROOT, "twin", "omnet", "radio.ini")) as f:
+            ini = f.read()
+        with open(os.path.join(ROOT, "twin", "omnet", "src", "Nodes.ned")) as f:
+            nodes = f.read()
+        self.assertNotIn("CsmaCaMac", nodes)
+        self.assertNotIn("ackTimeout", ini)
+        self.assertEqual(len(re.findall(r'mac\.typename = "TwinSikMac"', nodes)), 3)   # drone, GCS, attacker
+        self.assertIn("wlan[1..].mac.listenOnly = true", nodes)
+        values = {"airRate": "64", "serialSpeed": "57600", "ecc": "false", "mavlinkFraming": "true",
+                  "maxWindow": "131", "hopping": "true", "preambleNibbles": "16", "serialInputBuffer": "1850",
+                  "serialOutputBuffer": "645"}
+        for name, value in values.items():
+            self.assertRegex(ini, rf"(?m)^\*\*\.wlan\[\*\]\.mac\.{name} = {value}$")
+        for source in ("dc90d9d", "parameters.c:59", "parameters.c:58", "parameters.c:62", "parameters.c:63",
+                       "parameters.c:72", "radio_443x.c:857", "serial.c:61", "serial.c:62", "tdm.c:1176-1244",
+                       "Firmware User Manual\" V1.5", "TXPOWER 30 dBm"):
+            self.assertIn(source, ini)
+        self.assertRegex(ini, r"(?m)^\*\.fc\*\.wlan\[1\]\.radio\.transmitter\.preambleDuration = 1ms$")
+        self.assertRegex(ini, r"(?m)^\*\.fc\*\.wlan\[1\]\.radio\.transmitter\.headerLength = 40b$")
+        self.assertRegex(ini, r"(?m)^\*\.fc\*\.wlan\[1\]\.radio\.transmitter\.power = 1W")
+
+
+class OfflineLoadTest(unittest.TestCase):
+    """The offline stand-ins send the stream the live twin measured, so an offline run loads each SiK pair as the
+    firmware does."""
+
+    def test_drone_stream_is_the_measured_one(self):
+        streams = [s.split("@") for s in inet_gen.DRONE_STREAMS.split()]
+        self.assertEqual(len(streams), 44)
+        self.assertAlmostEqual(sum(float(hz) for _, hz in streams), 68.1, delta=0.05)
+        self.assertTrue(all(8 <= int(p) <= 255 and float(hz) > 0 for p, hz in streams))
+        mean_frame = sum(float(hz) * (int(p) + 12) for p, hz in streams) / sum(float(hz) for _, hz in streams)
+        self.assertTrue(30 < mean_frame < 45, mean_frame)       # MAVLink 2 frames, header and CRC included
+
+    def test_offline_ini_wires_every_pair_both_ways(self):
+        with tempfile.TemporaryDirectory() as out:
+            sc = scenario(5)
+            ini = inet_gen.generate(sc, out)["offline.ini"]
+        eps = sc["endpoints"]
+        self.assertIn('*.*_ctr.app[0].typename = "TwinMavLoadApp"', ini)
+        self.assertIn(f'*.fc*_ctr.app[0].destAddresses = "{eps[0]["ip"]}"', ini)
+        self.assertIn(f'*.fc*_ctr.app[0].streams = "{inet_gen.DRONE_STREAMS}"', ini)
+        gcs_dests = re.search(r'^\*\.gcs_ctr\.app\[0\]\.destAddresses = "([^"]*)"', ini, re.M).group(1).split()
+        self.assertEqual(gcs_dests, [ep["ip"] for ep in eps[1:]])
+        self.assertIn(f'*.gcs_ctr.app[0].streams = "{inet_gen.GCS_STREAMS}"', ini)
+        self.assertIn("*.gcs_ctr.app[0].sysid = 255", ini)
+        for j, ep in enumerate(eps[1:], start=1):
+            self.assertIn(f"*.{ep['service']}_ctr.app[0].sysid = {j}", ini)
+        self.assertNotIn("UdpBasicApp", ini)
+
 
 if __name__ == "__main__":
     unittest.main()
