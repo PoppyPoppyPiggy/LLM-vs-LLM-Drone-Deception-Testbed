@@ -65,6 +65,8 @@ void TwinGateway::initialize(int stage)
         collectHosts();
         rts = dynamic_cast<RealTimeScheduler *>(getSimulation()->getScheduler());
         twinRts = dynamic_cast<TwinRealTimeScheduler *>(rts);
+        if (twinRts)
+            twinRts->setLagBoundMs(lagBoundMs);
         if (rts == nullptr)
             EV_WARN << "TwinGateway: not running under a real-time scheduler; the gateway socket is not opened\n";
         else
@@ -172,8 +174,8 @@ bool TwinGateway::notify(int fd)
         setsockopt(c, IPPROTO_TCP, 1 /* TCP_NODELAY */, &one, sizeof(one));
         clients.push_back({c, "", false});
         rts->addCallback(c, this);     // appended: the scheduler's loop over callbacks stays valid
-        if (twinRts && clients.size() == 1)
-            twinRts->resetLag();       // lag counts from hdsim's connection, not from the twin's start-up
+        if (twinRts)
+            twinRts->resetLag();       // lag counts from this connection (an episode), not from the twin's start-up
         return true;
     }
     for (auto& c : clients) {
@@ -585,7 +587,9 @@ void TwinGateway::onHealth(int fd, long id)
     std::string out = "{\"op\":\"health\",\"id\":" + std::to_string(id) + ",\"ok\":" +
                       (reasons.empty() ? "true" : "false") + ",\"reason\":" + jstr(reason);
     if (twinRts)
-        out += ",\"rt_lag_p99_ms\":" + jnum(lag);
+        out += ",\"rt_lag_p99_ms\":" + jnum(lag) + ",\"rt_lag_max_ms\":" + jnum(twinRts->lagMaxMs()) +
+               ",\"rt_lag_over_bound\":" + std::to_string(twinRts->lagOverBound()) +
+               ",\"rt_lag_events\":" + std::to_string(twinRts->lagCount());
     if (!never)
         out += ",\"mirror_age_s\":" + jnum(age);
     send(fd, out + "}");

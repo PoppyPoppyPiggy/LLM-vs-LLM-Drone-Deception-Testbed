@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "inet/common/scheduler/RealTimeScheduler.h"
+#include "LagHistogram.h"
 
 namespace twin {
 
@@ -20,14 +21,10 @@ class TwinRealTimeScheduler : public inet::RealTimeScheduler
   protected:
     static constexpr int64_t POLL_INTERVAL_NS = 1000000;   // 1 ms
     static constexpr int MAX_ROUNDS = 64;
-    static constexpr size_t LAG_WINDOW = 8192;               // most recent events kept for the lag percentile
-
     int64_t lastPollNs = 0;
     uint64_t behindPolls = 0;
     uint64_t behindReads = 0;
-    std::vector<int64_t> lags;                               // ring buffer of lateness in ns (0 when on time)
-    size_t lagNext = 0;
-    int64_t lagMax = 0;
+    LagHistogram lags;                                       // lateness of every event since the last reset
     uint64_t events = 0;
 
     void drain();
@@ -42,11 +39,15 @@ class TwinRealTimeScheduler : public inet::RealTimeScheduler
     virtual omnetpp::cEvent *takeNextEvent() override;
     virtual void endRun() override;
 
-    /** Forget the lag measured so far (the gateway calls it when hdsim connects: start-up is not an episode). */
-    void resetLag() { lags.assign(LAG_WINDOW, -1); lagNext = 0; lagMax = 0; }
-    /** p99 of event lateness over the last LAG_WINDOW events, in ms (0 before any event). */
-    double lagP99Ms() const;
-    double lagMaxMs() const { return lagMax / 1e6; }
+    /** Forget the lag measured so far (the gateway calls it on each new connection: an episode starts with its
+     *  client's connection; start-up and earlier episodes are not part of it). */
+    void resetLag() { lags.reset(); }
+    void setLagBoundMs(double ms) { lags.setBound((int64_t)(ms * 1e6)); }
+    /** p99 of event lateness over every event since the last reset (the whole episode), in ms; 0 before any. */
+    double lagP99Ms() const { return lags.quantileNs(0.99) / 1e6; }
+    double lagMaxMs() const { return lags.maxLagNs() / 1e6; }
+    uint64_t lagCount() const { return lags.count(); }
+    uint64_t lagOverBound() const { return lags.countOverBound(); }
     uint64_t eventCount() const { return events; }
 };
 

@@ -27,7 +27,10 @@ ANSWERS = {
     "arrived": ({"id", "delay_s", "hops", "lost"}, set()),
     "bss": ({"id", "bss"}, set()),
     "frames": ({"id", "frames"}, set()),
-    "health": ({"id", "ok"}, {"reason", "rt_lag_p99_ms", "mirror_age_s"}),
+    # rt_lag_*: event lateness over every event since this connection (the episode): p99, max, events over the
+    # 5 ms bound, and how many events were measured
+    "health": ({"id", "ok"}, {"reason", "rt_lag_p99_ms", "rt_lag_max_ms", "rt_lag_over_bound", "rt_lag_events",
+                              "mirror_age_s"}),
     "ok": ({"id"}, set()),
 }
 

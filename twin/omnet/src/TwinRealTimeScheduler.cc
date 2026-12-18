@@ -15,9 +15,7 @@ void TwinRealTimeScheduler::startRun()
     inet::RealTimeScheduler::startRun();
     lastPollNs = 0;
     behindPolls = behindReads = 0;
-    lags.assign(LAG_WINDOW, -1);
-    lagNext = 0;
-    lagMax = 0;
+    lags.reset();
     events = 0;
 }
 
@@ -37,10 +35,7 @@ void TwinRealTimeScheduler::recordLag(cEvent *event)
     if (event == nullptr)
         return;
     int64_t target = baseTime + event->getArrivalTime().inUnit(SIMTIME_NS);
-    int64_t lag = std::max<int64_t>(0, opp_get_monotonic_clock_nsecs() - target);
-    lags[lagNext] = lag;
-    lagNext = (lagNext + 1) % LAG_WINDOW;
-    lagMax = std::max(lagMax, lag);
+    lags.add(opp_get_monotonic_clock_nsecs() - target);
     events++;
 }
 
@@ -85,24 +80,11 @@ cEvent *TwinRealTimeScheduler::takeNextEvent()
     }
 }
 
-double TwinRealTimeScheduler::lagP99Ms() const
-{
-    std::vector<int64_t> v;
-    v.reserve(LAG_WINDOW);
-    for (int64_t x : lags)
-        if (x >= 0)
-            v.push_back(x);
-    if (v.empty())
-        return 0;
-    size_t k = (size_t)(0.99 * (v.size() - 1));
-    std::nth_element(v.begin(), v.begin() + k, v.end());
-    return v[k] / 1e6;
-}
-
 void TwinRealTimeScheduler::endRun()
 {
-    std::cout << "TwinRealTimeScheduler: events " << events << ", lag p99 " << lagP99Ms() << " ms, max "
-              << lagMaxMs() << " ms; behind-polls " << behindPolls << " (" << behindReads << " with input)"
+    std::cout << "TwinRealTimeScheduler: events " << events << "; since the last reset " << lagCount()
+              << " events, lag p99 " << lagP99Ms() << " ms, max " << lagMaxMs() << " ms, " << lagOverBound()
+              << " over the bound; behind-polls " << behindPolls << " (" << behindReads << " with input)"
               << std::endl;
     inet::RealTimeScheduler::endRun();
 }
