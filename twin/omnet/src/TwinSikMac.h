@@ -62,6 +62,9 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
         omnetpp::simtime_t created;
         int sent = 0;                          // air bytes already transmitted
         omnetpp::simtime_t doneAt = -1;        // all bytes transmitted
+        bool udp = false;                      // its UDP endpoints (RADIO_STATUS answers the sender of a heartbeat)
+        inet::Ipv4Address src, dst;
+        int srcPort = -1, dstPort = -1;
     };
     struct Unit {                              // a MAVLink frame (kept whole) or a run of other bytes
         long datagram;
@@ -121,7 +124,7 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
             *rxPacketVector = nullptr;
     // per received frame, good or not: its power (dBm), its minimum SNIR (dB) and the sender's distance (m)
     omnetpp::cOutVector *rxPowerVector = nullptr, *rxSnirVector = nullptr, *rxDistanceVector = nullptr;
-    void checkResponse(const std::vector<uint8_t>& air, int offset, int length);
+    void checkResponse(const Datagram& d, int offset, int length);
     void maybeReport();
     void sendReport(const std::vector<uint8_t>& frame);
 

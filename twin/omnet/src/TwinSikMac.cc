@@ -312,26 +312,26 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
         return;
     }
     simtime_t now = simTime();
-    if (injectRadioStatus) {            // where this radio's serial port is, in the twin's UDP terms
-        try {
+    serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
+    long id = nextDatagram++;
+    Datagram& d = datagrams[id];
+    if (injectRadioStatus) {            // the datagram's UDP endpoints: if it carries a heartbeat, its sender is
+        try {                           // the device on this radio's serial port (checkResponse)
             if (packet->getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ipv4) {
                 auto ip = packet->peekAtFront<Ipv4Header>();
                 if (ip->getProtocolId() == IP_PROT_UDP && ip->getFragmentOffset() == 0) {
                     auto udp = packet->peekDataAt<UdpHeader>(ip->getHeaderLength());
-                    localAddr = ip->getSrcAddress();
-                    peerAddr = ip->getDestAddress();
-                    localPort = udp->getSourcePort();
-                    peerPort = udp->getDestinationPort();
-                    haveEndpoint = true;
+                    d.udp = true;
+                    d.src = ip->getSrcAddress();
+                    d.dst = ip->getDestAddress();
+                    d.srcPort = udp->getSourcePort();
+                    d.dstPort = udp->getDestinationPort();
                 }
             }
         }
         catch (std::exception& e) {
         }
     }
-    serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
-    long id = nextDatagram++;
-    Datagram& d = datagrams[id];
     d.packet = packet;
     d.air = std::move(air);
     d.created = now;
@@ -464,7 +464,7 @@ void TwinSikMac::transmit(const std::vector<SikSegment>& segments, int payloadLe
         Datagram& d = datagrams.at(s.datagram);
         bytes.insert(bytes.end(), d.air.begin() + s.offset, d.air.begin() + s.offset + s.length);
         if (!statistics && mavlinkFraming)
-            checkResponse(d.air, s.offset, s.length);  // packet.c:157-160: each MAVLink frame put in a packet
+            checkResponse(d, s.offset, s.length);      // packet.c:157-160: each MAVLink frame put in a packet
         d.sent += s.length;
         if (d.sent >= (int)d.air.size())
             d.doneAt = now;
@@ -493,17 +493,29 @@ void TwinSikMac::transmit(const std::vector<SikSegment>& segments, int payloadLe
 
 // ---------------------------------------------------------------- RADIO_STATUS (SiK mavlink.c)
 
-void TwinSikMac::checkResponse(const std::vector<uint8_t>& air, int offset, int length)
+void TwinSikMac::checkResponse(const Datagram& d, int offset, int length)
 {
     // packet.c:81-103: a MAVLink 1 or 2 HEARTBEAT (msgid 0, payload 9 bytes) asks for one report in that version;
-    // a protocol-version request (seen_mavlink = 3) is not modelled (ArduPilot does not send it to the radio)
-    if (!injectRadioStatus || length < 10)
+    // a protocol-version request (seen_mavlink = 3) is not modelled (ArduPilot does not send it to the radio).
+    // The report goes back out of the serial port the heartbeat came in on (mavlink.c MAVLink_report ->
+    // serial_write_buf), i.e. to the heartbeat's sender: the endpoint is taken from that datagram only, never
+    // from other traffic the twin routes over the link (its own probes).
+    if (!injectRadioStatus || length < 10 || !d.udp)
         return;
-    const uint8_t *buf = air.data() + offset;
+    const uint8_t *buf = d.air.data() + offset;
+    int seen = 0;
     if (buf[1] == 9 && buf[0] == 0xFE && buf[5] == 0)
-        seenMavlink = 1;
+        seen = 1;
     else if (buf[1] <= 9 && buf[0] == 0xFD && buf[7] == 0 && buf[8] == 0 && buf[9] == 0)
-        seenMavlink = 2;
+        seen = 2;
+    if (seen == 0)
+        return;
+    seenMavlink = seen;
+    localAddr = d.src;
+    peerAddr = d.dst;
+    localPort = d.srcPort;
+    peerPort = d.dstPort;
+    haveEndpoint = true;
 }
 
 void TwinSikMac::maybeReport()
