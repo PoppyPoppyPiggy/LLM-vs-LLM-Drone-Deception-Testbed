@@ -373,15 +373,89 @@ void TwinGateway::onProbe(int fd, long id, const JVal& m, const std::string& ans
     p.legs = plan(src, dst);
     p.bytes = bytes;
     p.t0 = simTime();
+    if (answer == "arrived" && m.has("frames")) {
+        // a MAVLink reply, one frame per message (hdsim/twin/protocol.py mavlink_frames): sizes only
+        const JVal& fr = m.at("frames");
+        if (fr.type != JVal::ARR || fr.a.empty() || fr.a.size() > 4096)
+            throw std::runtime_error("frames must be a non-empty list of at most 4096 sizes");
+        long sum = 0;
+        for (auto& v : fr.a) {
+            if (v.type != JVal::NUM)
+                throw std::runtime_error("frame size is not a number");
+            int n = (int)v.num();
+            if (n != v.num() || n <= 0 || n > 65535)
+                throw std::runtime_error("frame size out of range");
+            Pending::Frame f;
+            f.bytes = n;
+            p.frames.push_back(f);
+            sum += n;
+        }
+        if (sum != bytes)
+            throw std::runtime_error("frames do not add up to bytes");
+    }
     p.timeout = new cMessage("probeTimeout");
     bool local = p.legs.empty();
     pending[key] = p;
     if (local) {
+        if (!p.frames.empty()) {
+            Pending& q = pending.at(key);
+            for (auto& f : q.frames)
+                f.done = f.arrived = true;
+            q.framesDone = (int)q.frames.size();
+            q.lastArrival = simTime();
+        }
         finishPending(key, false);         // src == dst: nothing crosses the network
         return;
     }
     scheduleAt(simTime() + lostTimeout, p.timeout);
-    startLeg(key);
+    if (p.frames.empty()) {
+        startLeg(key);
+        return;
+    }
+    // back to back: every frame reaches the sender's serial input now, in order; the radio's serial input timing,
+    // buffer and packing (TwinSikMac) decide what goes on air and when, as on real hardware
+    Pending& q = pending.at(key);
+    for (size_t i = 0; i < q.frames.size(); i++) {
+        uint32_t fk = nextKey++;
+        q.frameKeys.push_back(fk);
+        frameOf[fk] = {key, i};
+    }
+    size_t n = q.frames.size();
+    for (size_t i = 0; i < n; i++) {
+        auto it = pending.find(key);
+        if (it == pending.end())
+            break;                           // all frames already resolved (no path)
+        startFrameLeg(key, i);
+    }
+}
+
+void TwinGateway::startFrameLeg(uint32_t key, size_t i)
+{
+    Pending& p = pending.at(key);
+    Pending::Frame& f = p.frames[i];
+    const Leg& leg = p.legs[f.next];
+    Host& from = hosts.at(leg.from);
+    Host& to = hosts.at(leg.to);
+    L3Address dest = leg.mesh ? to.meshAddr : teleAddrTowards(from, to);
+    if (dest.isUnspecified()) {
+        frameDone(key, i, false);                  // no telemetry pair joins them: lost, as on air
+        return;
+    }
+    from.app->sendFrame(p.frameKeys[i], dest, f.bytes);
+}
+
+void TwinGateway::frameDone(uint32_t key, size_t i, bool arrived)
+{
+    Pending& p = pending.at(key);
+    Pending::Frame& f = p.frames[i];
+    if (f.done)
+        return;
+    f.done = true;
+    f.arrived = arrived;
+    if (arrived)
+        p.lastArrival = simTime();
+    if (++p.framesDone == (int)p.frames.size())
+        finishPending(key, false);                 // every frame arrived or was lost: answer now
 }
 
 void TwinGateway::startLeg(uint32_t key)
@@ -416,6 +490,22 @@ L3Address TwinGateway::teleAddrTowards(const Host& from, const Host& to) const
 void TwinGateway::legArrived(uint32_t key, cModule *at, int hops)
 {
     Enter_Method("legArrived");
+    auto fit = frameOf.find(key);
+    if (fit != frameOf.end()) {                    // one frame of a MAVLink reply
+        uint32_t rk = fit->second.first;
+        size_t i = fit->second.second;
+        Pending& p = pending.at(rk);              // frameOf entries live exactly as long as their reply
+        Pending::Frame& f = p.frames[i];
+        if (f.done || f.next >= p.legs.size() || hosts.at(p.legs[f.next].to).module != at)
+            return;                               // a duplicate or a stray
+        f.hops += hops;
+        f.next++;
+        if (f.next < p.legs.size())
+            startFrameLeg(rk, i);                 // the relay's companion forwards it on its other radio
+        else
+            frameDone(rk, i, true);
+        return;
+    }
     auto it = pending.find(key);
     if (it == pending.end())
         return;                                   // late after a timeout: already answered lost
@@ -435,13 +525,34 @@ void TwinGateway::finishPending(uint32_t key, bool isLost)
     Pending p = pending.at(key);
     pending.erase(key);
     cancelAndDelete(p.timeout);
-    double delay = (simTime() - p.t0).dbl();
+    std::string lostFrames;
+    if (!p.frames.empty()) {
+        // a frame reply: answered when the last frame arrived or at the timeout; delay to the last frame that
+        // arrived, hops of the frames that arrived (all cross the same legs), lost only when none arrived
+        for (auto fk : p.frameKeys)
+            frameOf.erase(fk);
+        int arrived = 0, hops = 0;
+        for (size_t i = 0; i < p.frames.size(); i++) {
+            if (p.frames[i].arrived) {
+                arrived++;
+                hops = std::max(hops, p.frames[i].hops);
+            }
+            else
+                lostFrames += (lostFrames.empty() ? "" : ",") + std::to_string(i);
+        }
+        framesSent += (long)p.frames.size();
+        framesLost += (long)p.frames.size() - arrived;
+        isLost = arrived == 0;
+        p.hops = hops;
+    }
+    double delay = ((p.frames.empty() ? simTime() : p.lastArrival) - p.t0).dbl();
     if (isLost)
         lost++;
     if (p.fd >= 0)
         send(p.fd, "{\"op\":" + jstr(p.answer) + ",\"id\":" + std::to_string(p.id) + ",\"delay_s\":" +
                        jnum(isLost ? lostTimeout.dbl() : delay) + ",\"hops\":" + std::to_string(isLost ? 0 : p.hops) +
-                       ",\"lost\":" + (isLost ? "true" : "false") + "}");
+                       ",\"lost\":" + (isLost ? "true" : "false") +
+                       (p.frames.empty() ? "" : ",\"lost_frames\":[" + lostFrames + "]") + "}");
 }
 
 void TwinGateway::onScan(int fd, long id, const JVal& m)
@@ -606,6 +717,8 @@ void TwinGateway::finish()
     recordScalar("requests", requests);
     recordScalar("answers", answers);
     recordScalar("lost", lost);
+    recordScalar("replyFrames", framesSent);
+    recordScalar("replyFramesLost", framesLost);
 }
 
 }  // namespace twin

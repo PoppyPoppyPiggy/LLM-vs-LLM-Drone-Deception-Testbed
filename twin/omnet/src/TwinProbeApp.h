@@ -19,6 +19,7 @@ class TwinProbeApp : public omnetpp::cSimpleModule, public inet::UdpSocket::ICal
     int timeToLive = 64;
     TwinGateway *gateway = nullptr;
     long sent = 0, received = 0;
+    uint8_t mavSeq = 0;
 
     virtual int numInitStages() const override { return inet::NUM_INIT_STAGES; }
     virtual void initialize(int stage) override;
@@ -31,6 +32,10 @@ class TwinProbeApp : public omnetpp::cSimpleModule, public inet::UdpSocket::ICal
   public:
     /** Sends one leg of a probe: `bytes` of payload to `dest`, tagged with the gateway's key. */
     void sendLeg(uint32_t key, const inet::L3Address& dest, int bytes);
+    /** Sends one MAVLink frame of a reply: `bytes` (14..267) shaped as a MAVLink v2 frame, so the SiK radio's
+     *  serial framing sees it as the flight controller's frame (packet.c); the gateway's key rides in its payload. */
+    void sendFrame(uint32_t key, const inet::L3Address& dest, int bytes);
+    static const int MAV_HEADER = 10, MAV_MIN_FRAME = 14, MAV_MAX_FRAME = 255 + 12;
     int getTimeToLive() const { return timeToLive; }
 };
 

@@ -97,6 +97,9 @@ TwinSikMac::~TwinSikMac()
 {
     cancelAndDelete(tdmTimer);
     cancelAndDelete(linkTimer);
+    cancelAndDelete(lineTimer);
+    for (auto& e : line)
+        delete e.packet;
     for (auto& kv : datagrams)
         delete kv.second.packet;
     for (cOutVector *v : {overflowTimes, txbufVector, rxErrorVector, airtimeVector, queueVector, rxPacketVector,
@@ -143,6 +146,7 @@ void TwinSikMac::initialize(int stage)
         txQueue = getQueue(gate(upperLayerInGateId));
         tdmTimer = new cMessage("tdm");
         linkTimer = new cMessage("link-update");
+        lineTimer = new cMessage("serial-line");
         WATCH(queuedBytes);
         WATCH(txData);
         WATCH(txYield);
@@ -300,10 +304,24 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
     if (air.empty())
         air.push_back(0);
     int n = (int)air.size();
+    simtime_t now = simTime();
+    // the bytes cross the serial line one after another (the line is busy until the previous datagram's last byte)
+    serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
+    line.push_back({packet, std::move(air), now, serialInBusyUntil});
+    if (!lineTimer->isScheduled())
+        scheduleAt(line.front().end, lineTimer);
+}
+
+void TwinSikMac::admit(LineEntry& e)
+{
+    // the datagram's last byte has reached the radio. Its bytes waited for it in the buffer (a datagram goes on
+    // air only once whole, below), so the buffer holds them all now: it overflows if they do not fit
+    Packet *packet = e.packet;
+    int n = (int)e.air.size();
     if (queuedBytes + n > rxBufferBytes - 1) {          // ring buffer keeps one byte free (serial.c BUF_FULL)
         inputOverflow++;                                 // serial.c:147-148 counts serial_rx_overflow
-        if (air.size() >= 10 && air[0] == 0xFD)
-            overflowByMsgid[air[7] | (air[8] << 8) | (air[9] << 16)]++;
+        if (e.air.size() >= 10 && e.air[0] == 0xFD)
+            overflowByMsgid[e.air[7] | (e.air[8] << 8) | (e.air[9] << 16)]++;
         overflowTimes->record(1);
         PacketDropDetails details;
         details.setReason(QUEUE_OVERFLOW);
@@ -312,7 +330,7 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
         return;
     }
     simtime_t now = simTime();
-    serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
+    std::vector<uint8_t> air = std::move(e.air);
     long id = nextDatagram++;
     Datagram& d = datagrams[id];
     if (injectRadioStatus) {            // the datagram's UDP endpoints: if it carries a heartbeat, its sender is
@@ -334,11 +352,11 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
     }
     d.packet = packet;
     d.air = std::move(air);
-    d.created = now;
-    splitUnits(id, d.air, serialInBusyUntil);
+    d.created = e.arrived;
+    splitUnits(id, d.air, now);
     queuedBytes += n;
     queueVector->record(queuedBytes);
-    wakeAt(serialInBusyUntil);
+    wakeAt(now);
 }
 
 // ---------------------------------------------------------------- transmit side
@@ -790,6 +808,15 @@ void TwinSikMac::handleSelfMessage(cMessage *message)
         sendStatistics = true;          // link_update, tdm.c:803-805 and 568
         scheduleAfter(ticks(LINK_UPDATE_TICKS), linkTimer);
         tryTransmit();
+    }
+    else if (message == lineTimer) {
+        while (!line.empty() && line.front().end <= simTime()) {
+            LineEntry e = std::move(line.front());
+            line.pop_front();
+            admit(e);
+        }
+        if (!line.empty())
+            scheduleAt(line.front().end, lineTimer);
     }
     else if (message->getKind() == DELIVER_KIND) {
         auto packet = check_and_cast<Packet *>(message);

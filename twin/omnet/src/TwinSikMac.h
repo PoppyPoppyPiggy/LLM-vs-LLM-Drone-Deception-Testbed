@@ -89,6 +89,13 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     inet::physicallayer::IRadio::TransmissionState transmissionState =
             inet::physicallayer::IRadio::TRANSMISSION_STATE_UNDEFINED;
     omnetpp::cMessage *tdmTimer = nullptr, *linkTimer = nullptr;
+    // Datagrams still crossing the serial line into this radio: their bytes reach the radio's serial input buffer
+    // at the line rate (serialSpeed, 8N1), and a datagram is admitted to the buffer, or overflows it, when its last
+    // byte has arrived. Until then they are on the sender's side of the line (its UART), not in the radio's buffer.
+    struct LineEntry { inet::Packet *packet; std::vector<uint8_t> air; omnetpp::simtime_t arrived, end; };
+    std::deque<LineEntry> line;
+    omnetpp::cMessage *lineTimer = nullptr;
+    void admit(LineEntry& e);
 
     // sender side
     std::map<long, Datagram> datagrams;
