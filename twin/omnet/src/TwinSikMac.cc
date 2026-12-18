@@ -317,6 +317,7 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
     d.created = now;
     splitUnits(id, d.air, serialInBusyUntil);
     queuedBytes += n;
+    queueVector.record(queuedBytes);
     wakeAt(serialInBusyUntil);
 }
 
@@ -589,6 +590,7 @@ void TwinSikMac::receiveSignal(cComponent *source, simsignal_t signal, intval_t 
     auto state = static_cast<IRadio::TransmissionState>(value);
     if (transmissionState == IRadio::TRANSMISSION_STATE_TRANSMITTING && state == IRadio::TRANSMISSION_STATE_IDLE) {
         txAirSeconds += (simTime() - txStartedAt).dbl();
+        airtimeVector.record((simTime() - txStartedAt).dbl());
         transmissionState = state;
         radio->setRadioMode(IRadio::RADIO_MODE_RECEIVER);
         tryTransmit();
@@ -635,6 +637,7 @@ void TwinSikMac::handleLowerPacket(Packet *frame)
     }
     if (frame->hasBitError()) {         // CRC failure: no ACK, no retransmission; the bytes are gone
         rxErrors++;
+        rxErrorVector.record(rxErrors);
         PacketDropDetails details;
         details.setReason(INCORRECTLY_RECEIVED);
         emit(packetDroppedSignal, frame, &details);
@@ -645,6 +648,7 @@ void TwinSikMac::handleLowerPacket(Packet *frame)
         lastRssiReg = dbmToRssiRegister(10.0 * std::log10(power->getPower().get() * 1000.0));
     auto header = frame->popAtFront<SikHeader>();
     rxPackets++;
+    rxPacketVector.record(rxPackets);
     if (header->getStatistics()) {      // the peer's statistics packet carries its own RSSI (tdm.c:940-951)
         if (auto peer = dynamic_cast<TwinSikMac *>(getSimulation()->getModule(header->getSenderModuleId())))
             remoteRssiReg = peer->rssiRegister();

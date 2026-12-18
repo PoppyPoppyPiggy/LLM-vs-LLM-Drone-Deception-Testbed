@@ -113,6 +113,10 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     int lastTxbuf = -1, minTxbuf = 101;
     std::map<int, long> overflowByMsgid;       // diagnostics: which MAVLink messages the input buffer dropped
     omnetpp::cOutVector overflowTimes{"inputOverflow"}, txbufVector{"radioStatusTxbuf"};
+    // diagnostics (vectors are off unless enabled): CRC errors (running count), airtime of each transmission,
+    // serial input buffer fill after each datagram
+    omnetpp::cOutVector rxErrorVector{"rxErrors"}, airtimeVector{"airtime"}, queueVector{"serialInQueued"},
+            rxPacketVector{"rxPackets"};
     void checkResponse(const std::vector<uint8_t>& air, int offset, int length);
     void maybeReport();
     void sendReport(const std::vector<uint8_t>& frame);
