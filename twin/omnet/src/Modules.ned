@@ -119,6 +119,7 @@ simple TwinSikMac extends MacProtocolBase like IMacProtocol
         int serialInputBuffer = default(1850);        // RX_BUFF_MAX, bytes (serial.c:61)
         int serialOutputBuffer = default(645);        // TX_BUFF_MAX, bytes (serial.c:62)
         int tdmPhase = default(0);                    // 0 or 1: which half of the TDM round is this radio's window
+        double tdmEpochFraction = default(0);         // [0, 1): where this pair's TDM round starts; pairs differ
         bool listenOnly = default(false);             // a receive-only radio (the attacker's capture)
         double retention @unit(s) = default(5s);      // bookkeeping: how long sent datagrams stay for the receiver
 }

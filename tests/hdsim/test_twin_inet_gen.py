@@ -110,6 +110,19 @@ class GeneratorTest(unittest.TestCase):
         self.assertTrue(all(b - a >= 0.128 for a, b in zip(gcs_f, gcs_f[1:])))
         self.assertTrue(902.0 <= gcs_f[0] - 0.064 and gcs_f[-1] + 0.064 <= 928.0)
 
+    def test_pairs_have_their_own_tdm_clock(self):
+        n = 9
+        ini = self.gen(n)["twin.ini"]
+        epochs = {}
+        for host, idx, frac in re.findall(r"^\*\.(\w+)\.wlan\[(\d+)\]\.mac\.tdmEpochFraction = ([\d.]+)$", ini, re.M):
+            pair = int(idx) + 1 if host == "gcs" else int(host[2:])
+            epochs.setdefault(pair, set()).add(float(frac))
+        self.assertEqual(sorted(epochs), list(range(1, n + 1)))
+        self.assertTrue(all(len(v) == 1 for v in epochs.values()))          # both radios of a pair agree
+        values = sorted(v.pop() for v in epochs.values())
+        self.assertTrue(all(0 <= x < 1 for x in values))
+        self.assertGreater(min(b - a for a, b in zip(values, values[1:])), 0.5 / n)   # spread, not aligned
+
     def test_fifty_pairs_fill_the_band(self):
         ini = self.gen(50)["twin.ini"]
         self.assertIn("*.gcs.wlan[49].radio.centerFrequency = 927.5MHz", ini)

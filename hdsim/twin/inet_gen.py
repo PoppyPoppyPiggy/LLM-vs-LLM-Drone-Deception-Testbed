@@ -209,7 +209,18 @@ def twin_ini(p: Dict[str, Any], port: int = GATEWAY_PORT) -> str:
         out += [f"*.gcs.wlan[{d['pair'] - 1}].radio.centerFrequency = {f}",
                 f"*.{d['name']}.wlan[1].radio.centerFrequency = {f}",
                 f"*.{ATTACKER}.wlan[{d['pair']}].radio.centerFrequency = {f}"]
+        # each SiK pair runs its own TDM clock (the slave locks to its own master, SiK tdm.c sync_tx_windows), so
+        # pairs are not aligned: pair j starts its round at tdm_epoch(j) of a round, the same for both its radios
+        e = f"{tdm_epoch(d['pair']):.6f}"
+        out += [f"*.gcs.wlan[{d['pair'] - 1}].mac.tdmEpochFraction = {e}",
+                f"*.{d['name']}.wlan[1].mac.tdmEpochFraction = {e}"]
     return "\n".join(out + [""])
+
+
+def tdm_epoch(pair: int) -> float:
+    """Where pair `pair`'s TDM round starts, as a fraction of the round: the golden-ratio sequence, so any number
+    of pairs is spread evenly and the value never depends on the run (no random draw to record)."""
+    return (pair * 0.6180339887498949) % 1.0
 
 
 def live_ini(p: Dict[str, Any]) -> str:

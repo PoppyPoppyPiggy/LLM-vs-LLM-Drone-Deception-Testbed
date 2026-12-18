@@ -71,6 +71,7 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     omnetpp::simtime_t retention;
     Timing t;
     int64_t round = 0;
+    int64_t epoch = 0;                  // ticks: this pair's TDM clock offset (tdmEpochFraction of a round)
 
     inet::physicallayer::IRadio *radio = nullptr;
     inet::physicallayer::IRadio::TransmissionState transmissionState =
@@ -109,7 +110,8 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
 
     // TDM clock: both radios of a pair share it; phase 1 is half a round later (the other radio's view)
     int64_t nowTicks() const;
-    int64_t position(int64_t ticks) const { return (ticks + phase * (t.txWindowWidth + t.silencePeriod)) % round; }
+    int64_t shifted(int64_t ticks) const { return ticks + epoch + phase * (t.txWindowWidth + t.silencePeriod); }
+    int64_t position(int64_t ticks) const { return shifted(ticks) % round; }
     int64_t period(int64_t ticks) const;
     static TdmState stateAt(int64_t pos, const Timing& t);
     int64_t remainingAt(int64_t pos) const;

@@ -104,6 +104,12 @@ void TwinSikMac::initialize(int stage)
             throw cRuntimeError("TwinSikMac: ECC is not modelled (SiK default ECC=0, parameters.c:62)");
         t = timing(airRateKbps, par("preambleNibbles"), par("maxWindow"), par("hopping"));
         round = 2 * (t.txWindowWidth + t.silencePeriod);
+        // where this pair's TDM round starts: each SiK pair keeps its own clock (the slave locks to its master,
+        // tdm.c sync_tx_windows), so different pairs are not aligned; both radios of a pair get the same value
+        double epochFraction = par("tdmEpochFraction");
+        if (epochFraction < 0 || epochFraction >= 1)
+            throw cRuntimeError("TwinSikMac: tdmEpochFraction %g is outside [0, 1)", epochFraction);
+        epoch = (int64_t)std::llround(epochFraction * round) % round;
         cModule *radioModule = gate("lowerLayerOut")->getPathEndGate()->getOwnerModule();
         radioModule->subscribe(IRadio::transmissionStateChangedSignal, this);
         radio = check_and_cast<IRadio *>(radioModule);
@@ -145,7 +151,7 @@ int64_t TwinSikMac::nowTicks() const
 
 int64_t TwinSikMac::period(int64_t tk) const
 {
-    int64_t p = tk + phase * (t.txWindowWidth + t.silencePeriod);
+    int64_t p = shifted(tk);
     return (p / round) * 4 + stateAt(p % round, t);
 }
 
