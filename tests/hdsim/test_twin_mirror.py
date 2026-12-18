@@ -77,6 +77,16 @@ class MirrorTest(unittest.TestCase):
         m.shift(-10.0)
         self.assertEqual(m.summary()["gaps"][3][0]["t"], 0.0)
 
+    def test_response_time_is_from_the_send_that_was_answered(self):
+        """A request resent because the firmware was still booting is timed from the resend, not the first send
+        (smoke_twin8b: 2.3 s = the 2 s retry period, not the link); resends are counted apart."""
+        m = Mirror()
+        m.request(1, "AUTOPILOT_VERSION", 10.0)
+        m.request(1, "AUTOPILOT_VERSION", 12.0, resend=True)
+        m.ingest(1, "AUTOPILOT_VERSION", {"flight_sw_version": 1}, 12.25)
+        self.assertEqual(m.response_times("AUTOPILOT_VERSION"), [0.25])
+        self.assertEqual(m.summary()["resends"], {"AUTOPILOT_VERSION": 1})
+
     def test_unknown_drone_has_no_state(self):
         with self.assertRaises(KeyError):
             self.m.state(9, t=1.0)

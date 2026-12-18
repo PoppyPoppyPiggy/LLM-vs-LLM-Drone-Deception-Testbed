@@ -26,6 +26,7 @@ class Mirror:
         # the gap ended (to match it against the network twin's per-pair radio vectors)
         self.gaps: Dict[int, List[Dict[str, float]]] = defaultdict(list)
         self.pending: Dict[Tuple[int, str], List[float]] = defaultdict(list)
+        self.resends: Dict[str, int] = {}
         self.rerequests: Dict[int, List[float]] = defaultdict(list)   # in-episode stream re-requests (GCS keep())
         self.rtt: Dict[str, List[float]] = defaultdict(list)
 
@@ -66,9 +67,15 @@ class Mirror:
         """The ground station asked a heard drone for its streams again during the episode."""
         self.rerequests[sysid].append(round(t, 3))
 
-    def request(self, sysid: int, answer_type: str, t: float) -> None:
-        """The ground station sent a request whose answer is `answer_type`: time the firmware's answer."""
-        self.pending[(sysid, answer_type)].append(t)
+    def request(self, sysid: int, answer_type: str, t: float, resend: bool = False) -> None:
+        """The ground station sent a request whose answer is `answer_type`: time the firmware's answer. A resend of
+        an unanswered request restarts its timer (the answer is to the send that reached a running firmware)."""
+        q = self.pending[(sysid, answer_type)]
+        if resend and q:
+            q[-1] = t
+            self.resends[answer_type] = self.resends.get(answer_type, 0) + 1
+        else:
+            q.append(t)
 
     def response_times(self, answer_type: str) -> List[float]:
         return list(self.rtt.get(answer_type, []))
@@ -112,5 +119,6 @@ class Mirror:
                                                            for s, d in self.series.items()},
                 "param_count": dict(self.param_count),
                 "gaps": {s: [dict(x) for x in g] for s, g in self.gaps.items()},
+                "resends": dict(self.resends),
                 "stream_rerequests": {s: list(v) for s, v in self.rerequests.items()},
                 "response_times": {m: len(v) for m, v in self.rtt.items()}}

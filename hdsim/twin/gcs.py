@@ -135,11 +135,9 @@ class SwarmGcs:
                 now = self.clock()
                 if not self.mirror.params.get(sid):
                     self.link.send(sid, "PARAM_REQUEST_LIST")
-                    if first:
-                        self.mirror.request(sid, "PARAM_VALUE", now)
+                    self.mirror.request(sid, "PARAM_VALUE", now, resend=not first)
                 self.link.send(sid, "COMMAND_LONG", command="MAV_CMD_REQUEST_MESSAGE", param1=MSG_AUTOPILOT_VERSION)
-                if first:
-                    self.mirror.request(sid, "AUTOPILOT_VERSION", now)
+                self.mirror.request(sid, "AUTOPILOT_VERSION", now, resend=not first)
                 self.link.send(sid, "PARAM_SET", param_id="WPNAV_SPEED",
                                param_value=round(self.w.swarm.speed * 100.0))
             first = False
