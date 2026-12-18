@@ -270,6 +270,18 @@ class RadioValuesTest(unittest.TestCase):
         self.assertRegex(ini, r"(?m)^\*\.telemetryMedium\.mediumLimitCache\.minInterferenceTime = 10us$")
         self.assertIn("isInterferingTransmission", ini)
 
+    def test_radio_leaves_a_gap_after_its_own_packet(self):
+        """A radio's packets reach a receiver in the order and spacing they were sent (INET places a moving
+        transmitter's whole packet at its start position), so TwinSikMac keeps a 1 us guard after its own packet."""
+        with open(os.path.join(ROOT, "twin", "omnet", "src", "TwinSikMac.h")) as f:
+            h = f.read()
+        with open(os.path.join(ROOT, "twin", "omnet", "src", "TwinSikMac.cc")) as f:
+            cc = f.read()
+        self.assertIn("OWN_PACKET_GUARD_S = 1e-6", h)
+        self.assertIn("ApskScalarTransmitter.cc:47-48", h)
+        self.assertIn("ownGuardUntil = simTime() + OWN_PACKET_GUARD", cc)
+        self.assertIn("if (now < ownGuardUntil)", cc)
+
     def test_sik_link_is_point_to_point(self):
         """A SiK pair is a transparent serial bridge: no address resolution on the air, so the twin's SiK
         interface is point-to-point (a broadcast interface made INET run ARP over it, 120 s cache, 1 s retry)."""

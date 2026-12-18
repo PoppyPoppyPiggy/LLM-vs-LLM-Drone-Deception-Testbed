@@ -414,6 +414,10 @@ void TwinSikMac::tryTransmit()
         wakeAt(nextTxAllowed);
         return;
     }
+    if (now < ownGuardUntil) {                                   // OWN_PACKET_GUARD (TwinSikMac.h)
+        wakeAt(ownGuardUntil);
+        return;
+    }
     if (radio->getReceptionState() == IRadio::RECEPTION_STATE_RECEIVING) {   // tdm.c:850-857
         nextTxAllowed = now + ticks(t.packetLatency);
         wakeAt(nextTxAllowed);
@@ -623,6 +627,7 @@ void TwinSikMac::receiveSignal(cComponent *source, simsignal_t signal, intval_t 
     if (transmissionState == IRadio::TRANSMISSION_STATE_TRANSMITTING && state == IRadio::TRANSMISSION_STATE_IDLE) {
         txAirSeconds += (simTime() - txStartedAt).dbl();
         airtimeVector->record((simTime() - txStartedAt).dbl());
+        ownGuardUntil = simTime() + OWN_PACKET_GUARD;
         transmissionState = state;
         radio->setRadioMode(IRadio::RADIO_MODE_RECEIVER);
         tryTransmit();
