@@ -49,8 +49,13 @@ void TwinProbeApp::sendLeg(uint32_t key, const L3Address& dest, int bytes)
 
 void TwinProbeApp::socketDataArrived(UdpSocket *, Packet *packet)
 {
+    auto payload = dynamicPtrCast<const ApplicationPacket>(packet->peekAtFront(b(-1), Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE));
+    if (payload == nullptr || payload->isIncomplete()) {    // not one of the gateway's probe legs
+        EV_WARN << "TwinProbeApp: ignored a datagram that is not a probe leg\n";
+        delete packet;
+        return;
+    }
     received++;
-    const auto& payload = packet->peekAtFront<ApplicationPacket>();
     int hopLimit = packet->getTag<HopLimitInd>()->getHopLimit();
     gateway->legArrived(payload->getSequenceNumber(), getParentModule(), timeToLive - hopLimit + 1);
     delete packet;
