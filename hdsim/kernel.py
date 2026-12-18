@@ -13,7 +13,7 @@ import heapq
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, List, Optional, Set
+from typing import Dict, Awaitable, Callable, List, Optional, Set
 
 
 @dataclass(order=True)
@@ -33,6 +33,8 @@ class Kernel:
         self._dead: Set[int] = set()
         self.realtime, self.scale = bool(realtime), float(scale)
         self.lags: List[float] = []
+        self.late_at_schedule: List[float] = []   # per fired event: how far in the past it already was when scheduled
+        self._late: Dict[int, float] = {}
         self._ctx_now: contextvars.ContextVar = contextvars.ContextVar(f"now{id(self)}", default=None)
         self._t0: Optional[float] = None
 
@@ -53,6 +55,10 @@ class Kernel:
         ev = Event(self.now + max(0.0, float(delay)), self._seq, kind, payload)
         self._seq += 1
         heapq.heappush(self._q, ev)
+        if self.realtime and self._t0 is not None:
+            late = self.wall() - ev.time
+            if late > 0:
+                self._late[ev.seq] = late
         return ev
 
     def cancel(self, ev: Event) -> None:
@@ -111,6 +117,7 @@ class Kernel:
                 if nxt is not None and nxt.time <= t_end and nxt.time <= self.wall():
                     ev = heapq.heappop(self._q)
                     self.lags.append(self.wall() - ev.time)
+                    self.late_at_schedule.append(self._late.pop(ev.seq, 0.0))
                     self._now = max(self._now, ev.time)
                     t = asyncio.create_task(run(ev))
                     tasks.add(t)

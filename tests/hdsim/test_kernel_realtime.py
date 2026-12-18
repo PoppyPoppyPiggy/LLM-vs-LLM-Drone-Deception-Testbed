@@ -14,6 +14,24 @@ def _run(k, t_end, handler):
 
 
 class RealtimeKernelTest(unittest.TestCase):
+    def test_lag_split_into_scheduled_late_and_loop_delay(self):
+        """A handler that schedules its follow-up at its own event time after unmeasured work puts that event in
+        the past: that part of the lag is the schedule's, not the loop's, and is reported apart."""
+        k = Kernel(0, realtime=True, scale=SCALE)
+
+        async def h(ev):
+            if ev.kind == "first":
+                await asyncio.sleep(10.0 / SCALE)     # 10 simulated s of work not added to the schedule
+                k.schedule(0.0, "second")
+
+        k.schedule(1.0, "first")
+        _run(k, 30.0, h)
+        self.assertEqual(len(k.lags), 2)
+        self.assertEqual(len(k.late_at_schedule), 2)
+        self.assertGreater(k.late_at_schedule[1], 9.0)
+        self.assertLess(k.lags[1] - k.late_at_schedule[1], 3.0)
+        self.assertEqual(k.late_at_schedule[0], 0.0)
+
     def test_events_fire_at_their_wall_time(self):
         k = Kernel(0, realtime=True, scale=SCALE)
         seen = []
