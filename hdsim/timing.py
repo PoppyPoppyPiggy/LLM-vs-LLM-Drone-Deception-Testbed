@@ -18,6 +18,23 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, Optional
 
+def task_tag() -> Optional[int]:
+    """The running asyncio task, as recorded on each LLM call (None outside a task)."""
+    import asyncio
+    try:
+        t = asyncio.current_task()
+    except RuntimeError:
+        return None
+    return None if t is None else id(t)
+
+
+def own(calls: Iterable[Dict[str, Any]]) -> list:
+    """The calls the current task made. In real-time cells handlers run concurrently, so a slice of the global
+    call list also holds other handlers' calls; a call without a tag (discrete mode, older records) counts."""
+    me = task_tag()
+    return [c for c in calls if c.get("task") is None or me is None or c.get("task") == me]
+
+
 DEFAULT = {"mode": "tokens", "prompt_tps": 2000.0, "gen_tps": 60.0, "overhead_s": 0.2}
 
 

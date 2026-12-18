@@ -434,7 +434,7 @@ class _LLMDefender(DefenderBase):
         self.stats["console_wall_ms"] += int(1000 * (_time.perf_counter() - t0))
         # the wait the attacker sees is the model's time for every call made for this reply, on the run's
         # reasoning-time mode (measured compute by default; wall only when chosen)
-        latency = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
+        latency = timing.think_s(timing.own(llm_client._CALLS[n0:]), getattr(self, "rates", timing.rates(None)))
         copy = 0.0
         if text:                                        # how much of the emulator's answer the reply repeats
             import difflib
@@ -650,7 +650,7 @@ class DefenseTeam(LLMSingle):
             self.last_plan = em.t
             n0 = len(llm_client._CALLS)
             await self._plan_and_lure(node, why, em.t)
-            extra = timing.think_s(llm_client._CALLS[n0:], getattr(self, "rates", timing.rates(None)))
+            extra = timing.think_s(timing.own(llm_client._CALLS[n0:]), getattr(self, "rates", timing.rates(None)))
             self.stats["team_planner_ms"] += int(1000 * extra)
         text, lat = await super().write_response(node, command, defense, em, world, rng)
         text = self._broadcast(node, command, text)
