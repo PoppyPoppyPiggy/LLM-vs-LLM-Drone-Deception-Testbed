@@ -5,6 +5,7 @@
 #include <set>
 
 #include "inet/common/ModuleAccess.h"
+#include "inet/mobility/contract/IMobility.h"
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/common/Simsignals.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
@@ -98,6 +99,9 @@ TwinSikMac::~TwinSikMac()
     cancelAndDelete(linkTimer);
     for (auto& kv : datagrams)
         delete kv.second.packet;
+    for (cOutVector *v : {overflowTimes, txbufVector, rxErrorVector, airtimeVector, queueVector, rxPacketVector,
+                          rxPowerVector, rxSnirVector, rxDistanceVector})
+        delete v;
 }
 
 void TwinSikMac::initialize(int stage)
@@ -117,6 +121,9 @@ void TwinSikMac::initialize(int stage)
         airtimeVector = new cOutVector("airtime");
         queueVector = new cOutVector("serialInQueued");
         rxPacketVector = new cOutVector("rxPackets");
+        rxPowerVector = new cOutVector("rxPowerDbm");
+        rxSnirVector = new cOutVector("rxSnirDb");
+        rxDistanceVector = new cOutVector("rxDistance");
         injectRadioStatus = par("injectRadioStatus") && mavlinkFraming && !listenOnly;
         noiseReg = dbmToRssiRegister(par("noiseFloorDbm").doubleValue());
         retention = par("retention");
@@ -158,8 +165,15 @@ void TwinSikMac::configureNetworkInterface()
     networkInterface->setMacAddress(address);
     networkInterface->setInterfaceToken(address.formInterfaceIdentifier());
     networkInterface->setMtu(par("mtu"));
+    // A SiK pair is a transparent serial bridge: bytes written to one radio's serial port come out of its peer's
+    // (serial.c serial_write_buf -> tdm.c tdm_serial_loop -> radio_transmit; the receiver's serial_write), with
+    // no addressing and no address resolution on the air. The twin carries the autopilot's UDP datagrams over it,
+    // so the interface is point-to-point: no ARP. (As a broadcast interface it ran INET's ARP over the air link,
+    // cache 120 s, retry 1 s; every expiry held all datagrams of a pair until the reply, and a lost request held
+    // them exactly 1 s.)
     networkInterface->setMulticast(true);
-    networkInterface->setBroadcast(true);
+    networkInterface->setBroadcast(false);
+    networkInterface->setPointToPoint(true);
 }
 
 // ---------------------------------------------------------------- TDM clock
@@ -640,6 +654,18 @@ void TwinSikMac::handleLowerPacket(Packet *frame)
     if (listenOnly) {                   // a receive-only radio: the sniffer took its copy at the radio
         delete frame;
         return;
+    }
+    if (rxPowerVector->isEnabled()) {   // diagnostics, off unless the vectors are recorded (LiveDiag)
+        if (auto power = frame->findTag<SignalPowerInd>())
+            rxPowerVector->record(10.0 * std::log10(power->getPower().get() * 1000.0));
+        if (auto snir = frame->findTag<SnirInd>())
+            rxSnirVector->record(10.0 * std::log10(snir->getMinimumSnir()));
+        auto h = frame->peekAtFront<SikHeader>(b(-1), Chunk::PF_ALLOW_INCORRECT);
+        auto peer = getSimulation()->getModule(h->getSenderModuleId());
+        auto mine = check_and_cast<IMobility *>(getContainingNode(this)->getSubmodule("mobility"));
+        if (peer)
+            rxDistanceVector->record(mine->getCurrentPosition().distance(
+                    check_and_cast<IMobility *>(getContainingNode(peer)->getSubmodule("mobility"))->getCurrentPosition()));
     }
     if (frame->hasBitError()) {         // CRC failure: no ACK, no retransmission; the bytes are gone
         rxErrors++;

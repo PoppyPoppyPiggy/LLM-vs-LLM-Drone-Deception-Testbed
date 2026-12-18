@@ -119,6 +119,8 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     // serial input buffer fill after each datagram
     omnetpp::cOutVector *rxErrorVector = nullptr, *airtimeVector = nullptr, *queueVector = nullptr,
             *rxPacketVector = nullptr;
+    // per received frame, good or not: its power (dBm), its minimum SNIR (dB) and the sender's distance (m)
+    omnetpp::cOutVector *rxPowerVector = nullptr, *rxSnirVector = nullptr, *rxDistanceVector = nullptr;
     void checkResponse(const std::vector<uint8_t>& air, int offset, int length);
     void maybeReport();
     void sendReport(const std::vector<uint8_t>& frame);
