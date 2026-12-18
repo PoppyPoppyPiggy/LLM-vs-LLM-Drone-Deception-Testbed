@@ -28,6 +28,36 @@ class V1NetworkTest(unittest.TestCase):
         self.assertFalse(V.v1_network({100: _delays(1)}, {200: _delays(2)})["pass"])
 
 
+class V1PerTest(unittest.TestCase):
+    """Rule revised 12/18 before any comparison: packet error rate within 0.05 absolute at every distance."""
+
+    def test_close_error_rates_pass(self):
+        out = V.v1_per({100: (2, 300), 500: (30, 300)}, {100: (0, 300), 500: (40, 300)})
+        self.assertTrue(out["pass"], out)
+        self.assertAlmostEqual(out["by_distance"][500]["per_hwsim"], 40 / 300)
+
+    def test_error_rate_far_apart_fails(self):
+        self.assertFalse(V.v1_per({500: (0, 300)}, {500: (60, 300)})["pass"])
+
+    def test_missing_distance_fails(self):
+        self.assertFalse(V.v1_per({100: (0, 300)}, {200: (0, 300)})["pass"])
+
+
+class V1bSikTest(unittest.TestCase):
+    """The twin's SiK link against the firmware's TDM timing: latency KS/median rule per frame size, and the
+    saturated throughput within 10 % of the reference maximum."""
+
+    def test_matching_latency_and_throughput_pass(self):
+        out = V.v1b_sik({37: _delays(1, 50), 280: _delays(2, 60)}, {37: _delays(3, 50), 280: _delays(4, 60)},
+                        throughput_bps=4600.0, reference_bps=4700.0)
+        self.assertTrue(out["pass"], out)
+
+    def test_throughput_off_by_more_than_ten_percent_fails(self):
+        out = V.v1b_sik({37: _delays(1)}, {37: _delays(3)}, throughput_bps=3000.0, reference_bps=4700.0)
+        self.assertFalse(out["pass"])
+        self.assertFalse(out["throughput"]["pass"])
+
+
 def _res(theta, exchanges, twin=None, control=()):
     rows = [{"target": d, "exchanges": [{"command": c, "response": r, "t": t} for c, r, t in ex]}
             for d, ex in exchanges.items()]

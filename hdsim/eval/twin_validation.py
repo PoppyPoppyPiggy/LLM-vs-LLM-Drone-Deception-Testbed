@@ -1,7 +1,11 @@
 """Validation of the swarm twin for the paper (spec section 6), offline on recorded results only.
 
-V1 network   INET twin vs the real Linux 802.11 stack (mac80211_hwsim), one-way delay per distance.
-             Pass rule fixed before any run: KS distance < 0.1 and medians within 10 % at every distance.
+V1 network   INET twin vs the real Linux 802.11 stack (mac80211_hwsim + wmediumd). Rule revised 12/18 before any
+             comparison (spec section 6): packet error rate within 0.05 at every distance (v1_per) and, under
+             background load, one-way delay KS < 0.1 and medians within 10 % at every distance (v1_network).
+             The idle run is descriptive only (both stacks give near-constant delays there).
+V1b SiK      the twin's SiK link vs the firmware's TDM timing as a reference: latency per frame size by the same
+             KS/median rule, saturated throughput within 10 % (v1b_sik).
 V2 content   genuine-drone reply fields: emulator ("designer model") cells vs twin ("firmware") cells.
 V3 timing    firmware response times per message type, as the ground station measured them.
 V4 audit     contradictions on genuine drones (and their matched control) must be 0 in twin cells.
@@ -21,6 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 KS_MAX, MEDIAN_REL_MAX, LAG_REVIEW_S = 0.1, 0.10, 1.0
+PER_ABS_MAX, THROUGHPUT_REL_MAX = 0.05, 0.10
 
 
 def ks_distance(a: List[float], b: List[float]) -> float:
@@ -54,6 +59,34 @@ def v1_network(inet: Dict[Any, List[float]], hwsim: Dict[Any, List[float]]) -> D
                       "median_hwsim_s": mb, "median_rel": round(rel, 4), "pass": row_ok}
     return {"pass": bool(rows) and ok, "rule": f"KS < {KS_MAX} and |median diff| <= {MEDIAN_REL_MAX:.0%}",
             "by_distance": rows}
+
+
+def v1_per(inet: Dict[Any, Any], hwsim: Dict[Any, Any]) -> Dict[str, Any]:
+    """Packet error rate per distance; each side maps distance -> (lost, sent)."""
+    rows, ok = {}, True
+    for dist in sorted(set(inet) | set(hwsim)):
+        a, b = inet.get(dist), hwsim.get(dist)
+        if not a or not b or not a[1] or not b[1]:
+            rows[dist] = {"missing": "inet" if not a or not a[1] else "hwsim"}
+            ok = False
+            continue
+        pa, pb = a[0] / a[1], b[0] / b[1]
+        row_ok = abs(pa - pb) <= PER_ABS_MAX
+        ok &= row_ok
+        rows[dist] = {"per_inet": pa, "per_hwsim": pb, "sent_inet": a[1], "sent_hwsim": b[1],
+                      "diff": round(abs(pa - pb), 4), "pass": row_ok}
+    return {"pass": bool(rows) and ok, "rule": f"|PER diff| <= {PER_ABS_MAX}", "by_distance": rows}
+
+
+def v1b_sik(twin: Dict[Any, List[float]], reference: Dict[Any, List[float]], throughput_bps: float,
+            reference_bps: float) -> Dict[str, Any]:
+    """SiK link: latency per frame size (twin vs reference samples, KS/median rule) and saturated throughput."""
+    lat = v1_network(twin, reference)
+    rel = abs(throughput_bps - reference_bps) / reference_bps if reference_bps else float("inf")
+    tp = {"twin_bps": throughput_bps, "reference_bps": reference_bps, "rel": round(rel, 4),
+          "pass": rel <= THROUGHPUT_REL_MAX}
+    return {"pass": lat["pass"] and tp["pass"], "latency_by_frame_size": lat["by_distance"], "throughput": tp,
+            "rule": f"latency {lat['rule']}; throughput within {THROUGHPUT_REL_MAX:.0%}"}
 
 
 _MSG = re.compile(r"^([A-Z_]+)\s*\{(.*)\}\s*$")
