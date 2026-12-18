@@ -107,11 +107,34 @@ class _Drones(_Link):
             self.incoming.append((sysid, "HEARTBEAT", {"type": 2, "autopilot": 3, "custom_mode": 4,
                                                        "base_mode": 89 | (128 if sysid in self.armed else 0),
                                                        "system_status": 4 if sysid in self.armed else 3}))
+        elif mtype == "PARAM_REQUEST_LIST":
+            self.incoming.append((sysid, "PARAM_VALUE", {"param_id": "SYSID_THISMAV", "param_value": float(sysid),
+                                                         "param_count": 1}))
+        elif mtype == "REQUEST_DATA_STREAM" and f.get("stream") == "POSITION":
+            self.incoming.append((sysid, "GLOBAL_POSITION_INT", {"relative_alt": 0, "lat": 0, "lon": 0}))
         elif mtype == "COMMAND_LONG" and f.get("command") == "MAV_CMD_NAV_TAKEOFF":
             self.incoming.append((sysid, "GLOBAL_POSITION_INT", {"relative_alt": 50000, "lat": 0, "lon": 0}))
 
 
 class GcsTest(unittest.TestCase):
+    def test_bring_up_repeats_requests_a_booting_firmware_ignored(self):
+        """The firmware restarts when the episode starts; what the GCS sends in its first seconds is dropped.
+        A ground station repeats unanswered requests (stream rates, parameters, mission count) until answered."""
+        class Booting(_Drones):
+            def send(self, sysid, mtype, **f):
+                self.seen = getattr(self, "seen", {})
+                self.seen[sysid] = self.seen.get(sysid, 0) + 1
+                if self.seen[sysid] <= 14:          # still initialising: recorded, not answered
+                    _Link.send(self, sysid, mtype, **f)
+                    return
+                super().send(sysid, mtype, **f)
+        link = Booting([1, 2], ready_after=0)
+        gcs = SwarmGcs(link, Mirror(), world(), sysids=[1, 2], clock=lambda: 5.0, slots={1: 0, 2: 1},
+                       horizon_s=600.0)
+        gcs.ARM_RETRY_S = gcs.RETRY_S = 0.0
+        self.assertTrue(asyncio.run(gcs.bring_up(timeout_s=3.0)), gcs.problem)
+        self.assertEqual(gcs.mission_ok, {1, 2})
+
     def test_pump_returns_under_a_continuous_stream(self):
         """Nine drones at the requested rates never leave a 50 ms gap: pump must still hand control back."""
         class Flood:

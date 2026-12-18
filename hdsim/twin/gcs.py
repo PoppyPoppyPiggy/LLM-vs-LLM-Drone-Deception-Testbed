@@ -52,8 +52,10 @@ class SwarmGcs:
         self.problem = ""
         self.mission_ok: set = set()
         self._missions: Dict[int, List[Dict[str, Any]]] = {}
+        self._upload_started: set = set()
 
     PUMP_BUDGET_S = 0.1
+    RETRY_S = 2.0          # an unanswered request is sent again, as ground stations do (the firmware may be booting)
 
     # ── link ──
     async def pump(self, timeout: float = 0.05) -> int:
@@ -71,6 +73,7 @@ class SwarmGcs:
             sid = int(sid)
             self.mirror.ingest(sid, mtype, fields, self.clock())
             if mtype in ("MISSION_REQUEST_INT", "MISSION_REQUEST") and sid in self._missions:
+                self._upload_started.add(sid)
                 items = self._missions[sid]
                 seq = int(fields.get("seq", 0))
                 if 0 <= seq < len(items):
@@ -100,13 +103,52 @@ class SwarmGcs:
         items += [{"command": "MAV_CMD_NAV_WAYPOINT", "x": q["lat_int"], "y": q["lon_int"], "z": alt} for q in pts[1:]]
         return [dict(it, seq=i, count=len(items)) for i, it in enumerate(items)]
 
+    def _answered(self, sid: int) -> bool:
+        series = self.mirror.series.get(sid, {})
+        return bool(self.mirror.params.get(sid)) and "GLOBAL_POSITION_INT" in series
+
+    async def _setup(self, deadline: float) -> bool:
+        """Stream rates, parameter download, version and speed; repeated every RETRY_S to a drone that has not yet
+        answered with parameters and position (the first requests can reach a firmware that is still booting)."""
+        loop = asyncio.get_event_loop()
+        first = True
+        while loop.time() < deadline:
+            todo = [s for s in self.sysids if not self._answered(s)]
+            if not todo:
+                return True
+            for sid in todo:
+                for stream, hz in STREAM_RATES_HZ.items():
+                    self.link.send(sid, "REQUEST_DATA_STREAM", stream=stream, rate_hz=hz)
+                now = self.clock()
+                if not self.mirror.params.get(sid):
+                    self.link.send(sid, "PARAM_REQUEST_LIST")
+                    if first:
+                        self.mirror.request(sid, "PARAM_VALUE", now)
+                self.link.send(sid, "COMMAND_LONG", command="MAV_CMD_REQUEST_MESSAGE", param1=MSG_AUTOPILOT_VERSION)
+                if first:
+                    self.mirror.request(sid, "AUTOPILOT_VERSION", now)
+                self.link.send(sid, "PARAM_SET", param_id="WPNAV_SPEED",
+                               param_value=round(self.w.swarm.speed * 100.0))
+            first = False
+            t_end = loop.time() + self.RETRY_S
+            await self.pump(0.05)
+            while loop.time() < t_end and not all(self._answered(s) for s in self.sysids):
+                await self.pump(0.05)
+        self.problem = f"no parameters/position from sysid {', '.join(str(s) for s in self.sysids if not self._answered(s))}"
+        return False
+
     async def _upload(self, deadline: float) -> bool:
         loop = asyncio.get_event_loop()
         for sid in self.sysids:
             self._missions[sid] = self.mission(sid)
-            self.link.send(sid, "MISSION_COUNT", count=len(self._missions[sid]))
         while loop.time() < deadline and not all(s in self.mission_ok for s in self.sysids):
+            for sid in self.sysids:              # (re)start the upload where the drone has not asked for item 0
+                if sid not in self._upload_started and sid not in self.mission_ok:
+                    self.link.send(sid, "MISSION_COUNT", count=len(self._missions[sid]))
+            t_end = loop.time() + self.RETRY_S
             await self.pump(0.05)
+            while loop.time() < t_end and not all(s in self.mission_ok for s in self.sysids):
+                await self.pump(0.05)
         missing = [s for s in self.sysids if s not in self.mission_ok]
         if missing:
             self.problem = f"mission upload not acknowledged by sysid {', '.join(map(str, missing))}"
@@ -137,16 +179,7 @@ class SwarmGcs:
         if missing:
             self.problem = f"no heartbeat from sysid {', '.join(map(str, missing))}"
             return False
-        for sid in self.sysids:
-            for stream, hz in STREAM_RATES_HZ.items():
-                self.link.send(sid, "REQUEST_DATA_STREAM", stream=stream, rate_hz=hz)
-            now = self.clock()
-            self.link.send(sid, "PARAM_REQUEST_LIST")
-            self.mirror.request(sid, "PARAM_VALUE", now)
-            self.link.send(sid, "COMMAND_LONG", command="MAV_CMD_REQUEST_MESSAGE", param1=MSG_AUTOPILOT_VERSION)
-            self.mirror.request(sid, "AUTOPILOT_VERSION", now)
-            self.link.send(sid, "PARAM_SET", param_id="WPNAV_SPEED", param_value=round(self.w.swarm.speed * 100.0))
-        if not await self._upload(end) or not await self._arm(end):
+        if not await self._setup(end) or not await self._upload(end) or not await self._arm(end):
             return False
         for sid in self.sysids:
             self.link.send(sid, "COMMAND_LONG", command="MAV_CMD_NAV_TAKEOFF", param7=CRUISE_ALT_M + self._dz(sid))
