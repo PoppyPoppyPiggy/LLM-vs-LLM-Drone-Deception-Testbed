@@ -96,6 +96,18 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     long nextDatagram = 0;
     int queuedBytes = 0;
     omnetpp::simtime_t serialInBusyUntil, nextTxAllowed, txStartedAt = -1;
+    // A packet may start no earlier than this after the radio's previous one ended. INET places a whole
+    // transmission at its start position (ApskScalarTransmitter.cc:47-48: start and end position both read at the
+    // start), so when the radio moves toward a receiver during packet n, packet n+1 (sent the instant n ends)
+    // arrives up to v x duration / c before n's computed end: ~1.5 ns at 15 m/s over 30 ms, more after a position
+    // step. The receiver is still busy with n, so n+1 is never received (smoke_twin6: 39 % of a drone's packets
+    // vanished on the way back, none on the way out), and n is hit by n+1 at equal power. Real packets of one
+    // transmitter arrive in the order and spacing they were sent; SiK leaves software and synthesizer settling
+    // time between them anyway (tdm.c:1000-1003: "The receivers don't cope well with back to back packets").
+    // 1 us covers a 300 m position step and is 0.06 bit at 64 kbit/s, so it changes no airtime result.
+    static constexpr double OWN_PACKET_GUARD_S = 1e-6;
+    const omnetpp::simtime_t OWN_PACKET_GUARD = omnetpp::SimTime(OWN_PACKET_GUARD_S);
+    omnetpp::simtime_t ownGuardUntil;
     int64_t yieldPeriod = -1, bonusPeriod = -1;
     bool sendStatistics = false;
 
