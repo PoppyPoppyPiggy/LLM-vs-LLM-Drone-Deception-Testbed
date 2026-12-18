@@ -121,6 +121,8 @@ simple TwinSikMac extends MacProtocolBase like IMacProtocol
         int tdmPhase = default(0);                    // 0 or 1: which half of the TDM round is this radio's window
         double tdmEpochFraction = default(0);         // [0, 1): where this pair's TDM round starts; pairs differ
         bool listenOnly = default(false);             // a receive-only radio (the attacker's capture)
+        bool injectRadioStatus = default(false);      // RADIO_STATUS to the host on each HEARTBEAT (mavlink.c)
+        double noiseFloorDbm = default(-118);         // the noise RADIO_STATUS reports (radio.ini backgroundNoise)
         double retention @unit(s) = default(5s);      // bookkeeping: how long sent datagrams stay for the receiver
 }
 

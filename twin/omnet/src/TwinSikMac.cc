@@ -14,6 +14,11 @@
 #include "inet/linklayer/common/MacAddressTag_m.h"
 #include "inet/networklayer/common/IpProtocolId_m.h"
 #include "inet/networklayer/ipv4/Ipv4Header_m.h"
+#include "inet/common/checksum/TcpIpChecksum.h"
+#include "inet/common/MemoryOutputStream.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/transportlayer/udp/Udp.h"
+#include "inet/transportlayer/udp/UdpHeader_m.h"
 
 namespace twin {
 
@@ -36,6 +41,13 @@ constexpr int STATISTICS_BYTES = 4;             // struct statistics, radio.h:13
 constexpr short DELIVER_KIND = 4711;
 
 simtime_t ticks(int64_t n) { return SimTime(n * 16, SIMTIME_US); }
+
+// the Si1000's RSSI register scale as SiK reports it: dBm = RSSI / 1.9 - 127 (the conversion SiK's users apply,
+// e.g. MAVProxy and Mission Planner; an assumption, not in the SiK source)
+int dbmToRssiRegister(double dbm)
+{
+    return (int)std::lround(std::clamp((dbm + 127.0) * 1.9, 0.0, 255.0));
+}
 
 // the packet's bytes for the SikProtocolDissector (the sniffer reads them as an SDR would)
 class SikProtocolDissector : public ProtocolDissector
@@ -99,6 +111,8 @@ void TwinSikMac::initialize(int stage)
         mavlinkFraming = par("mavlinkFraming");
         listenOnly = par("listenOnly");
         phase = par("tdmPhase");
+        injectRadioStatus = par("injectRadioStatus") && mavlinkFraming && !listenOnly;
+        noiseReg = dbmToRssiRegister(par("noiseFloorDbm").doubleValue());
         retention = par("retention");
         if (par("ecc").boolValue())
             throw cRuntimeError("TwinSikMac: ECC is not modelled (SiK default ECC=0, parameters.c:62)");
@@ -268,6 +282,9 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
     int n = (int)air.size();
     if (queuedBytes + n > rxBufferBytes - 1) {          // ring buffer keeps one byte free (serial.c BUF_FULL)
         inputOverflow++;                                 // serial.c:147-148 counts serial_rx_overflow
+        if (air.size() >= 10 && air[0] == 0xFD)
+            overflowByMsgid[air[7] | (air[8] << 8) | (air[9] << 16)]++;
+        overflowTimes.record(1);
         PacketDropDetails details;
         details.setReason(QUEUE_OVERFLOW);
         emit(packetDroppedSignal, packet, &details);
@@ -275,6 +292,23 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
         return;
     }
     simtime_t now = simTime();
+    if (injectRadioStatus) {            // where this radio's serial port is, in the twin's UDP terms
+        try {
+            if (packet->getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ipv4) {
+                auto ip = packet->peekAtFront<Ipv4Header>();
+                if (ip->getProtocolId() == IP_PROT_UDP && ip->getFragmentOffset() == 0) {
+                    auto udp = packet->peekDataAt<UdpHeader>(ip->getHeaderLength());
+                    localAddr = ip->getSrcAddress();
+                    peerAddr = ip->getDestAddress();
+                    localPort = udp->getSourcePort();
+                    peerPort = udp->getDestinationPort();
+                    haveEndpoint = true;
+                }
+            }
+        }
+        catch (std::exception& e) {
+        }
+    }
     serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
     long id = nextDatagram++;
     Datagram& d = datagrams[id];
@@ -408,6 +442,8 @@ void TwinSikMac::transmit(const std::vector<SikSegment>& segments, int payloadLe
         header->setSegments(i, s);
         Datagram& d = datagrams.at(s.datagram);
         bytes.insert(bytes.end(), d.air.begin() + s.offset, d.air.begin() + s.offset + s.length);
+        if (!statistics && mavlinkFraming)
+            checkResponse(d.air, s.offset, s.length);  // packet.c:157-160: each MAVLink frame put in a packet
         d.sent += s.length;
         if (d.sent >= (int)d.air.size())
             d.doneAt = now;
@@ -431,6 +467,118 @@ void TwinSikMac::transmit(const std::vector<SikSegment>& segments, int payloadLe
     }
     radio->setRadioMode(IRadio::RADIO_MODE_TRANSMITTER);
     sendDown(frame);
+    maybeReport();
+}
+
+// ---------------------------------------------------------------- RADIO_STATUS (SiK mavlink.c)
+
+void TwinSikMac::checkResponse(const std::vector<uint8_t>& air, int offset, int length)
+{
+    // packet.c:81-103: a MAVLink 1 or 2 HEARTBEAT (msgid 0, payload 9 bytes) asks for one report in that version;
+    // a protocol-version request (seen_mavlink = 3) is not modelled (ArduPilot does not send it to the radio)
+    if (!injectRadioStatus || length < 10)
+        return;
+    const uint8_t *buf = air.data() + offset;
+    if (buf[1] == 9 && buf[0] == 0xFE && buf[5] == 0)
+        seenMavlink = 1;
+    else if (buf[1] <= 9 && buf[0] == 0xFD && buf[7] == 0 && buf[8] == 0 && buf[9] == 0)
+        seenMavlink = 2;
+}
+
+void TwinSikMac::maybeReport()
+{
+    // tdm.c:663-667: in the serial loop, at a frame boundary of the serial output, MAVLink_report() once per seen
+    // heartbeat; mavlink.c: skipped while the output buffer lacks room for the whole report (it stays pending)
+    if (!injectRadioStatus || seenMavlink == 0 || !haveEndpoint)
+        return;
+    simtime_t now = simTime();
+    const int size = seenMavlink == 1 ? 9 + 8 : 9 + 12;        // mavlink.c MAVLink_report: payload + framing
+    double backlog = std::max(0.0, (serialOutBusyUntil - now).dbl()) * serialBytesPerS;
+    int space = txBufferBytes - 1 - (int)std::ceil(backlog - 1e-9);
+    if (space < size) {
+        radioStatusDeferred++;
+        return;
+    }
+    // serial.c:533-538 serial_read_space(): free space of the serial input buffer, in percent, in 8-byte units
+    int freeBytes = std::max(0, rxBufferBytes - queuedBytes);
+    int txbuf = (100 * (freeBytes / 8)) / (rxBufferBytes / 8);
+    lastTxbuf = txbuf;
+    minTxbuf = std::min(minTxbuf, txbuf);
+    txbufVector.record(txbuf);
+    std::vector<uint8_t> f;
+    int payloadAt;
+    if (seenMavlink == 1) {
+        f = {0xFE, 9, reportSeq++, '3', 'D', 109};               // MAVLINK10_STX, len, seq, sysid '3', compid 'D'
+        payloadAt = 6;
+    }
+    else {
+        f = {0xFD, 9, 0, 0, reportSeq++, '3', 'D', 109, 0, 0};  // MAVLINK20_STX, len, flags, seq, '3', 'D', msgid
+        payloadAt = 10;
+    }
+    f.resize(payloadAt + 9 + 2, 0);
+    uint16_t rxerrors = (uint16_t)std::min<long>(rxErrors, 0xFFFF), fixed = 0;     // ECC off: nothing corrected
+    f[payloadAt + 0] = rxerrors & 0xFF;
+    f[payloadAt + 1] = rxerrors >> 8;
+    f[payloadAt + 2] = fixed & 0xFF;
+    f[payloadAt + 3] = fixed >> 8;
+    f[payloadAt + 4] = (uint8_t)lastRssiReg;       // statistics.average_rssi
+    f[payloadAt + 5] = (uint8_t)remoteRssiReg;     // remote_statistics.average_rssi (from the peer's stats packets)
+    f[payloadAt + 6] = (uint8_t)txbuf;
+    f[payloadAt + 7] = (uint8_t)noiseReg;          // statistics.average_noise
+    f[payloadAt + 8] = (uint8_t)noiseReg;          // remote_statistics.average_noise (same noise floor)
+    // mavlink.c mavlink_crc: X.25 over bytes 1 .. end of payload, then CRC_EXTRA 185 (RADIO_STATUS)
+    uint16_t sum = 0xFFFF;
+    auto acc = [&](uint8_t b) {
+        uint8_t tmp = b ^ (uint8_t)(sum & 0xFF);
+        tmp ^= (uint8_t)(tmp << 4);
+        sum = (sum >> 8) ^ ((uint16_t)tmp << 8) ^ ((uint16_t)tmp << 3) ^ (tmp >> 4);
+    };
+    for (int i = 1; i < payloadAt + 9; i++)
+        acc(f[i]);
+    acc(185);
+    f[payloadAt + 9] = sum & 0xFF;
+    f[payloadAt + 10] = sum >> 8;
+    seenMavlink = 0;
+    sendReport(f);
+    serialOutBusyUntil = std::max(now, serialOutBusyUntil) + SimTime((double)f.size() / serialBytesPerS);
+}
+
+void TwinSikMac::sendReport(const std::vector<uint8_t>& f)
+{
+    // the report leaves this radio's serial port toward its own host; in the twin that host talks UDP to its peer,
+    // so it arrives as a datagram from the peer's address and port (the firmware's udpclient accepts only those)
+    auto packet = new Packet("RADIO_STATUS");
+    packet->insertAtBack(makeShared<BytesChunk>(f));
+    auto udp = makeShared<UdpHeader>();
+    udp->setSourcePort(peerPort);
+    udp->setDestinationPort(localPort);
+    udp->setTotalLengthField(B(8) + B(f.size()));
+    udp->setCrcMode(CRC_COMPUTED);
+    Udp::insertCrc(&Protocol::ipv4, L3Address(peerAddr), L3Address(localAddr), udp, packet);
+    packet->insertAtFront(udp);
+    auto ip = makeShared<Ipv4Header>();
+    ip->setSrcAddress(peerAddr);
+    ip->setDestAddress(localAddr);
+    ip->setProtocolId(IP_PROT_UDP);
+    ip->setTimeToLive(64);
+    ip->setIdentification((uint16_t)(radioStatusSent & 0xFFFF));
+    ip->setHeaderLength(IPv4_MIN_HEADER_LENGTH);
+    ip->setTotalLengthField(IPv4_MIN_HEADER_LENGTH + B(8) + B(f.size()));
+    ip->setCrcMode(CRC_COMPUTED);
+    ip->setCrc(0);
+    MemoryOutputStream stream;
+    Chunk::serialize(stream, ip);
+    ip->setCrc(TcpIpChecksum::checksum(stream.getData()));
+    packet->insertAtFront(ip);
+    packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ipv4);
+    packet->addTag<DispatchProtocolReq>()->setProtocol(&Protocol::ipv4);
+    packet->addTag<InterfaceInd>()->setInterfaceId(networkInterface->getInterfaceId());
+    auto mac = packet->addTag<MacAddressInd>();
+    mac->setSrcAddress(networkInterface->getMacAddress());
+    mac->setDestAddress(networkInterface->getMacAddress());
+    packet->setKind(DELIVER_KIND);
+    radioStatusSent++;
+    scheduleAt(std::max(simTime(), serialOutBusyUntil) + SimTime((double)f.size() / serialBytesPerS), packet);
 }
 
 void TwinSikMac::receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details)
@@ -493,8 +641,14 @@ void TwinSikMac::handleLowerPacket(Packet *frame)
         delete frame;
         return;
     }
+    if (auto power = frame->findTag<SignalPowerInd>())     // statistics.average_rssi (a last value here)
+        lastRssiReg = dbmToRssiRegister(10.0 * std::log10(power->getPower().get() * 1000.0));
     auto header = frame->popAtFront<SikHeader>();
     rxPackets++;
+    if (header->getStatistics()) {      // the peer's statistics packet carries its own RSSI (tdm.c:940-951)
+        if (auto peer = dynamic_cast<TwinSikMac *>(getSimulation()->getModule(header->getSenderModuleId())))
+            remoteRssiReg = peer->rssiRegister();
+    }
     nextTxAllowed = simTime();          // tdm.c:687-689: no longer waiting for a preamble
     if (!header->getStatistics()) {     // window != 0: sync_tx_windows (tdm.c:712-719, 356-363)
         int64_t tk = nowTicks();
@@ -575,8 +729,10 @@ void TwinSikMac::deliver(const SikHeader& h)
 
 void TwinSikMac::handleSelfMessage(cMessage *message)
 {
-    if (message == tdmTimer)
+    if (message == tdmTimer) {
         tryTransmit();
+        maybeReport();
+    }
     else if (message == linkTimer) {
         sendStatistics = true;          // link_update, tdm.c:803-805 and 568
         scheduleAfter(ticks(LINK_UPDATE_TICKS), linkTimer);
@@ -632,6 +788,14 @@ void TwinSikMac::finish()
     recordScalar("gapLost", gapLost);
     recordScalar("missing", missing);
     recordScalar("delivered", delivered);
+    recordScalar("radioStatusSent", radioStatusSent);
+    recordScalar("radioStatusDeferred", radioStatusDeferred);
+    for (auto& [msgid, n] : overflowByMsgid)
+        recordScalar(("inputOverflowMsgid" + std::to_string(msgid)).c_str(), n);
+    if (radioStatusSent > 0) {
+        recordScalar("radioStatusLastTxbuf", lastTxbuf);
+        recordScalar("radioStatusMinTxbuf", minTxbuf);
+    }
     if (!delays.empty()) {
         std::vector<double> d = delays;
         std::sort(d.begin(), d.end());

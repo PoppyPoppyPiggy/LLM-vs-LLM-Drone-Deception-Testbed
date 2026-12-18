@@ -242,6 +242,26 @@ class RadioValuesTest(unittest.TestCase):
         self.assertRegex(ini, r"(?m)^\*\.fc\*\.wlan\[1\]\.radio\.transmitter\.headerLength = 40b$")
         self.assertRegex(ini, r"(?m)^\*\.fc\*\.wlan\[1\]\.radio\.transmitter\.power = 1W")
 
+    def test_drone_radio_status_is_cited_and_off_until_understood(self):
+        """The drone's SiK radio can answer the autopilot's HEARTBEAT with RADIO_STATUS (SiK mavlink.c); it stays
+        off in the twin (radio.ini says why) and is never on the GCS side, which is hdsim's endpoint."""
+        src = os.path.join(ROOT, "twin", "omnet", "src")
+        with open(os.path.join(ROOT, "twin", "omnet", "radio.ini")) as f:
+            ini = f.read()
+        with open(os.path.join(src, "Modules.ned")) as f:
+            modules = f.read()
+        with open(os.path.join(src, "TwinSikMac.h")) as f:
+            header = f.read()
+        with open(os.path.join(src, "TwinSikMac.cc")) as f:
+            code = f.read()
+        self.assertIn("bool injectRadioStatus = default(false);", modules)
+        self.assertRegex(ini, r"(?m)^\*\.fc\*\.wlan\[1\]\.mac\.injectRadioStatus = false$")
+        self.assertNotRegex(ini, r"(?m)^[^#]*gcs[^#]*injectRadioStatus = true")
+        for source in ("packet.c:81-103", "tdm.c:663-667", "mavlink.c", "serial.c:533-538"):
+            self.assertIn(source, header)
+        self.assertIn("acc(185)", code)                 # RADIO_STATUS CRC_EXTRA
+        self.assertIn("'3', 'D', 109", code)            # sysid '3', compid 'D', msgid 109 as SiK sends them
+
 
 class OfflineLoadTest(unittest.TestCase):
     """The offline stand-ins send the stream the live twin measured, so an offline run loads each SiK pair as the

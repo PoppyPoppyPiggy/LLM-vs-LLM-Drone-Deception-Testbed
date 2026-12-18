@@ -23,7 +23,7 @@ class TwinMavLoadApp : public omnetpp::cSimpleModule, public inet::UdpSocket::IC
     std::vector<Stream> streams;
     int destPort = 14550, sysid = 1;
     uint8_t seq = 0;
-    long sent = 0, received = 0, receivedBytes = 0, notMavlink = 0;
+    long sent = 0, received = 0, receivedBytes = 0, notMavlink = 0, radioStatus = 0;
     std::map<std::string, long> receivedFrom;
     std::vector<double> delays;
 

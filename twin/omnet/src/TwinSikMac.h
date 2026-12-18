@@ -10,12 +10,18 @@
 //   Buffers (serial.c): a datagram from the host enters the radio's serial input buffer at SERIAL_SPEED and is
 //   dropped when the buffer cannot hold it; received bytes leave through the serial output buffer at SERIAL_SPEED,
 //   and a packet that does not fit it is lost.
+//   RADIO_STATUS (packet.c:81-103, 157-160; tdm.c:663-667; mavlink.c MAVLink_report; serial.c:533-538): when a
+//   MAVLink HEARTBEAT from the host goes into a packet, the radio writes one RADIO_STATUS (sysid '3', compid 'D')
+//   to its host at the next serial frame boundary: txbuf = free serial input buffer in percent, which ArduPilot
+//   uses to slow its streams (GCS_Common.cpp handle_radio_status). In the twin it reaches the host as a UDP
+//   datagram from the peer endpoint the host talks to.
 //
 // What the emulation adds: the hosts exchange IP/UDP datagrams, the radios carry only their payload (the MAVLink
 // bytes, as SiK does on a serial line). The receiving MAC delivers the sender's datagram once all of its bytes have
 // arrived in order; a datagram with a missing byte is lost, as a MAVLink frame with a gap is.
 // Not modelled (stated with the twin): frequency hopping (each pair has a fixed channel), link acquisition (the two
-// radios start in sync), RADIO_STATUS injection and the flight controller's flow control on it, ECC, AES, LBT.
+// radios start in sync), the PROTOCOL_VERSION handshake answer (seen_mavlink = 3), RTS/CTS, ECC, AES, LBT. RSSI
+// in RADIO_STATUS is the last received packet's (SiK averages it), on the scale dBm = RSSI / 1.9 - 127.
 #ifndef TWIN_TWINSIKMAC_H
 #define TWIN_TWINSIKMAC_H
 
@@ -64,6 +70,9 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
         omnetpp::simtime_t availableAt;        // its last byte has arrived over the serial line
     };
     struct RxState { long datagram = -1; int next = 0; };
+  public:
+    int rssiRegister() const { return lastRssiReg; }    // what this radio reports as its own average RSSI
+  protected:
 
     // parameters
     int airRateKbps = 64, serialBytesPerS = 5760, rxBufferBytes = 1850, txBufferBytes = 645, phase = 0;
@@ -90,6 +99,23 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     // receiver side
     std::map<int, RxState> rx;                 // per sending MAC
     omnetpp::simtime_t serialOutBusyUntil;
+
+    // RADIO_STATUS toward this radio's serial port (SiK mavlink.c MAVLink_report): the emulated hosts talk UDP, so
+    // the report goes to the endpoint whose datagrams this radio carries, as if from the far end it talks to
+    bool injectRadioStatus = false;
+    int seenMavlink = 0;                       // packet.c:73, set by check_response (packet.c:81-103)
+    uint8_t reportSeq = 0;
+    bool haveEndpoint = false;
+    inet::Ipv4Address localAddr, peerAddr;     // the local host (its datagrams come in from above) and its peer
+    int localPort = 0, peerPort = 0;
+    int lastRssiReg = 0, remoteRssiReg = 0, noiseReg = 0;
+    long radioStatusSent = 0, radioStatusDeferred = 0;
+    int lastTxbuf = -1, minTxbuf = 101;
+    std::map<int, long> overflowByMsgid;       // diagnostics: which MAVLink messages the input buffer dropped
+    omnetpp::cOutVector overflowTimes{"inputOverflow"}, txbufVector{"radioStatusTxbuf"};
+    void checkResponse(const std::vector<uint8_t>& air, int offset, int length);
+    void maybeReport();
+    void sendReport(const std::vector<uint8_t>& frame);
 
     // counters (scalars at the end)
     long datagramsIn = 0, inputOverflow = 0, txData = 0, txBonus = 0, txYield = 0, txStatistics = 0;

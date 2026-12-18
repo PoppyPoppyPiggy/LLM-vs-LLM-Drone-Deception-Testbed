@@ -87,6 +87,8 @@ void TwinMavLoadApp::send(const Stream& s, const L3Address& dest)
     b[4] = seq++;
     b[5] = (uint8_t)sysid;
     b[6] = 1;
+    if (s.payload == 9)                         // the 9-byte stream stands for HEARTBEAT (msgid 0), as SiK sees it
+        b[7] = b[8] = b[9] = 0;
     double now = simTime().dbl();
     std::memcpy(&b[10], &now, sizeof(now));     // the send time, read back by the receiving stand-in
     auto packet = new Packet("mavlink", makeShared<BytesChunk>(b));
@@ -97,7 +99,10 @@ void TwinMavLoadApp::send(const Stream& s, const L3Address& dest)
 void TwinMavLoadApp::socketDataArrived(UdpSocket *, Packet *packet)
 {
     auto bytes = packet->peekDataAsBytes()->getBytes();     // the UDP payload (peekAll would include the headers)
-    if (bytes.size() >= 18 && bytes[0] == 0xFD) {
+    if (bytes.size() >= 10 && bytes[0] == 0xFD && bytes[7] == 109) {    // the radio's RADIO_STATUS, not a stream
+        radioStatus++;
+    }
+    else if (bytes.size() >= 18 && bytes[0] == 0xFD) {
         double t0;
         std::memcpy(&t0, &bytes[10], sizeof(t0));
         if (delays.size() < 2000000)
@@ -124,6 +129,7 @@ void TwinMavLoadApp::finish()
     recordScalar("received", received);
     recordScalar("receivedBytes", receivedBytes);
     recordScalar("notMavlink", notMavlink);
+    recordScalar("radioStatus", radioStatus);
     if (!delays.empty()) {
         std::sort(delays.begin(), delays.end());
         auto q = [&](double p) { return delays[std::min(delays.size() - 1, (size_t)(p * (delays.size() - 1) + 0.5))]; };
