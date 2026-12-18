@@ -1,7 +1,17 @@
-"""V1: INET vs mac80211_hwsim, per distance and traffic kind, with hdsim.eval.twin_validation.v1_network.
+"""V1 + V1b comparison (spec section 6, rule fixed in d22d19f before any comparison):
 
-  python3 compare.py ~/twin_sik_runs/v1_inet ~/twin_sik_runs/v1_hwsim [HDSIM_DIR] > v1.json
+  V1 mesh   INET vs mac80211_hwsim + wmediumd. (i) packet error rate within 0.05 at every distance
+            (hdsim v1_per); (ii) under background load, one-way delay KS < 0.1 and median within 10 % at every
+            distance (hdsim v1_network). Both are judged on the loaded runs, at the levels given by --levels; the
+            idle run is reported as descriptive only.
+  V1b SiK   the twin's SiK pair vs the firmware reference (v1b_reference.py): idle latency of 37 B and 280 B
+            frames by the KS/median rule, saturated throughput within 10 % (hdsim v1b_sik).
+
+  python3 compare.py --inet-idle ~/twin_sik_runs/v1_inet --inet-load ~/twin_sik_runs/v1_inet_load \\
+      --hwsim-idle ~/twin_sik_runs/v1_hwsim_idle_<ts> --hwsim-load ~/twin_sik_runs/v1_hwsim_load_<ts> \\
+      --v1b ~/twin_sik_runs/v1b [--levels swarm,occ10,occ30,occ50] [--hdsim ~/twin_inet] > v1_v1b.json
 """
+import argparse
 import glob
 import json
 import os
@@ -10,6 +20,7 @@ import struct
 import sys
 
 KINDS = ("ping_rtt_s", "udp37_one_way_s", "udp280_one_way_s")
+SENT = {"ping_rtt_s": 300, "udp37_one_way_s": 300, "udp280_one_way_s": 300}
 _RTT = re.compile(r"icmp_seq=(\d+) .*time=([\d.]+) ms")
 
 
@@ -37,41 +48,71 @@ def _pcap(path: str):
                 out[seq] = sec + frac * scale
 
 
-def hwsim(d: str):
+def hwsim_dir(d: str):
+    """<d>/<dist>m/{ping.txt, udp<s>.json, udp<s>_tx.pcap, udp<s>_rx.pcap} -> {dist: {kind: [s]}, ...}."""
     out = {}
-    for f in glob.glob(os.path.join(d, "*m_ping.txt")):
-        dist = int(os.path.basename(f).split("m_")[0])
-        row = out.setdefault(dist, {k: [] for k in KINDS})
-        row["ping_rtt_s"] = [float(m.group(2)) / 1000 for m in map(_RTT.search, open(f)) if m]
+    for sub in glob.glob(os.path.join(d, "*m")):
+        dist = int(os.path.basename(sub)[:-1])
+        row = {k: [] for k in KINDS}
+        p = os.path.join(sub, "ping.txt")
+        if os.path.exists(p):
+            row["ping_rtt_s"] = [float(m.group(2)) / 1000 for m in map(_RTT.search, open(p)) if m]
         for size in (37, 280):
-            p = os.path.join(d, f"{dist}m_udp{size}.json")
-            if os.path.exists(p):
-                row[f"udp{size}_app_one_way_s"] = [r["one_way_s"] for r in json.load(open(p))]
-            tx, rx = (os.path.join(d, f"{dist}m_udp{size}_{w}.pcap") for w in ("tx", "rx"))
+            j = os.path.join(sub, f"udp{size}.json")
+            if os.path.exists(j):
+                row[f"udp{size}_app_one_way_s"] = [r["one_way_s"] for r in json.load(open(j))]
+            tx, rx = (os.path.join(sub, f"udp{size}_{w}.pcap") for w in ("tx", "rx"))
             if os.path.exists(tx) and os.path.exists(rx):
                 a, b = _pcap(tx), _pcap(rx)
                 row[f"udp{size}_one_way_s"] = [b[s] - a[s] for s in sorted(a) if s in b]
+        out[dist] = row
     return out
 
 
-def inet(d: str):
+def inet_dir(d: str):
     return {int(os.path.basename(f)[:-6]): json.load(open(f)) for f in glob.glob(os.path.join(d, "*m.json"))}
 
 
-def main():
-    sys.path.insert(0, os.path.expanduser(sys.argv[3] if len(sys.argv) > 3 else "~/twin_inet"))
-    from hdsim.eval.twin_validation import v1_network
-    a, b = inet(sys.argv[1]), hwsim(sys.argv[2])
-    sent = {"ping_rtt_s": 300, "udp37_one_way_s": 300, "udp280_one_way_s": 300}
+def compare_runs(inet, hw, v1_network, v1_per):
     res = {}
     for k in KINDS:
-        r = v1_network({d: v[k] for d, v in a.items()}, {d: v[k] for d, v in b.items()})
-        for dist, row in r["by_distance"].items():
-            row["loss_inet"] = 1 - len(a.get(dist, {}).get(k, [])) / sent[k]
-            row["loss_hwsim"] = 1 - len(b.get(dist, {}).get(k, [])) / sent[k]
-        res[k] = r
-    res["pass"] = all(res[k]["pass"] for k in KINDS)
-    json.dump(res, sys.stdout, indent=1, default=str)
+        delay = v1_network({d: v[k] for d, v in inet.items()}, {d: v[k] for d, v in hw.items()})
+        per = v1_per({d: (SENT[k] - len(v[k]), SENT[k]) for d, v in inet.items()},
+                     {d: (SENT[k] - len(v[k]), SENT[k]) for d, v in hw.items()})
+        res[k] = {"delay": delay, "per": per}
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--inet-idle"); ap.add_argument("--inet-load", required=True)
+    ap.add_argument("--hwsim-idle"); ap.add_argument("--hwsim-load", required=True)
+    ap.add_argument("--v1b", required=True)
+    ap.add_argument("--levels", default="swarm,occ10,occ30,occ50")
+    ap.add_argument("--hdsim", default="~/twin_inet")
+    a = ap.parse_args()
+    sys.path.insert(0, os.path.expanduser(a.hdsim))
+    from hdsim.eval.twin_validation import v1_network, v1_per, v1b_sik
+    out = {"rule_levels": a.levels.split(",")}
+    if a.inet_idle and a.hwsim_idle:
+        out["idle_descriptive"] = compare_runs(inet_dir(a.inet_idle), hwsim_dir(a.hwsim_idle), v1_network, v1_per)
+    loaded, ok = {}, True
+    for lv in out["rule_levels"]:
+        r = compare_runs(inet_dir(os.path.join(a.inet_load, lv)), hwsim_dir(os.path.join(a.hwsim_load, lv)),
+                         v1_network, v1_per)
+        loaded[lv] = r
+        ok &= all(r[k]["per"]["pass"] and r[k]["delay"]["pass"] for k in KINDS)
+    out["v1_loaded"] = loaded
+    out["v1_pass"] = ok
+    tw = json.load(open(os.path.join(a.v1b, "twin.json")))
+    ref = json.load(open(os.path.join(a.v1b, "reference.json")))
+    out["v1b_sik"] = v1b_sik({int(s): v for s, v in tw["latency_s"].items()},
+                             {int(s): v for s, v in ref["latency_s"].items()},
+                             tw["throughput_Bps"], ref["throughput_Bps"])
+    out["v1b_sik"]["reference_capacity_Bps"] = ref.get("capacity_Bps")
+    out["v1b_sik"]["serial_limit_Bps"] = ref.get("serial_limit_Bps")
+    out["pass"] = out["v1_pass"] and out["v1b_sik"]["pass"]
+    json.dump(out, sys.stdout, indent=1, default=str)
 
 
 if __name__ == "__main__":
