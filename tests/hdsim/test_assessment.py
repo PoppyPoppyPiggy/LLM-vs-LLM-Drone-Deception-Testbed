@@ -226,6 +226,22 @@ class ContextWindowTest(unittest.TestCase):
             self.assertEqual(x["options"]["num_ctx"], 8192, x["system"][:40])
 
 
+    def test_num_predict_caps_every_call_when_set(self):
+        """A runaway generation (smoke_twin8b: 25,804 tokens until the 120 s timeout, attacker stalled 2 min in
+        real time) is cut by cfg num_predict; unset, calls are unchanged."""
+        from tests.hdsim.test_episode import ep
+        llm = FakeLLM(seed=2)
+        ep(atk="atk.planner_worker", dfn="def.llm_single", llm=llm, io="protocol", window=400, n_nodes=6,
+           honey_ratio=0.34, seed=2, num_predict=2048)
+        self.assertTrue(llm.log)
+        for x in llm.log:
+            self.assertEqual(x["options"]["num_predict"], 2048, x["system"][:40])
+        llm = FakeLLM(seed=2)
+        ep(atk="atk.planner_worker", dfn="def.llm_single", llm=llm, io="protocol", window=200, n_nodes=6,
+           honey_ratio=0.34, seed=2)
+        self.assertTrue(all("num_predict" not in x["options"] for x in llm.log))
+
+
 class EvidenceAndComparabilityTest(unittest.TestCase):
     """PC review: 85% of the analyst's evidence quoted command lines ("$ mav HEARTBEAT   [t=..]"), which the
     check never matched, so unsupported evidence was inflated; and verdicts came with nothing to compare."""

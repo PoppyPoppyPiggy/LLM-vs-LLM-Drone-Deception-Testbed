@@ -22,7 +22,11 @@ class _Resp:
 class _Session:
     closed = False
 
-    def post(self, url, json):
+    def __init__(self):
+        self.timeouts = []
+
+    def post(self, url, json, **kw):
+        self.timeouts.append(kw.get("timeout"))
         return _Resp()
 
 
@@ -38,6 +42,19 @@ class LatencyClockTest(unittest.TestCase):
             r = asyncio.run(c.chat("m", "s", "u"))
         self.assertFalse(r["_fallback"])
         self.assertGreaterEqual(r["_latency_ms"], 0.0)
+
+    @unittest.skipIf(llm_client.aiohttp is None, "aiohttp not installed")
+    def test_each_call_uses_its_own_timeout(self):
+        """The session is made once; a later call's timeout must still apply to that call."""
+        c = llm_client.LLMClient("http://x")
+        sess = _Session()
+
+        async def ensure(timeout):
+            return sess
+        c._ensure = ensure
+        asyncio.run(c.chat("m", "s", "u", timeout=120.0))
+        asyncio.run(c.chat("m", "s", "u", timeout=7.0))
+        self.assertEqual([t.total for t in sess.timeouts], [120.0, 7.0])
         self.assertGreaterEqual(llm_client._CALLS[-1]["latency_ms"], 0.0)
 
 

@@ -83,6 +83,7 @@ def _record_call(model, ms, data, fallback: bool = False, error: str = "") -> No
                    "prompt_tokens": d.get("prompt_eval_count"), "completion_tokens": d.get("eval_count"),
                    "total_ns": d.get("total_duration"), "load_ns": d.get("load_duration"),
                    "prompt_ns": d.get("prompt_eval_duration"), "eval_ns": d.get("eval_duration"),
+                   "done_reason": d.get("done_reason"),     # "length" = cut by num_predict
                    # revision (audit C07): every call carries its own success flag + error class,
                    # so auxiliary-call failures (analyst, reviewer, estimator) are countable.
                    "fallback": bool(fallback), "error": error})
@@ -184,7 +185,9 @@ class LLMClient:
         recorded = False
         try:
             session = await self._ensure(timeout)
-            async with session.post(self._url, json=payload) as resp:
+            # each call's own timeout (the session keeps the first call's as its default)
+            per_call = {"timeout": aiohttp.ClientTimeout(total=timeout)} if aiohttp is not None else {}
+            async with session.post(self._url, json=payload, **per_call) as resp:
                 resp.raise_for_status()
                 data = await resp.json()
             raw = (data.get("message") or {}).get("content", "") or ""
