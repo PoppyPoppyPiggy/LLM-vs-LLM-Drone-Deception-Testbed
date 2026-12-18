@@ -169,7 +169,7 @@ class _Episode:
             intents: List[Intent] = []
             for _ in range(calls):
                 intents.extend(await self.atk.planner.plan(self.bb, now))
-            think = timing.think_s(llm_client._CALLS[n0:], self.rates)
+            think = timing.think_s(timing.own(llm_client._CALLS[n0:]), self.rates)
             self.think["attacker"] += think
             ret = getattr(self.atk, "retrievals", [])
             plan = {"t": round(now, 3), "think_s": think, "n_intents": len(intents), "wake": kind}
@@ -199,7 +199,7 @@ class _Episode:
             intent = self.queue.pop(0)
             n0 = len(llm_client._CALLS)
             d: Decision = await self.atk.workers[w].act(intent, self.bb, self.k.now)
-            think = timing.think_s(llm_client._CALLS[n0:], self.rates)
+            think = timing.think_s(timing.own(llm_client._CALLS[n0:]), self.rates)
             self.think["attacker"] += think
             skill = self.skills.get(d.skill_id) or self.skills[intent.skill_id]
             if d.fallback:
@@ -257,7 +257,7 @@ class _Episode:
                     sid = sid or last_sid
                     if sid:
                         self._kept[node.id] = (sid, frozenset(keep))
-            dthink = timing.think_s(llm_client._CALLS[n0:], self.rates)
+            dthink = timing.think_s(timing.own(llm_client._CALLS[n0:]), self.rates)
             # a kept timing group answers from a pre-composed script, so the model's time is not exposed
             latency = 0.0 if "timing" in keep else dthink
             self.think["defender"] += dthink
@@ -317,7 +317,7 @@ class _Episode:
                         "drone with the same reply and will not be sent again. Write a different command."}
                 cmd_text, done = await self.atk.console_command(
                     skill, node.opaque, self.bb.exchanges(node.opaque) + [note], now)
-            op = timing.think_s(llm_client._CALLS[n0:], self.rates)   # the attacker waits for its own operator
+            op = timing.think_s(timing.own(llm_client._CALLS[n0:]), self.rates)   # the attacker waits for its own operator
             self.think["attacker"] += op
             self._op_s = getattr(self, "_op_s", 0.0) + op
             if self._spent_out(node.opaque, cmd_text):
@@ -387,7 +387,7 @@ class _Episode:
             return
         n0 = len(llm_client._CALLS)
         await self.atk.assess(self.bb, target, mine, peers, self.k.now)
-        self.think["analyst"] += timing.think_s(llm_client._CALLS[n0:], self.rates)
+        self.think["analyst"] += timing.think_s(timing.own(llm_client._CALLS[n0:]), self.rates)
 
     def _book(self, target: str, obs: Observation, facts: List[Fact]) -> None:
         now = self.k.now

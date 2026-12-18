@@ -52,13 +52,17 @@ class Kernel:
         return 0.0 if self._t0 is None else (time.monotonic() - self._t0) * self.scale
 
     def schedule(self, delay: float, kind: str, **payload) -> Event:
-        ev = Event(self.now + max(0.0, float(delay)), self._seq, kind, payload)
+        t = self.now + max(0.0, float(delay))
+        late = 0.0
+        if self.realtime and self._t0 is not None and t < self.wall():
+            # real time has already passed this point (work the handler did not add to its delay): the event
+            # happens now, and how late the schedule was is recorded
+            late, t = self.wall() - t, self.wall()
+        ev = Event(t, self._seq, kind, payload)
+        if late > 0:
+            self._late[ev.seq] = late
         self._seq += 1
         heapq.heappush(self._q, ev)
-        if self.realtime and self._t0 is not None:
-            late = self.wall() - ev.time
-            if late > 0:
-                self._late[ev.seq] = late
         return ev
 
     def cancel(self, ev: Event) -> None:

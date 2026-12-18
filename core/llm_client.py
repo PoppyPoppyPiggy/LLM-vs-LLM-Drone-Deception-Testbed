@@ -72,7 +72,13 @@ def _record_call(model, ms, data, fallback: bool = False, error: str = "") -> No
     except Exception:
         ctx = {}
     d = data or {}
-    _CALLS.append({"model": model, "role": ctx.get("role"), "subrole": ctx.get("subrole"),
+    try:                                     # which concurrent handler made the call (hdsim real-time cells)
+        import asyncio
+        _task = asyncio.current_task()
+        _task = None if _task is None else id(_task)
+    except RuntimeError:
+        _task = None
+    _CALLS.append({"model": model, "role": ctx.get("role"), "subrole": ctx.get("subrole"), "task": _task,
                    "turn": ctx.get("turn"), "latency_ms": round(ms, 1),
                    "prompt_tokens": d.get("prompt_eval_count"), "completion_tokens": d.get("eval_count"),
                    "total_ns": d.get("total_duration"), "load_ns": d.get("load_duration"),

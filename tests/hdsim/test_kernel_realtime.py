@@ -29,8 +29,22 @@ class RealtimeKernelTest(unittest.TestCase):
         self.assertEqual(len(k.lags), 2)
         self.assertEqual(len(k.late_at_schedule), 2)
         self.assertGreater(k.late_at_schedule[1], 9.0)
-        self.assertLess(k.lags[1] - k.late_at_schedule[1], 3.0)
+        self.assertLess(k.lags[1], 3.0)                # the event happens when it really can, not in the past
         self.assertEqual(k.late_at_schedule[0], 0.0)
+
+    def test_event_scheduled_in_the_past_carries_the_real_time(self):
+        k = Kernel(0, realtime=True, scale=SCALE)
+        seen = []
+
+        async def h(ev):
+            seen.append((ev.kind, ev.time))
+            if ev.kind == "first":
+                await asyncio.sleep(10.0 / SCALE)
+                k.schedule(0.0, "second")
+
+        k.schedule(1.0, "first")
+        _run(k, 30.0, h)
+        self.assertGreater(dict(seen)["second"], 10.0)
 
     def test_events_fire_at_their_wall_time(self):
         k = Kernel(0, realtime=True, scale=SCALE)
