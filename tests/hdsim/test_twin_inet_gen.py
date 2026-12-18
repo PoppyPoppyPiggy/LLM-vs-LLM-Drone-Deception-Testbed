@@ -262,6 +262,14 @@ class RadioValuesTest(unittest.TestCase):
         self.assertIn("acc(185)", code)                 # RADIO_STATUS CRC_EXTRA
         self.assertIn("'3', 'D', 109", code)            # sysid '3', compid 'D', msgid 109 as SiK sends them
 
+    def test_own_back_to_back_packets_do_not_interfere(self):
+        """INET counts a transmitter's previous packet as interference when the later one arrives a few ns early
+        (the drone came closer); the telemetry medium ignores overlaps shorter than one bit at 64 kbit/s."""
+        with open(os.path.join(ROOT, "twin", "omnet", "radio.ini")) as f:
+            ini = f.read()
+        self.assertRegex(ini, r"(?m)^\*\.telemetryMedium\.mediumLimitCache\.minInterferenceTime = 10us$")
+        self.assertIn("isInterferingTransmission", ini)
+
     def test_sik_link_is_point_to_point(self):
         """A SiK pair is a transparent serial bridge: no address resolution on the air, so the twin's SiK
         interface is point-to-point (a broadcast interface made INET run ARP over it, 120 s cache, 1 s retry)."""
