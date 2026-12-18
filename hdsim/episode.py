@@ -668,13 +668,20 @@ class _Episode:
         from hdsim.twin.gateway import TwinInvalid
         kind = c.surface if c.surface in protocol.KINDS else "radio"
         try:
-            out = await self.twin.probe("atk", node.opaque, protocol.wire_bytes(kind, c.raw), kind, t=self.k.now)
+            out_b = sum(protocol.mavlink_frames(c.raw)) if kind == "mavlink" else protocol.wire_bytes(kind, c.raw)
+            out = await self.twin.probe("atk", node.opaque, out_b, kind, t=self.k.now)
             self.twin_state["exchanges"] += 1
             if out["lost"]:
                 self.twin_state["lost"] += 1
                 return "(no response)", 2.0, {"hops": out["hops"], "out_s": out["delay_s"], "back_s": None, "lost": True}, 0.0
             text, model_s = await reply_fn()
-            back = await self.twin.reply(node.opaque, "atk", protocol.wire_bytes(kind, text), kind, t=self.k.now)
+            if kind == "mavlink":
+                # one frame per message at its real size, as the firmware sends them (a parameter list is a burst
+                # of PARAM_VALUE frames, not one datagram of text)
+                frames = protocol.mavlink_frames(text)
+                back = await self.twin.reply(node.opaque, "atk", sum(frames), kind, t=self.k.now, frames=frames)
+            else:
+                back = await self.twin.reply(node.opaque, "atk", protocol.wire_bytes(kind, text), kind, t=self.k.now)
             h = await self.twin.health()
         except TwinInvalid as e:
             self._twin_invalid(str(e))
@@ -686,6 +693,9 @@ class _Episode:
         if back["lost"]:
             self.twin_state["lost"] += 1
             return "(no response)", 2.0, rec, model_s
+        if back.get("lost_frames"):
+            rec["lost_frames"] = list(back["lost_frames"])
+            text = protocol.drop_frames(text, back["lost_frames"])
         return text, out["delay_s"] + back["delay_s"], rec, model_s
 
     # ── legacy bridge: one target per visit, sequential decisions, 7 actions ──

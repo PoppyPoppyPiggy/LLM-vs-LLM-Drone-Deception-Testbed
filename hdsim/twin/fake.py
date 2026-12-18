@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from hdsim.observe import _slot_pos
 from hdsim.world import World
@@ -53,7 +53,8 @@ class FakeTwin:
     async def probe(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0) -> Dict[str, Any]:
         return self._carry(src, dst, nbytes, t)
 
-    async def reply(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0) -> Dict[str, Any]:
+    async def reply(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0,
+                    frames: Optional[List[int]] = None) -> Dict[str, Any]:
         return self._carry(src, dst, nbytes, t)
 
     async def scan(self, node: str, t: float = 0.0) -> List[Dict[str, Any]]:

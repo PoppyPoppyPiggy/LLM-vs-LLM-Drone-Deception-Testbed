@@ -50,6 +50,54 @@ class ProtocolTest(unittest.TestCase):
         self.assertGreater(protocol.wire_bytes("http", "x" * 500), protocol.wire_bytes("http", "x"))
 
 
+class MavlinkFramesTest(unittest.TestCase):
+    """A MAVLink reply is a burst of frames, one per message (header + checksum 12 B + the message's payload,
+    pymavlink 2.4.50 ardupilotmega v2 sizes); the twin's SiK radio carries them as the real link would."""
+
+    def test_each_message_line_is_one_frame_of_its_real_size(self):
+        text = "PARAM_VALUE id: A value: 1 idx: 0 count: 2\nPARAM_VALUE id: B value: 2 idx: 1 count: 2"
+        self.assertEqual(protocol.mavlink_frames(text), [37, 37])
+        self.assertEqual(protocol.mavlink_frames("HEARTBEAT type: QUADROTOR sysid: 3"), [21])
+
+    def test_command_is_one_frame(self):
+        self.assertEqual(protocol.mavlink_frames("mav param_request_list"), [14])
+        self.assertEqual(protocol.mavlink_frames("mav PARAM_REQUEST_LIST"), [14])
+
+    def test_unknown_message_falls_back_to_its_text_length(self):
+        self.assertEqual(protocol.mavlink_frames("FOO_BAR x: 1"), [12 + len("FOO_BAR x: 1")])
+        self.assertEqual(protocol.mavlink_frames("FOO " + "x" * 400), [12 + 255])
+
+    def test_reply_request_may_carry_frame_sizes_only(self):
+        line = protocol.encode({"op": "reply", "id": 1, "src": "d3", "dst": "atk", "bytes": 74, "kind": "mavlink",
+                                "frames": [37, 37]})
+        self.assertEqual(json.loads(line)["frames"], [37, 37])
+        for bad in ([], ["37"], [0], [70000], [True]):
+            with self.assertRaises(ValueError):
+                protocol.encode({"op": "reply", "id": 1, "src": "d3", "dst": "atk", "bytes": 74, "kind": "mavlink",
+                                 "frames": bad})
+        m = protocol.decode('{"op": "arrived", "id": 1, "delay_s": 0.3, "hops": 1, "lost": false, "lost_frames": [1]}')
+        self.assertEqual(m["lost_frames"], [1])
+
+    def test_lost_frames_drop_their_messages_from_the_reply(self):
+        text = "PARAM_VALUE id: A\nPARAM_VALUE id: B\nPARAM_VALUE id: C"
+        self.assertEqual(protocol.drop_frames(text, [1]), "PARAM_VALUE id: A\nPARAM_VALUE id: C")
+        self.assertEqual(protocol.drop_frames(text, []), text)
+
+    def test_gateway_sends_frames_with_the_reply(self):
+        sent = []
+
+        class W:
+            def write(self, b): sent.append(json.loads(b.decode()))
+            async def drain(self): pass
+
+        class R:
+            async def readline(self):
+                return b'{"op": "arrived", "id": 1, "delay_s": 0.3, "hops": 1, "lost": false}\n'
+        gw = InetGateway(R(), W())
+        asyncio.run(gw.reply("d3", "atk", 74, "mavlink", t=1.0, frames=[37, 37]))
+        self.assertEqual(sent[0]["frames"], [37, 37])
+
+
 def world(seed=1, n=8):
     return build_world(n, 0.35, seed, load_attack_skills(), honey_roles=("follower", "relay"))
 

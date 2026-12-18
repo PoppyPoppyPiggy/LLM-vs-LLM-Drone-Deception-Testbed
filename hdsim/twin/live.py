@@ -111,7 +111,10 @@ class LiveTwin:
     async def probe(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0) -> Dict[str, Any]:
         return await self.gw.probe(self.service(src), self.service(dst), nbytes, kind, t=t)
 
-    async def reply(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0) -> Dict[str, Any]:
+    async def reply(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0,
+                    frames: Optional[List[int]] = None) -> Dict[str, Any]:
+        if frames:
+            return await self.gw.reply(self.service(src), self.service(dst), nbytes, kind, t=t, frames=frames)
         return await self.gw.reply(self.service(src), self.service(dst), nbytes, kind, t=t)
 
     async def scan(self, node: str, t: float = 0.0):

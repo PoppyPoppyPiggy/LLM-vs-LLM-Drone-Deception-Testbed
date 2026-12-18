@@ -47,8 +47,12 @@ class InetGateway:
     async def probe(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0) -> Dict[str, Any]:
         return await self._ask({"op": "probe", "src": src, "dst": dst, "bytes": int(nbytes), "kind": kind, "t": t}, "delivered")
 
-    async def reply(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0) -> Dict[str, Any]:
-        return await self._ask({"op": "reply", "src": src, "dst": dst, "bytes": int(nbytes), "kind": kind, "t": t}, "arrived")
+    async def reply(self, src: str, dst: str, nbytes: int, kind: str, t: float = 0.0,
+                    frames: Optional[List[int]] = None) -> Dict[str, Any]:
+        req = {"op": "reply", "src": src, "dst": dst, "bytes": int(nbytes), "kind": kind, "t": t}
+        if frames:
+            req["frames"] = [int(x) for x in frames]
+        return await self._ask(req, "arrived")
 
     async def scan(self, node: str, t: float = 0.0) -> List[Dict[str, Any]]:
         return (await self._ask({"op": "scan", "node": node, "t": t}, "bss"))["bss"]

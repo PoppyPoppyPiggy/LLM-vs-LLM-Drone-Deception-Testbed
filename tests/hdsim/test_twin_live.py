@@ -12,13 +12,19 @@ from tests.hdsim.test_twin_mirror import _Drones
 
 class _Gateway:
     def __init__(self):
-        self.calls, self.positions_sent = [], []
+        self.calls, self.positions_sent, self.replies = [], [], []
+        self.lose_first_frame = False
 
     async def probe(self, src, dst, nbytes, kind, t=0.0):
         self.calls.append(("probe", src, dst)); return {"delay_s": 0.01, "hops": 1, "lost": False}
 
-    async def reply(self, src, dst, nbytes, kind, t=0.0):
-        self.calls.append(("reply", src, dst)); return {"delay_s": 0.01, "hops": 1, "lost": False}
+    async def reply(self, src, dst, nbytes, kind, t=0.0, frames=None):
+        self.calls.append(("reply", src, dst))
+        self.replies.append((kind, nbytes, frames))
+        out = {"delay_s": 0.01, "hops": 1, "lost": False}
+        if frames and len(frames) > 1 and self.lose_first_frame:
+            out["lost_frames"] = [0]
+        return out
 
     async def scan(self, node, t=0.0):
         return [{"node": "fc1", "rssi_dbm": -66.6}]
@@ -184,12 +190,39 @@ class _AnyDrones:
 
 
 class _GatewayCls(_Gateway):
+    made = []
+
     @classmethod
     async def connect(cls, addr):
-        return cls()
+        g = cls()
+        cls.made.append(g)
+        return g
 
 
 class EpisodeLiveTwinTest(unittest.TestCase):
+    def test_lost_frames_are_missing_from_what_the_attacker_reads(self):
+        """A parameter list crosses the radio as one PARAM_VALUE frame per parameter; a frame the radio lost is a
+        message the attacker never sees, and the exchange records which ones."""
+        import types
+        from hdsim.episode import _Episode as Episode
+        gw = _Gateway()
+        gw.lose_first_frame = True
+
+        class Twin:
+            async def probe(self, *a, **k): return await gw.probe(*a, **k)
+            async def reply(self, *a, **k): return await gw.reply(*a, **k)
+            async def health(self): return {"ok": True}
+        me = types.SimpleNamespace(twin=Twin(), k=types.SimpleNamespace(now=1.0), twin_state={"exchanges": 0, "lost": 0})
+        reply = "PARAM_VALUE id: A value: 1\nPARAM_VALUE id: B value: 2\nPARAM_VALUE id: C value: 3"
+
+        async def answer():
+            return reply, 0.0
+        text, link_s, rec, _ = asyncio.run(Episode._twin_carry(me, types.SimpleNamespace(opaque="d3"),
+                                                               parse_command("mav param_request_list"), answer))
+        self.assertEqual(gw.replies[0], ("mavlink", 111, [37, 37, 37]))
+        self.assertEqual(text, "PARAM_VALUE id: B value: 2\nPARAM_VALUE id: C value: 3")
+        self.assertEqual(rec["lost_frames"], [0])
+
     def test_inet_episode_runs_on_live_firmware_values(self):
         import hdsim.episode as E
         import hdsim.twin.gateway as G
@@ -218,3 +251,8 @@ class EpisodeLiveTwinTest(unittest.TestCase):
             self.assertIn("HEXAROTOR", x["response"])
         self.assertIn("response_times", r["eval"]["twin"])
         self.assertIn("mirror", r["eval"]["twin"])
+        # a MAVLink reply goes as one frame per message, of the message's real size (not one datagram of text)
+        mav = [x for x in _GatewayCls.made[-1].replies if x[0] == "mavlink"]
+        self.assertTrue(mav)
+        for kind, nbytes, frames in mav:
+            self.assertTrue(frames and sum(frames) == nbytes and max(frames) <= 12 + 255, (nbytes, frames))
