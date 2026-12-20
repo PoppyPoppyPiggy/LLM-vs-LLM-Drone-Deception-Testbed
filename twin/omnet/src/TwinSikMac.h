@@ -70,7 +70,9 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
         long datagram;
         int offset, length;
         bool frame;
-        omnetpp::simtime_t availableAt;        // its last byte has arrived over the serial line
+        omnetpp::simtime_t availableAt;        // a frame: its last byte has arrived; a run: its first byte has
+        bool streaming = false;                // a run of other bytes: sent as its bytes arrive (packet.c:363-368)
+        omnetpp::simtime_t lineStart;          // when the datagram's first byte began to cross the serial line
     };
     struct RxState { long datagram = -1; int next = 0; };
   public:
@@ -89,10 +91,12 @@ class TwinSikMac : public inet::MacProtocolBase, public inet::IMacProtocol, publ
     inet::physicallayer::IRadio::TransmissionState transmissionState =
             inet::physicallayer::IRadio::TRANSMISSION_STATE_UNDEFINED;
     omnetpp::cMessage *tdmTimer = nullptr, *linkTimer = nullptr;
-    // Datagrams still crossing the serial line into this radio: their bytes reach the radio's serial input buffer
-    // at the line rate (serialSpeed, 8N1), and a datagram is admitted to the buffer, or overflows it, when its last
-    // byte has arrived. Until then they are on the sender's side of the line (its UART), not in the radio's buffer.
-    struct LineEntry { inet::Packet *packet; std::vector<uint8_t> air; omnetpp::simtime_t arrived, end; };
+    // Datagrams waiting for the serial line into this radio: their bytes reach the radio's serial input buffer at
+    // the line rate (serialSpeed, 8N1), one datagram after another. A datagram is admitted to the buffer, or
+    // overflows it, when its first byte starts to cross; each MAVLink frame in it can be sent once its own last
+    // byte has arrived, and other bytes as they arrive (packet.c:308-368). Until its turn on the line a datagram is
+    // on the sender's side (its UART), not in the radio's buffer.
+    struct LineEntry { inet::Packet *packet; std::vector<uint8_t> air; omnetpp::simtime_t arrived, end, start; };
     std::deque<LineEntry> line;
     omnetpp::cMessage *lineTimer = nullptr;
     void admit(LineEntry& e);
