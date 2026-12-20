@@ -302,11 +302,16 @@ class RadioValuesTest(unittest.TestCase):
         self.assertIn("head->getByte(0) == 0xFD", app)
 
     def test_serial_input_fills_at_the_line_rate(self):
-        """A datagram's bytes reach the SiK radio's serial input buffer at the serial line rate; it is admitted, or
-        overflows the buffer, when its last byte has arrived, not when the datagram was handed to the line."""
+        """A datagram's bytes reach the SiK radio's serial input buffer at the serial line rate. It is admitted, or
+        overflows the buffer, when its first byte starts to cross the line; a MAVLink frame can be sent once its own
+        last byte has arrived and other bytes as they arrive (SiK packet.c:127-160, 311-319, 363-368), not when the
+        whole datagram has crossed."""
         mac, h = self._src("TwinSikMac.cc"), self._src("TwinSikMac.h")
         self.assertIn("std::deque<LineEntry> line;", h)
-        self.assertIn("line.push_back({packet, std::move(air), now, serialInBusyUntil});", mac)
+        self.assertIn("line.push_back({packet, std::move(air), now, serialInBusyUntil, start});", mac)
+        self.assertIn("splitUnits(id, d.air, e.start);", mac)
+        self.assertIn("if (u.availableAt > simTime())", mac)
+        self.assertIn("avail = std::min(u.length, arrived - u.offset);", mac)
         upper = mac[mac.index("void TwinSikMac::handleUpperPacket"):mac.index("void TwinSikMac::admit")]
         self.assertNotIn("inputOverflow++", upper)
         admit = mac[mac.index("void TwinSikMac::admit"):]
