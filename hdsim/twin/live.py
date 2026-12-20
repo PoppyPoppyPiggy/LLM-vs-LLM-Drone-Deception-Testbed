@@ -13,7 +13,7 @@ import math
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from hdsim.twin.compose import episode_files
+from hdsim.twin.compose import episode_files, stop_files
 from hdsim.twin.gcs import CRUISE_ALT_M, HOME_ALT_M, HOME_LAT, HOME_LON, SwarmGcs
 from hdsim.twin.mirror import Mirror
 from hdsim.twin.responder import body_view, render_genuine
@@ -105,6 +105,8 @@ class LiveTwin:
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        # the firmware stops with the episode (it would otherwise fly its mission and log until the next one)
+        stop_files(self.out_dir, [f["service"] for f in (getattr(self, "files", None) or {}).values()])
         await self.gw.close()
 
     # ── the fake twin's calls ──

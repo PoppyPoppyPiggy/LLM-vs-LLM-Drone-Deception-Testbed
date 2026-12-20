@@ -75,6 +75,17 @@ class LiveTwinTest(unittest.TestCase):
         self.assertTrue(tw.gw.positions_sent)
         self.assertIn("atk", tw.gw.positions_sent[0])
 
+    def test_close_stops_every_drones_firmware(self):
+        """After the episode the firmware must not keep flying and logging (12/20: 56 GB, disk full)."""
+        import os
+        w, drones, gcs, tw, clock = _setup()
+        from hdsim.twin.compose import episode_files
+        tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+        asyncio.run(tw.close())
+        for f in tw.files.values():
+            with open(os.path.join(tw.out_dir, "episode", f["service"], "args")) as fh:
+                self.assertEqual(fh.read(), "")
+
     def test_names_are_translated_to_neutral_services(self):
         w, drones, gcs, tw, clock = _setup()
         from hdsim.twin.compose import episode_files

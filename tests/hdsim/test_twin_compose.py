@@ -39,7 +39,49 @@ class DeploymentTest(unittest.TestCase):
             self.assertIn(ARDUCOPTER, loop)
             self.assertIn("/twin/args", loop)
             self.assertIn("/twin/gen", loop)
-            self.assertEqual(s["volumes"], [f"./episode/{name}:/twin:ro"])
+            # firmware logs land on the host, where a run can archive or prune them (12/20: 56 GB in containers)
+            self.assertEqual(s["volumes"], [f"./episode/{name}:/twin:ro", f"./logs/{name}:/ardupilot/logs"])
+
+    def test_supervisor_stops_the_firmware_when_the_episode_is_closed(self):
+        """Empty args = no episode: the supervisor stops the firmware instead of letting it fly and log for
+        hours (12/20: SITL left running after a smoke wrote 56 GB of logs and filled the disk)."""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        import time
+        from hdsim.twin.compose import ARDUCOPTER, SUPERVISOR, stop_files
+        if shutil.which("bash") is None:
+            self.skipTest("no bash")
+        d = tempfile.mkdtemp()
+        twin = os.path.join(d, "episode", "fc1")
+        os.makedirs(twin)
+        fake = os.path.join(d, "fw.sh")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexec sleep 60\n")
+        os.chmod(fake, 0o755)
+        with open(os.path.join(twin, "args"), "w") as f:
+            f.write("-S\n")
+        with open(os.path.join(twin, "gen"), "w") as f:
+            f.write("1\n")
+        script = SUPERVISOR.replace("/twin/", twin + "/").replace(ARDUCOPTER, fake)
+        sup = subprocess.Popen(["bash", "-c", script], start_new_session=True)
+        try:
+            def running():
+                return subprocess.run(["pgrep", "-f", "sleep 60", "-P", str(sup.pid)],
+                                      capture_output=True).returncode == 0
+            t0 = time.time()
+            while not running() and time.time() - t0 < 5:
+                time.sleep(0.1)
+            self.assertTrue(running())
+            stop_files(d, ["fc1"])
+            t0 = time.time()
+            while running() and time.time() - t0 < 5:
+                time.sleep(0.1)
+            self.assertFalse(running())
+        finally:
+            import signal
+            os.killpg(sup.pid, signal.SIGKILL)       # the supervisor and anything it started, nothing else
 
     def test_compose_does_not_blank_the_supervisor_shell_variables(self):
         """docker compose interpolates $x in the file: every shell $ must be written $$ (compose turns it back)."""

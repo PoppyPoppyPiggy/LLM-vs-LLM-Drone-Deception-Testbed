@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from typing import Any, Dict, List, Sequence
 
 from hdsim.twin.gcs import CRUISE_ALT_M, HOME_ALT_M, formation_target
@@ -68,9 +69,11 @@ def _endpoint(name: str, i: int, prefix: str) -> Dict[str, Any]:
 GCS_IP = "10.20.1.2"
 # 192.168.77.0/24: free on the experiment PC (172.17-31/16, 10.13, 10.31, 192.168.0-31, .41 are taken there)
 MGMT_SUBNET, HOST_MGMT_IP, GCS_MGMT_PORT = "192.168.77.0/24", "192.168.77.1", 14551
+# Empty /twin/args = no episode: the firmware is stopped (stop_files), so it never flies and logs on between runs.
 SUPERVISOR = (
     "g=; p=; while :; do n=$(cat /twin/gen 2>/dev/null); "
-    "if [ -s /twin/args ] && { [ \"$n\" != \"$g\" ] || ! kill -0 \"$p\" 2>/dev/null; }; then "
+    "if [ ! -s /twin/args ]; then [ -n \"$p\" ] && kill \"$p\" 2>/dev/null && wait \"$p\"; p=; g=$n; "
+    "elif [ \"$n\" != \"$g\" ] || ! kill -0 \"$p\" 2>/dev/null; then "
     "[ -n \"$p\" ] && kill \"$p\" 2>/dev/null && wait \"$p\"; g=$n; "
     f"{ARDUCOPTER} $(cat /twin/args) & p=$!; fi; sleep 0.5; done")
 
@@ -117,7 +120,8 @@ def deployment(n_drones: int) -> Dict[str, Any]:
             "entrypoint": ["/bin/sh", "-c"],
             "command": [SUPERVISOR.replace("$", "$$")],   # compose would blank $n/$g/$p otherwise
             "working_dir": "/ardupilot",
-            "volumes": [f"./episode/{name}:/twin:ro"],
+            # firmware dataflash logs on the host (archived or pruned there), not in the container's layer
+            "volumes": [f"./episode/{name}:/twin:ro", f"./logs/{name}:/ardupilot/logs"],
             "network_mode": "none",
         }
         eps.append(_endpoint(name, 10 + i, _net(i)))
@@ -160,6 +164,16 @@ def episode_files(world: Any, slots: Dict[str, int], out_dir: str, generation: i
         _write(os.path.join(d, "gen"), f"{generation}\n")          # last: the supervisor restarts on this
         out[n.opaque] = {"service": service, "sysid": sysid, "slot": slot, "home": home}
     return out
+
+
+def stop_files(out_dir: str, services: Sequence[str]) -> None:
+    """End of an episode: empty args, then a new generation, so each drone's supervisor stops its firmware."""
+    for service in services:
+        d = os.path.join(out_dir, "episode", service)
+        if not os.path.isdir(d):
+            continue
+        _write(os.path.join(d, "args"), "")
+        _write(os.path.join(d, "gen"), f"stop-{time.time_ns()}\n")
 
 
 def _write(path: str, text: str) -> None:
