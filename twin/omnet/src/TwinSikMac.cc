@@ -254,14 +254,16 @@ std::vector<uint8_t> TwinSikMac::airBytes(Packet *packet) const
     }
 }
 
-void TwinSikMac::splitUnits(long id, const std::vector<uint8_t>& air, simtime_t availableAt)
+void TwinSikMac::splitUnits(long id, const std::vector<uint8_t>& air, simtime_t lineStart)
 {
-    // MAVLink frame boundaries as packet.c finds them (packet.c:127-152, 308-343); other bytes form raw runs
+    // MAVLink frame boundaries as packet.c finds them (packet.c:127-152, 308-343); other bytes form raw runs.
+    // Byte k of the datagram has arrived at lineStart + (k + 1) / serialBytesPerS.
     const size_t n = air.size();
     long rawStart = -1;
+    auto at = [&](size_t bytes) { return lineStart + SimTime((double)bytes / serialBytesPerS); };
     auto flushRaw = [&](size_t end) {
         if (rawStart >= 0)
-            units.push_back({id, (int)rawStart, (int)(end - rawStart), false, availableAt});
+            units.push_back({id, (int)rawStart, (int)(end - rawStart), false, at(rawStart + 1), true, lineStart});
         rawStart = -1;
     };
     size_t i = 0;
@@ -278,7 +280,7 @@ void TwinSikMac::splitUnits(long id, const std::vector<uint8_t>& air, simtime_t 
             bool tooBig = len >= 255 - (8 + 4 + 13) || len + (8 + 4 + 13) > t.mavMaxXmit;   // packet.c:324-325
             if (!tooBig && i + len + extra <= n) {
                 flushRaw(i);
-                units.push_back({id, (int)i, len + extra, true, availableAt});
+                units.push_back({id, (int)i, len + extra, true, at(i + len + extra), false, lineStart});
                 i += len + extra;
                 continue;
             }
@@ -306,16 +308,18 @@ void TwinSikMac::handleUpperPacket(Packet *packet)
     int n = (int)air.size();
     simtime_t now = simTime();
     // the bytes cross the serial line one after another (the line is busy until the previous datagram's last byte)
-    serialInBusyUntil = std::max(now, serialInBusyUntil) + SimTime((double)n / serialBytesPerS);
-    line.push_back({packet, std::move(air), now, serialInBusyUntil});
+    simtime_t start = std::max(now, serialInBusyUntil);
+    serialInBusyUntil = start + SimTime((double)n / serialBytesPerS);
+    line.push_back({packet, std::move(air), now, serialInBusyUntil, start});
     if (!lineTimer->isScheduled())
-        scheduleAt(line.front().end, lineTimer);
+        scheduleAt(line.front().start, lineTimer);
 }
 
 void TwinSikMac::admit(LineEntry& e)
 {
-    // the datagram's last byte has reached the radio. Its bytes waited for it in the buffer (a datagram goes on
-    // air only once whole, below), so the buffer holds them all now: it overflows if they do not fit
+    // the datagram's first byte starts to cross the line: the buffer must take all its bytes. The firmware drops
+    // bytes one by one when the ring buffer is full (serial.c:147-148); the twin decides for the whole datagram
+    // here, so a datagram that would fit only because the radio sends during its arrival (n / 5760 s) is dropped
     Packet *packet = e.packet;
     int n = (int)e.air.size();
     if (queuedBytes + n > rxBufferBytes - 1) {          // ring buffer keeps one byte free (serial.c BUF_FULL)
@@ -353,7 +357,7 @@ void TwinSikMac::admit(LineEntry& e)
     d.packet = packet;
     d.air = std::move(air);
     d.created = e.arrived;
-    splitUnits(id, d.air, now);
+    splitUnits(id, d.air, e.start);
     queuedBytes += n;
     queueVector->record(queuedBytes);
     wakeAt(now);
@@ -389,7 +393,17 @@ std::vector<SikSegment> TwinSikMac::nextPacket(int maxXmit)
         else {
             if (mavlinkFraming && !out.empty() && lastWasFrame)     // mavlink_frame stops at a non-STX byte
                 break;
-            int k = std::min(u.length, maxXmit - used);
+            int avail = u.length;
+            if (u.streaming) {                                      // bytes that have arrived (packet.c:363-368)
+                int arrived = (int)std::floor((simTime() - u.lineStart).dbl() * serialBytesPerS + 1e-9);
+                avail = std::min(u.length, arrived - u.offset);
+                if (avail <= 0)
+                    break;
+                uint8_t c = d.air[u.offset];
+                if (avail == 1 && out.empty() && (c == 0xFD || c == 0xFE))   // a lone STX waits (packet.c:311-319)
+                    break;
+            }
+            int k = std::min(avail, maxXmit - used);
             if (k <= 0)
                 break;
             s.length = k;
@@ -810,13 +824,13 @@ void TwinSikMac::handleSelfMessage(cMessage *message)
         tryTransmit();
     }
     else if (message == lineTimer) {
-        while (!line.empty() && line.front().end <= simTime()) {
+        while (!line.empty() && line.front().start <= simTime()) {
             LineEntry e = std::move(line.front());
             line.pop_front();
             admit(e);
         }
         if (!line.empty())
-            scheduleAt(line.front().end, lineTimer);
+            scheduleAt(line.front().start, lineTimer);
     }
     else if (message->getKind() == DELIVER_KIND) {
         auto packet = check_and_cast<Packet *>(message);

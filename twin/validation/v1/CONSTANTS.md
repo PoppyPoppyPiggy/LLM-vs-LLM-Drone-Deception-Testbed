@@ -38,12 +38,15 @@ comparison was run.
 |---|---|---|---|---|
 | occ15 | 15 % | 14.97 % (1 s periods 14.0-15.9) | 15.00 % | pass |
 | occ57 | 57 % | 56.91 % (54.9-58.7) | 59.22 % | pass |
-| occ92 | 92 % | **81.05 %** (80.5-81.8) | 103.11 % | **not reached** |
+| occ92 | offered 92 % | **decoded busy time 81.05 %** (80.5-81.8) | 103.11 % | **not reached in decoded terms** |
 
-At the 92 % offer, INET's DCF loses about a fifth of the airtime to collisions among the 8 senders. What a
-sniffer at b sees saturates at 81 %, below Jardosh's high-congestion class (> 84 %). Nothing was tuned. wmediumd
-models no collisions, so the hwsim side will reach a higher occupancy at the same offer. That difference is itself
-a result of V1, not a fault of either side.
+At the 92 % offer, INET's DCF loses about a fifth of the airtime to collisions among the 8 senders. The offered
+load stays as pre-registered (lambda = 0.92 / 214 us); nothing was tuned. The decoded measure undercounts busy time
+under collisions: a sniffer sees only frames it can decode, so the air that collided frames occupied is not
+counted. In decoded terms the > 84 % class is therefore not reached (81.05 %); counting every transmission gives
+103 %, which double-counts overlaps. The hwsim run is measured with the same occupancy.py method (decoded busy time
+at b) at the same offered load, so both sides are compared at the same offer. wmediumd models no collisions, so its
+decoded busy time will be higher; that difference is a result of V1, not a fault of either side.
 
 ## V1b: SiK telemetry radio, twin vs firmware reference
 
@@ -60,4 +63,17 @@ a result of V1, not a fault of either side.
 | Probe gaps | uniform 0.5-1.5 s, n = 1000 (twin), 20000 (reference) | **design**: mean 1 s, much longer than a 236.8 ms TDM round, so probes do not queue behind each other; n as for V1 |
 | Telemetry load | fc1's measured stream from smoke_twin9, replayed: 85,351 datagrams, 71.1/s, 2543 B/s (7 of 85,358 reconstructions dropped as not a MAVLink v2 frame size) | **measured**: TwinSikMac serialInQueued (TwinSikMac.cc:358) and airtime (:647) vectors; v1b/telemetry_trace.py |
 | Saturated window | 37 B frames at the serial rate from 1 s; 0.5 s warm-up, then 7.0 s (about 1090 frames at the steady 155.7 frames/s) | **design**: the warm-up covers two TDM rounds (0.47 s) |
+| Serial input | bytes reach the radio at the line rate; a MAVLink frame can be sent once its own last byte has arrived, other bytes (raw runs, including frames too big to frame) as they arrive, a lone STX waits | packet.c:127-160, 308-368; TwinSikMac.cc splitUnits / nextPacket (until 2026-12-21 the twin held a whole datagram until its last byte, which delayed 280 B frames by about 45 ms) |
 | Throughput check | twin within 10 % of the reference | **design** (spec section 6). It checks only the serial-rate model: the serial line's 5760 B/s is below the reference's air capacity of 6723 B/s, so the air side never limits it |
+
+### V1b result (2026-12-21, twin with streamed serial input)
+
+| Frame | n twin / reference | KS | Median twin / reference | Result |
+|---|---|---|---|---|
+| 37 B | 1000 / 20000 | 0.031 | 92.4 / 94.6 ms (2.3 %) | pass |
+| 280 B | 1000 / 20000 | 0.043 | 140.1 / 141.6 ms (1.0 %) | pass |
+| Throughput | | | 5756.1 / 5756.1 B/s (0.0 %) | pass |
+
+Before the serial input fix, 280 B failed (KS 0.474; median 185.9 vs 141.6 ms): the twin sent a too-big frame only
+after its whole datagram had crossed the serial line, while packet.c:324-331 and 363-368 send its bytes raw as they
+arrive. The reference was not changed.
