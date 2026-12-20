@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# V1b: builds the validation app, runs the twin's SiK pair (Idle37, Idle280, Saturated) and the firmware reference.
+# V1b: builds the validation app, runs the twin's SiK pair (Load37, Load280, Saturated) and the firmware reference.
 # Results: ${V1B_OUT:-~/twin_sik_runs/v1b}/{twin.json, reference.json}. No root, no TAP, no gateway.
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,7 +10,7 @@ mkdir -p "$OUT/raw"
 (cd "$HERE/src" && opp_makemake -f -o v1b -O out --make-so -KINET_PROJ="$TWIN_INET" -DINET_IMPORT \
     '-I$(INET_PROJ)/src' '-L$(INET_PROJ)/src' '-lINET$(D)' >/dev/null && make -s -j4 MODE=release)
 cd "$HERE"
-for cfg in Idle37 Idle280 Saturated; do
+for cfg in Load37 Load280 Saturated; do
     opp_run -u Cmdenv -c "$cfg" -l "$HERE/src/v1b" -l "$TWIN_OMNET_DIR/src/twin" -l "$TWIN_INET/src/INET" \
         -n "$HERE/src:$TWIN_OMNET_DIR/src:$TWIN_INET/src" --result-dir="$OUT/raw" omnetpp.ini > "$OUT/$cfg.log"
     opp_scavetool export -F JSON -o "$OUT/raw/$cfg.json" "$OUT/raw/$cfg-"*.vec >/dev/null
