@@ -1,5 +1,10 @@
 // V1b: sends MAVLink v2 frames as UDP payloads (the bytes a ground station or autopilot writes to a SiK radio's
 // serial port), so the twin's SiK MAC frames them as packet.c does. Validation only; not part of the twin.
+// With traceFile set, it replays a measured telemetry stream instead ("gap_s size" lines, telemetry_trace.py):
+// each line's frame is sent its gap after the previous one; the trace wraps around at its end.
+#include <fstream>
+#include <sstream>
+#include <utility>
 #include <vector>
 
 #include "inet/common/ModuleAccess.h"
@@ -23,6 +28,8 @@ class V1bMavApp : public cSimpleModule, public UdpSocket::ICallback
     int destPort = 0, frameBytes = 37, count = 0, sent = 0;
     uint8_t seq = 0;
     simtime_t stopTime;
+    std::vector<std::pair<double, int>> trace;   // (gap s, frame bytes)
+    size_t pos = 0;
 
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
     virtual void initialize(int stage) override
@@ -38,13 +45,39 @@ class V1bMavApp : public cSimpleModule, public UdpSocket::ICallback
             socket.setOutputGate(gate("socketOut"));
             socket.setCallback(this);
             socket.bind(par("localPort").intValue());
-            if (frameBytes != 280 && (frameBytes < 12 || frameBytes - 12 > 255))
-                throw cRuntimeError("frameBytes: 12..267, or 280 (signed, payload 255)");
+            std::string tf = par("traceFile").stdstringValue();
+            if (!tf.empty()) {
+                std::ifstream in(tf);
+                if (!in)
+                    throw cRuntimeError("cannot open traceFile %s", tf.c_str());
+                std::string line;
+                while (std::getline(in, line)) {
+                    if (line.empty() || line[0] == '#')
+                        continue;
+                    std::istringstream ls(line);
+                    double gap; int n;
+                    if (ls >> gap >> n)
+                        trace.emplace_back(gap, n);
+                }
+                if (trace.size() < 2)
+                    throw cRuntimeError("traceFile %s: fewer than 2 datagrams", tf.c_str());
+            }
+            for (int n : trace.empty() ? std::vector<int>{frameBytes} : sizes())
+                if (n != 280 && (n < 12 || n - 12 > 255))
+                    throw cRuntimeError("frame bytes %d: 12..267, or 280 (signed, payload 255)", n);
             scheduleAt(par("startTime"), timer);
         }
     }
 
-    std::vector<uint8_t> frame()
+    std::vector<int> sizes() const
+    {
+        std::vector<int> v;
+        for (auto& e : trace)
+            v.push_back(e.second);
+        return v;
+    }
+
+    std::vector<uint8_t> frame(int frameBytes)
     {
         // MAVLink v2: STX, len, incompat flags (bit 0 = signed), compat, seq, sysid, compid, msgid x3, payload,
         // CRC x2, [signature x13]. Payload/CRC/signature bytes are 0x55: never an STX (0xFD/0xFE).
@@ -60,12 +93,19 @@ class V1bMavApp : public cSimpleModule, public UdpSocket::ICallback
         if (msg == timer) {
             if (dest.isUnspecified())
                 dest = L3AddressResolver().resolve(par("destAddress"));
-            auto data = makeShared<BytesChunk>(frame());
+            int n = trace.empty() ? frameBytes : trace[pos].second;
+            auto data = makeShared<BytesChunk>(frame(n));
             data->addTag<CreationTimeTag>()->setCreationTime(simTime());
             auto packet = new Packet("mav", data);
             socket.sendTo(packet, dest, destPort);
             sent++;
-            simtime_t next = simTime() + par("sendInterval");
+            simtime_t next;
+            if (trace.empty())
+                next = simTime() + par("sendInterval");
+            else {
+                pos = (pos + 1) % trace.size();
+                next = simTime() + (pos == 0 ? trace[1].first : trace[pos].first);
+            }
             if ((count <= 0 || sent < count) && (stopTime < 0 || next < stopTime))
                 scheduleAt(next, timer);
         }

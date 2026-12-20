@@ -5,7 +5,7 @@ import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.StandardHost;
 import inet.physicallayer.wireless.apsk.packetlevel.ApskScalarRadioMedium;
 
-// Sends MAVLink v2 frames as UDP payloads (validation only).
+// Sends MAVLink v2 frames as UDP payloads (validation only), or replays a measured telemetry stream.
 simple V1bMavApp like IApp
 {
     parameters:
@@ -17,7 +17,8 @@ simple V1bMavApp like IApp
         int count = default(0);              // 0: no limit
         double startTime @unit(s) = default(1s);
         double stopTime @unit(s) = default(-1s);
-        volatile double sendInterval @unit(s);
+        volatile double sendInterval @unit(s) = default(1s);   // unused when traceFile is set
+        string traceFile = default("");      // "gap_s size" lines: replay a measured telemetry stream
     gates:
         input socketIn;
         output socketOut;

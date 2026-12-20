@@ -5,39 +5,42 @@ import json
 import os
 import sys
 
-WINDOWS = {"udp37_one_way_s": (40.0, 85.0), "udp280_one_way_s": (85.0, 130.0)}
+WINDOWS = {"udp45_one_way_s": (115.0, 225.0), "udp85_one_way_s": (225.0, 335.0)}
+B_X = 0.5   # b's x in omnetpp.ini; a is at B_X + d
+
+
+def _key(run):
+    return run["itervars"].get("load"), int(round(float(run["itervars"]["x"]) - B_X))
 
 
 def main(out: str) -> None:
     sent = {}
     for f in sorted(glob.glob(os.path.join(out, "raw", "*.sca.json"))):
         for run in json.load(open(f)).values():
-            key = (run["itervars"].get("load"), int(float(run["itervars"]["d"])))
-            s = {}
+            s = {"background_sent": 0}
             for sc in run.get("scalars") or []:
                 m, n, v = sc["module"], sc["name"], sc["value"]
                 if m.endswith(".a.app[0]") and n == "pingTxSeq:count":
                     s["ping_rtt_s"] = int(v) - 3                      # 3 warm-up pings dropped
                 elif m.endswith(".a.app[1]") and n == "packetSent:count":
-                    s["udp37_one_way_s"] = int(v)
+                    s["udp45_one_way_s"] = int(v)
                 elif m.endswith(".a.app[2]") and n == "packetSent:count":
-                    s["udp280_one_way_s"] = int(v)
-                elif m.endswith(".c.app[0]") and n == "packetSent:count":
-                    s["background_sent"] = int(v)
+                    s["udp85_one_way_s"] = int(v)
+                elif ".s[" in m and m.endswith("].app[0]") and n == "packetSent:count":
+                    s["background_sent"] += int(v)
                 elif m.endswith(".b.app[1]") and n == "packetReceived:count":
                     s["background_received"] = int(v)
-            sent[key] = s
+            sent[_key(run)] = s
     for f in sorted(glob.glob(os.path.join(out, "raw", "*.json"))):
         if f.endswith(".sca.json"):
             continue
         for run in json.load(open(f)).values():
-            load = run["itervars"].get("load")
-            dist = int(float(run["itervars"]["d"]))
+            load, dist = _key(run)
             res = {"ping_rtt_s": [], **{k: [] for k in WINDOWS}}
             for v in run.get("vectors") or []:
                 if v["name"].startswith("rtt"):
                     res["ping_rtt_s"] = list(v["value"])[3:]     # 3 warm-up pings (ARP)
-                elif v["name"].startswith("oneWay"):
+                elif v["name"].startswith("endToEndDelay"):
                     for t, x in zip(v["time"], v["value"]):
                         for k, (lo, hi) in WINDOWS.items():
                             if lo <= t < hi:

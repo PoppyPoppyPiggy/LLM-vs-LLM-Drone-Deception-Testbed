@@ -2,7 +2,8 @@
 # V1, INET side (sequential scheduler, no root, no TAP, no gateway).
 #   run.sh            idle pair, one run per distance  -> ${V1_OUT:-~/twin_sik_runs/v1_inet}/<d>m.json
 #   run.sh Load       loaded, per level and distance   -> ${V1_OUT:-~/twin_sik_runs/v1_inet_load}/<level>/<d>m.json
-# <d>m.json = {"ping_rtt_s": [...], "udp37_one_way_s": [...], "udp280_one_way_s": [...], "sent": {...}}
+#   occupancy check:  opp_run -c Occupancy ... then python3 occupancy.py <raw dir>  (see omnetpp.ini)
+# <d>m.json = {"ping_rtt_s": [...], "udp45_one_way_s": [...], "udp85_one_way_s": [...], "sent": {...}}
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../../../omnet/env.sh"

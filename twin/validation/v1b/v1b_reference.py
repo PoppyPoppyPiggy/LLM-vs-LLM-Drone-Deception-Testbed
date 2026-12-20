@@ -8,6 +8,11 @@ receives them. B's host sends nothing. The channel is perfect (no loss), the rad
 same channel (the twin's assumptions too). Output JSON: {"latency_s": {"37": [...], "280": [...]},
 "throughput_Bps": x, "capacity_Bps": y, "constants": {...}}.
 
+Latency is measured under real telemetry load, as the twin's Load37/Load280 runs: probe frames of 37 or 280 B with
+gaps uniform 0.5-1.5 s, while A's host also writes fc1's measured telemetry stream from smoke_twin9
+(telemetry_fc1_smoke9.txt: gap and size of every datagram, replayed from 0.5 s, wrapping at its end). Throughput:
+37 B frames at the serial line rate from 1 s, 0.5 s warm-up, then 7.0 s measured (as the twin's Saturated run).
+
 Constants (each with its source):
   air rate 64 kbit/s, serial 57600 8N1 ......... parameters.c:58-59; radio.ini (AIR_SPEED 64, SERIAL_SPEED 57)
   ticks of 16 us ............................... tdm.c:297 (timer2 tick)
@@ -37,6 +42,7 @@ Constants (each with its source):
 """
 import argparse
 import json
+import os
 import random
 
 TICK = 16e-6
@@ -192,27 +198,53 @@ def simulate(arrivals, sizes, t_end: float, seed: int):
     return deliveries, delivered_bytes
 
 
+def read_trace(path: str):
+    out = []
+    for line in open(path):
+        if line.strip() and not line.startswith("#"):
+            g, n = line.split()
+            out.append((float(g), int(n)))
+    return out
+
+
+def telemetry(trace, t0: float, t_end: float):
+    """Arrival times and sizes of the replayed stream, as V1bMavApp sends it (wraps with the second gap)."""
+    t, i, arr, siz = t0, 0, [], []
+    while t < t_end:
+        arr.append(t); siz.append(trace[i][1])
+        i = (i + 1) % len(trace)
+        t += trace[1][0] if i == 0 else trace[i][0]
+    return arr, siz
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=20000, help="frames per size for the latency reference")
+    ap.add_argument("--n", type=int, default=20000, help="probe frames per size for the latency reference")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--trace", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                    "telemetry_fc1_smoke9.txt"))
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     rng = random.Random(a.seed)
+    trace = read_trace(a.trace)
     res = {"latency_s": {}, "constants": {"ticks_per_byte": TPB, "packet_latency": PKT_LAT, "silence": SILENCE,
                                           "window": WINDOW, "round_s": ROUND * TICK, "max_data": MAXLEN}}
     for size in (37, 280):
-        # idle: one frame at a time, gaps uniform 0.5-1.5 s (the same arrival process as the twin's V1b run)
-        t, arr = 1.0, []
+        # probes: gaps uniform 0.5-1.5 s from 1 s (the twin's Load runs), merged with the telemetry stream
+        t, probes = 1.0, []
         for _ in range(a.n):
-            arr.append(t); t += rng.uniform(0.5, 1.5)
-        dl, _ = simulate(arr, [size] * len(arr), t + 2.0, a.seed + size)
-        res["latency_s"][str(size)] = [dl[i] - arr[i] for i in range(len(arr)) if i in dl]
-    # saturated: 37-byte frames offered back to back at the serial line rate for 70 s; throughput over 10-70 s
+            probes.append(t); t += rng.uniform(0.5, 1.5)
+        tarr, tsiz = telemetry(trace, 0.5, t + 1.0)
+        ev = sorted([(x, size, k) for k, x in enumerate(probes)] + [(x, n, -1) for x, n in zip(tarr, tsiz)])
+        dl, _ = simulate([e[0] for e in ev], [e[1] for e in ev], t + 3.0, a.seed + size)
+        res["latency_s"][str(size)] = [dl[i] - e[0] for i, e in enumerate(ev) if e[2] >= 0 and i in dl]
+        res.setdefault("probes_sent", {})[str(size)] = a.n
+    res["telemetry_trace"] = {"file": os.path.basename(a.trace), "datagrams": len(trace)}
+    # saturated: 37-byte frames offered back to back at the serial line rate from 1 s; throughput over 1.5-8.5 s
     gap = 37 * SER_BYTE
-    arr = [1.0 + i * gap for i in range(int(70 / gap))]
-    _, dbytes = simulate(arr, [37] * len(arr), 72.0, a.seed)
-    res["throughput_Bps"] = sum(b for t, b, _ in dbytes if 11.0 <= t < 71.0) / 60.0
+    arr = [1.0 + i * gap for i in range(int(7.5 / gap))]
+    _, dbytes = simulate(arr, [37] * len(arr), 9.5, a.seed)
+    res["throughput_Bps"] = sum(b for t, b, _ in dbytes if 1.5 <= t < 8.5) / 7.0
     res["serial_limit_Bps"] = 1 / SER_BYTE
     # air capacity: frames all waiting from t = 1 s (no serial input limit), bytes counted as they arrive over air
     arr = [1.0] * 15000

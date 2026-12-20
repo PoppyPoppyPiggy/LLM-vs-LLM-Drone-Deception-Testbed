@@ -4,12 +4,13 @@
             (hdsim v1_per); (ii) under background load, one-way delay KS < 0.1 and median within 10 % at every
             distance (hdsim v1_network). Both are judged on the loaded runs, at the levels given by --levels; the
             idle run is reported as descriptive only.
-  V1b SiK   the twin's SiK pair vs the firmware reference (v1b_reference.py): idle latency of 37 B and 280 B
-            frames by the KS/median rule, saturated throughput within 10 % (hdsim v1b_sik).
+  V1b SiK   the twin's SiK pair vs the firmware reference (v1b_reference.py): latency of 37 B and 280 B frames under
+            the measured drone telemetry load, by the KS/median rule; saturated throughput within 10 % (hdsim v1b_sik),
+            which checks only the serial-rate model (serial 5760 B/s is below the air capacity, CONSTANTS.md).
 
   python3 compare.py --inet-idle ~/twin_sik_runs/v1_inet --inet-load ~/twin_sik_runs/v1_inet_load \\
       --hwsim-idle ~/twin_sik_runs/v1_hwsim_idle_<ts> --hwsim-load ~/twin_sik_runs/v1_hwsim_load_<ts> \\
-      --v1b ~/twin_sik_runs/v1b [--levels swarm,occ10,occ30,occ50] [--hdsim ~/twin_inet] > v1_v1b.json
+      --v1b ~/twin_sik_runs/v1b [--levels occ15,occ57,occ92] [--hdsim ~/twin_inet] > v1_v1b.json
 """
 import argparse
 import glob
@@ -19,8 +20,8 @@ import re
 import struct
 import sys
 
-KINDS = ("ping_rtt_s", "udp37_one_way_s", "udp280_one_way_s")
-SENT = {"ping_rtt_s": 300, "udp37_one_way_s": 300, "udp280_one_way_s": 300}
+KINDS = ("ping_rtt_s", "udp45_one_way_s", "udp85_one_way_s")   # 109 B and 149 B MAC frames (CONSTANTS.md)
+SENT = {k: 1000 for k in KINDS}
 _RTT = re.compile(r"icmp_seq=(\d+) .*time=([\d.]+) ms")
 
 
@@ -57,7 +58,7 @@ def hwsim_dir(d: str):
         p = os.path.join(sub, "ping.txt")
         if os.path.exists(p):
             row["ping_rtt_s"] = [float(m.group(2)) / 1000 for m in map(_RTT.search, open(p)) if m]
-        for size in (37, 280):
+        for size in (45, 85):
             j = os.path.join(sub, f"udp{size}.json")
             if os.path.exists(j):
                 row[f"udp{size}_app_one_way_s"] = [r["one_way_s"] for r in json.load(open(j))]
@@ -88,7 +89,7 @@ def main():
     ap.add_argument("--inet-idle"); ap.add_argument("--inet-load", required=True)
     ap.add_argument("--hwsim-idle"); ap.add_argument("--hwsim-load", required=True)
     ap.add_argument("--v1b", required=True)
-    ap.add_argument("--levels", default="swarm,occ10,occ30,occ50")
+    ap.add_argument("--levels", default="occ15,occ57,occ92")
     ap.add_argument("--hdsim", default="~/twin_inet")
     a = ap.parse_args()
     sys.path.insert(0, os.path.expanduser(a.hdsim))
