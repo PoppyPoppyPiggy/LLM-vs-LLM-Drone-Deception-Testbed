@@ -28,22 +28,22 @@ comparison was run.
 | Offered rate per level | lambda = U / 214 us in total, lambda / 8 per sender: 87.617, 332.944, 537.383 frames/s per sender | Jardosh et al. 2005 Eq. 2, 5 and 8 (busy time per frame = DIFS + DATA + SIFS + ACK, backoff not counted), with the 802.11a timings above: 34 + 120 + 16 + 44 = 214 us for a 72 B frame |
 | Arrival process | Poisson, one independent stream per sender | **design**: independent drones, no shared clock |
 | Sender start (INET) | uniform 0.5-1.5 s | **design**: equal starts make the 8 ARP requests and their 1 s retries collide for 3 s (seen in the first occupancy run); probes start at 5 s, after ARP |
-| Occupancy check tolerance | measured occupancy within 2 points of the target | **design**, fixed before the check; the 1 s periods of the measured runs spread by about +-2 points (occ57: 54.9-58.7 %) |
+| Occupancy check tolerance | measured occupancy within 2 points of the target | **design**, fixed before the check; the 1 s periods of the measured runs spread by about +-2 to 3 points (occ57: 54.2-59.3 %) |
 | Occupancy measure | busy time of the frames b's radio decodes or sends, by Jardosh et al. Eq. 2-8, over 20 s of steady load | Jardosh et al. 2005 section 5.1 (sniffer-based: frames lost to collisions are not decoded, so they are not counted); inet/occupancy.py |
 | V1 pass rule | PER within 0.05 at every distance; under load, one-way delay KS < 0.1 and median within 10 % | **design**: spec section 6, fixed in d22d19f before any comparison |
 
-### INET occupancy check (2026-12-21, `[Config Occupancy]`, 8 senders, 20 s of steady load)
+### INET occupancy check (2026-12-21 02:10, `[Config Occupancy]`, 8 senders, 20 s of steady load)
 
 | Level | Target | Measured at b (sniffer) | All transmissions, collided included | Result |
 |---|---|---|---|---|
-| occ15 | 15 % | 14.97 % (1 s periods 14.0-15.9) | 15.00 % | pass |
-| occ57 | 57 % | 56.91 % (54.9-58.7) | 59.22 % | pass |
-| occ92 | offered 92 % | **decoded busy time 81.05 %** (80.5-81.8) | 103.11 % | **not reached in decoded terms** |
+| occ15 | 15 % | 14.93 % (1 s periods 13.7-16.3) | 14.95 % | pass |
+| occ57 | 57 % | 57.18 % (54.2-59.3) | 59.36 % | pass |
+| occ92 | offered 92 % | **decoded busy time 82.76 %** (82.1-83.4) | 103.04 % | **not reached in decoded terms** |
 
 At the 92 % offer, INET's DCF loses about a fifth of the airtime to collisions among the 8 senders. The offered
 load stays as pre-registered (lambda = 0.92 / 214 us); nothing was tuned. The decoded measure undercounts busy time
 under collisions: a sniffer sees only frames it can decode, so the air that collided frames occupied is not
-counted. In decoded terms the > 84 % class is therefore not reached (81.05 %); counting every transmission gives
+counted. In decoded terms the > 84 % class is therefore not reached (82.76 %); counting every transmission gives
 103 %, which double-counts overlaps. The hwsim run is measured with the same occupancy.py method (decoded busy time
 at b) at the same offered load, so both sides are compared at the same offer. wmediumd models no collisions, so its
 decoded busy time will be higher; that difference is a result of V1, not a fault of either side.
@@ -66,14 +66,20 @@ decoded busy time will be higher; that difference is a result of V1, not a fault
 | Serial input | bytes reach the radio at the line rate; a MAVLink frame can be sent once its own last byte has arrived, other bytes (raw runs, including frames too big to frame) as they arrive, a lone STX waits | packet.c:127-160, 308-368; TwinSikMac.cc splitUnits / nextPacket (until 2026-12-21 the twin held a whole datagram until its last byte, which delayed 280 B frames by about 45 ms) |
 | Throughput check | twin within 10 % of the reference | **design** (spec section 6). It checks only the serial-rate model: the serial line's 5760 B/s is below the reference's air capacity of 6723 B/s, so the air side never limits it |
 
-### V1b result (2026-12-21, twin with streamed serial input)
+An earlier check the same day (81.05 % at 92 %) is void: "**.mobility" in omnetpp.ini also matched each radio's
+antenna.mobility submodule, which then took a random position, so every run had the same random geometry. The
+patterns are host level ("*.*.mobility") since then; the idle runs now show the propagation delay growing with
+distance (0.05 us at 15 m to 0.96 us at 289 m).
+
+### V1b result (2026-12-21 02:11, twin with streamed serial input, host-level mobility)
 
 | Frame | n twin / reference | KS | Median twin / reference | Result |
 |---|---|---|---|---|
-| 37 B | 1000 / 20000 | 0.031 | 92.4 / 94.6 ms (2.3 %) | pass |
-| 280 B | 1000 / 20000 | 0.043 | 140.1 / 141.6 ms (1.0 %) | pass |
+| 37 B | 1000 / 20000 | 0.031 | 94.3 / 94.6 ms (0.3 %) | pass |
+| 280 B | 1000 / 20000 | 0.053 | 138.9 / 141.6 ms (1.9 %) | pass |
 | Throughput | | | 5756.1 / 5756.1 B/s (0.0 %) | pass |
 
 Before the serial input fix, 280 B failed (KS 0.474; median 185.9 vs 141.6 ms): the twin sent a too-big frame only
 after its whole datagram had crossed the serial line, while packet.c:324-331 and 363-368 send its bytes raw as they
-arrive. The reference was not changed.
+arrive. The reference was not changed. The V1b ini had the same "**.mobility" antenna problem (a and b were not 100 m
+apart); fixed in the same commit.
