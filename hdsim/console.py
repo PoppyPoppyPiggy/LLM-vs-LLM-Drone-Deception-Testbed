@@ -634,7 +634,10 @@ OUTCOME_FIELDS = ("result", "mode")
 
 def _slot(value: str, name: str = "", msg: str = "") -> Dict[str, Any]:
     v0 = (value or "").strip()
-    if (name in CONFIG_FIELDS or (msg == "COMMAND_ACK" and name in OUTCOME_FIELDS)) and v0:
+    # ASSOC result: whether a join's key worked is the simulator's outcome too (smoke_emu8: the MAVLink result enum
+    # made a join answer MAV_RESULT_ACCEPTED)
+    if (name in CONFIG_FIELDS or (msg == "COMMAND_ACK" and name in OUTCOME_FIELDS)
+            or (msg == "ASSOC" and name == "result")) and v0:
         return {"type": "integer", "enum": [int(v0)]} if re.fullmatch(r"-?\d+", v0) else {"type": "string", "enum": [v0]}
     if name in PROTOCOL_ENUMS:
         return {"type": "string", "enum": PROTOCOL_ENUMS[name]}

@@ -137,3 +137,19 @@ class CommandResultPinnedTest(unittest.TestCase):
         f = p["properties"]["messages"]["properties"]["COMMAND_ACK"]["properties"]
         self.assertEqual(f["result"]["enum"], ["MAV_RESULT_DENIED"])
         self.assertEqual(f["mode"]["enum"], ["GUIDED"])
+
+
+class AssocResultTest(unittest.TestCase):
+    def test_join_result_is_the_simulators_outcome_in_radio_words(self):
+        """smoke_emu8: the protocol-wide MAVLink result enum was applied to ASSOC, so the honeydrone could only
+        answer a wifi join with MAV_RESULT_ACCEPTED (a tell, and an outcome the simulator did not decide).
+        ASSOC result is pinned to the reference's outcome, in the radio's own words."""
+        s = console.reply_schema(parse_command("wifi join m-1-mesh tok000"), "ASSOC {result: auth-failed}")
+        slot = s["properties"]["messages"]["properties"]["ASSOC"]["properties"]["result"]
+        self.assertEqual(slot["enum"], ["auth-failed"])
+
+    def test_command_ack_keeps_the_mavlink_result(self):
+        ref = "COMMAND_ACK {command: MAV_CMD_DO_SET_MODE, mode: LAND, result: MAV_RESULT_DENIED}"
+        s = console.reply_schema(parse_command("mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=9"), ref)
+        self.assertEqual(s["properties"]["messages"]["properties"]["COMMAND_ACK"]["properties"]["result"]["enum"],
+                         ["MAV_RESULT_DENIED"])
