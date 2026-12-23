@@ -285,3 +285,65 @@ class GcsHeartbeatTest(unittest.TestCase):
         hbs = [x for x in link.sent if x[1] == "HEARTBEAT"]
         self.assertEqual(len(hbs), 4)           # t = 0, 1, 2, 3
         self.assertEqual(hbs[0][0], 0)          # broadcast: no target system
+
+
+class DecoyStationTest(unittest.TestCase):
+    """The hidden backup ground station (role decoy_gcs) has no firmware or container of its own. It stands on the
+    ground station's site (the emulator puts both at the same ground point) and shares that site's radio, so a
+    command to it crosses the same network path as one to the ground station (12/23: KeyError 'd10' when a lure
+    worked on the live twin)."""
+
+    def _decoy(self, w):
+        return next(a for a in w.assets if a.role == "decoy_gcs")
+
+    def test_decoy_station_is_carried_to_the_ground_sites_radio(self):
+        w, drones, gcs, tw, clock = _setup()
+        from hdsim.twin.compose import episode_files
+        tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+        d = self._decoy(w)
+        self.assertEqual(tw.service(d.opaque), tw.service(gcs.opaque))
+        asyncio.run(tw.probe("atk", d.opaque, 40, "mavlink"))
+        self.assertEqual(tw.gw.calls[-1][1:], ("atk", "gcs"))
+        self.assertIsNone(tw.sysid(d.opaque))          # no body: its replies come from the defence, not firmware
+        self.assertEqual(tw.body(d.opaque, 1.0), {})
+
+    def test_an_exchange_with_the_decoy_station_crosses_the_twin(self):
+        import types
+        from hdsim.episode import _Episode as Episode
+        w, drones, gcs, tw, clock = _setup()
+        from hdsim.twin.compose import episode_files
+        tw.files = episode_files(w, tw.slots, tw.out_dir, 0, tw.sysid_first)
+        for f in tw.files.values():
+            tw.mirror.ingest(f["sysid"], "HEARTBEAT", {"type": 2}, 0.9)
+        me = types.SimpleNamespace(twin=tw, k=types.SimpleNamespace(now=1.0), twin_state={"exchanges": 0, "lost": 0})
+
+        async def answer():
+            return "HEARTBEAT {type: GCS, sysid: 255}", 0.0
+        text, link_s, rec, _ = asyncio.run(Episode._twin_carry(me, self._decoy(w), parse_command("mav heartbeat"), answer))
+        self.assertIn("HEARTBEAT", text)
+        self.assertEqual(rec["hops"], 1)
+
+
+class ShutdownOnCrashTest(unittest.TestCase):
+    def test_firmware_is_stopped_when_the_episode_raises(self):
+        """A crash inside an episode must still stop every drone's firmware (12/23: nine firmwares kept flying)."""
+        import hdsim.episode as E
+        from tests.hdsim.test_twin import ep
+        closed = []
+
+        class Twin:
+            async def close(self):
+                closed.append(1)
+
+        orig = E._Episode.run_event
+
+        async def boom(self):
+            self.twin = Twin()
+            raise RuntimeError("defect inside the episode")
+        E._Episode.run_event = boom
+        try:
+            with self.assertRaises(RuntimeError):
+                ep(window_s=60)
+        finally:
+            E._Episode.run_event = orig
+        self.assertEqual(closed, [1])

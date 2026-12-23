@@ -49,6 +49,7 @@ class LiveTwin:
         self.w, self.gw, self.link, self.out_dir = world, gateway, link, out_dir
         self.slots, self.sysid_first, self.clock = dict(slots), list(sysid_first), clock
         self.gcs_opaque, self.horizon_s = gcs_opaque, horizon_s
+        self._site_assets = {a.opaque for a in getattr(world, "assets", []) if a.role == "decoy_gcs"}
         self.mirror = Mirror()
         self.files: Dict[str, Dict[str, Any]] = {}
         self.gcs: Optional[SwarmGcs] = None
@@ -60,7 +61,10 @@ class LiveTwin:
     def service(self, name: str) -> str:
         if name == "atk":
             return "atk"
-        if name == self.gcs_opaque:
+        if name == self.gcs_opaque or name in self._site_assets:
+            # the hidden backup ground station has no firmware or container: it stands on the ground station's
+            # site (the emulator's ground point for both) and shares that site's radio, so its traffic crosses the
+            # same path and its link timing is the ground station's
             return "gcs"
         return self.files[name]["service"]
 
@@ -101,6 +105,9 @@ class LiveTwin:
             self.problem = f"positions: {e}"
 
     async def close(self) -> None:
+        if getattr(self, "_shut", False):              # closed at the episode's end, then again on the way out
+            return
+        self._shut = True
         self._closed = True
         for t in self._tasks:
             t.cancel()

@@ -892,5 +892,9 @@ async def run_episode(cfg: Dict[str, Any], seed: int, attacker: Any, defender: A
         else:
             await ep.run_event()
     finally:
-        live.unbind(tok)
+        try:
+            if getattr(ep, "twin", None) is not None:
+                await ep.twin.close()     # a crash must still stop the firmware (12/23: nine kept flying)
+        finally:
+            live.unbind(tok)
     return ep.result()
