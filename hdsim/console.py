@@ -233,6 +233,9 @@ def _pv(name: str, default: Any, ident: Dict[str, Any]) -> Any:
 # level runs have no key-leak path yet, so this is a configuration for a later ablation). No acceptance probability anywhere:
 # the outcome follows from the drone's configuration, the key presented and the command's validity.
 LINK_AUTH = "open"
+# cfg harden_on_contact (r12 cell e4): the episode clock time from which the links are signed (set when the defence
+# sees its first command on a honeydrone, reset every episode); None = never
+SIGNED_FROM = None
 
 
 def _accepts(c: Command, node: Node, em: _Emitter, world: World) -> bool:
@@ -241,7 +244,7 @@ def _accepts(c: Command, node: Node, em: _Emitter, world: World) -> bool:
     as a lure works on it and nowhere else. A ground station is not a flight controller."""
     if em.ground:
         return False
-    if LINK_AUTH == "open":
+    if LINK_AUTH == "open" and (SIGNED_FROM is None or em.t < SIGNED_FROM):
         return True
     key = c.fields.get("key") or c.fields.get("signature") or ""
     if not key:

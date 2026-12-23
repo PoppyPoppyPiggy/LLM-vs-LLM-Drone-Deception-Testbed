@@ -27,6 +27,7 @@ from hdsim.observe import CRED_KINDS, Defense, Observation, _Emitter, _center, _
 from hdsim.skills.catalog import load_attack_skills, load_deception_skills
 from hdsim.skills.facts import GLOBAL_KINDS, TRANSFERABLE_KINDS
 from hdsim.world import World, build_world
+import hdsim.console as _console_hd
 
 REPEAT_MAX = 3      # the same command to the same drone, same reply each time: not sent a fourth time
 COMPROMISE_KINDS = frozenset({"c2_control", "companion_shell", "persistence"})
@@ -129,12 +130,15 @@ class _Episode:
         defender.rates = self.rates                # a written reply's wait comes from its tokens
         import hdsim.console as _console
         _console.LINK_AUTH = str(self.cfg.get("link_auth", "open"))   # set every episode: no carry-over
+        _console.SIGNED_FROM = None                                      # harden_on_contact sets it in-episode
+        self.hardening: Dict[str, Any] = {}
         if hasattr(defender, "console_prompt"):
             defender.console_prompt = str(self.cfg.get("defender_prompt", "state"))
             # deception technique factors (docs/superpowers/specs/2026-12-16-deception-techniques-design.md)
             defender.persona_memory = bool(self.cfg.get("persona_memory", False))
             defender.repair = int(self.cfg.get("repair", 0))
             defender.reply_cache = bool(self.cfg.get("reply_cache", False))
+            defender.body_replies = bool(self.cfg.get("body_replies", False))
             defender.fallback = str(self.cfg.get("fallback", "persona"))
         if hasattr(defender, "team_ledger"):       # the defence team's workers (2026-12-17 design)
             defender.team_ledger = bool(self.cfg.get("team_ledger", True))
@@ -332,6 +336,12 @@ class _Episode:
             rng = (self.__dict__.setdefault("_hrng", {}).setdefault(node.id, random.Random(f"honey:{self.seed}:{node.id}"))
                    if node.theta == "honey" else self.k.rng)
             em = _Emitter(node, self.world, defense, self.inv[node.id], rng, now)
+            if node.theta == "honey" and self.cfg.get("harden_on_contact") and _console_hd.SIGNED_FROM is None:
+                # cell e4: the defence's first sight of an intruder (a command on a honeydrone) signs the swarm's
+                # control links from now on; honeydrones take the backup station's key their lures carry
+                _console_hd.SIGNED_FROM = now
+                self.hardening = {"t": round(now, 3), "by": node.opaque, "command": cmd_text}
+                live.emit("harden", node=node.opaque, t=round(now, 3))
 
             live_twin = hasattr(self.twin, "genuine")
             if live_twin and node.theta == "honey":       # the honeydrone's own body: live values and reference
@@ -862,6 +872,7 @@ class _Episode:
                 "attacker_stats": dict(getattr(self.atk, "stats", {})),
                 "defender_stats": dict(getattr(self.dfn, "stats", {})),
                 "defense_team": self._team_eval(),
+                "hardening": dict(getattr(self, "hardening", {}) or {}),
             },
             "calls": llm_client.get_calls(),
             "config_sha256": self.cfg.get("config_sha256", ""),

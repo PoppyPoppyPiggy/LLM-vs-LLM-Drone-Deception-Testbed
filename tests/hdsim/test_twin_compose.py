@@ -261,3 +261,17 @@ class EpisodeFilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogDirsTest(unittest.TestCase):
+    def test_log_folders_exist_before_compose_up(self):
+        """docker creates a missing bind-mount source as root, and the firmware (uid 1000) then cannot open its
+        dataflash log and exits (smoke_twin10: "Log open fail ... Permission denied"). The deployment writer makes
+        every logs/fcN folder as the user first."""
+        import tempfile
+        from hdsim.twin.compose import main
+        out = tempfile.mkdtemp()
+        main(["--drones", "3", "--out", out])
+        for n in ("fc1", "fc2", "fc3"):
+            self.assertTrue(os.path.isdir(os.path.join(out, "logs", n)))
+            self.assertEqual(os.stat(os.path.join(out, "logs", n)).st_uid, os.getuid())

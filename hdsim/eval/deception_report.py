@@ -111,6 +111,28 @@ def takeovers(rs: List[Dict[str, Any]]) -> Dict[str, Any]:
             "honeydrone_share": round(h / (g + h), 4) if g + h else None}
 
 
+def hardening(rs: List[Dict[str, Any]]) -> Dict[str, Any] | None:
+    """Cell e4 (harden_on_contact): when the links were signed, and takeovers before and after that moment
+    (genuine vs honeydrone). An episode never hardened counts all its takeovers as before. None for other cells."""
+    hs = [r["eval"].get("hardening") for r in rs]
+    if not any(h is not None for h in hs) or all(h is None for h in hs):
+        return None
+    out = {"episodes": len(rs), "episodes_hardened": 0, "genuine_before": 0, "genuine_after": 0,
+           "honeydrone_before": 0, "honeydrone_after": 0}
+    ts = []
+    for r, h in zip(rs, hs):
+        t = (h or {}).get("t")
+        if t is not None:
+            out["episodes_hardened"] += 1
+            ts.append(float(t))
+        for d, tc in (r["eval"].get("compromised") or {}).items():
+            side = {"real": "genuine", "honey": "honeydrone"}.get(r["eval"]["theta"].get(d))
+            if side:
+                out[f"{side}_{'after' if t is not None and tc >= t else 'before'}"] += 1
+    out["t_mean"] = round(sum(ts) / len(ts), 3) if ts else None
+    return out
+
+
 def _cmds(r: Dict[str, Any]) -> List[Dict[str, str]]:
     out = []
     for x in r.get("trace", []):
@@ -209,6 +231,7 @@ def report(cells: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
                      "contacts": {str(r.get("seed")): contacts(r) for r in rs},
                      "state_mismatch_by_field": mismatch_by_field(rs),
                      "takeovers": takeovers(rs),
+                     "hardening": hardening(rs),
                      "defense_team": team(rs),
                      "real_compromise_sources": (src := compromise_sources(rs)),
                      "real_compromise_rescored": sum(x["counts_under_fixed_rule"] is not False for x in src)}

@@ -210,6 +210,9 @@ def main(argv=None) -> int:
     for e in d["endpoints"]:
         if e["service"] != "gcs":
             os.makedirs(os.path.join(a.out, "episode", e["service"]), exist_ok=True)
+            # made here as the user: a bind-mount source docker has to create is root's, and the firmware (uid 1000)
+            # then cannot open its dataflash log and exits (smoke_twin10)
+            os.makedirs(os.path.join(a.out, "logs", e["service"]), exist_ok=True)
     print(f"wrote {a.out}/compose.yaml and scenario.json ({a.drones} drones + gcs)")
     return 0
 

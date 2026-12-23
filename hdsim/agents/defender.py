@@ -358,6 +358,7 @@ class _LLMDefender(DefenderBase):
 
     persona_memory = False      # cfg persona_memory: keep the identity values already sent (HoneyGPT-style state)
     repair = 0                  # cfg repair: rejected replies go back to the model this many times
+    body_replies = False        # cfg body_replies (r12): MAVLink replies from the honeydrone's own body, no model
     reply_cache = False         # cfg reply_cache: a repeated static query gets the earlier reply (Galah-style)
     fallback = "persona"        # cfg fallback: a malformed reply is answered from the persona (or "stock" image)
     structured = False          # cfg structured_output: the reply is decoded through the protocol's JSON schema
@@ -376,6 +377,14 @@ class _LLMDefender(DefenderBase):
         ref = ref_fn(command) if ref_fn else render_response(command, node, em, world, rng)
         if not command.ok:                              # the protocol layer rejects it before any model runs
             self.stats["console_invalid_command"] += 1
+            return ref, 0.0
+        if self.body_replies and command.surface == "mavlink":
+            # improvement A (r12): the honeydrone's MAVLink protocol is answered by its own body (the twin's SITL
+            # firmware, or the emulator's render of its state) with its story's identity, as a medium-interaction
+            # honeypot answers its protocol (HoneyDrone, NOMS 2018): no model call and no model wait
+            self.stats["console_body_replies"] += 1
+            live.emit("reply", node=node.opaque, command=command.raw, body=True, latency_s=0.0)
+            self._commit(node, _identity_values(ref, em.t), em.t)   # shell/HTTP replies stay with what it sent
             return ref, 0.0
         cache = self.__dict__.setdefault("_cache", {})
         key = (node.opaque, " ".join(command.raw.split()))
@@ -599,6 +608,8 @@ class DefenseTeam(LLMSingle):
         a = world.assets[0]
         self.book.decoy = a.opaque
         self.book.decoy_key = world.ledger.issue("wifi_psk", a.id)
+        for o in self.book.honey:           # a honeydrone takes the key its own lures carry (signed links, cell e4)
+            self._pool.setdefault("*" if self.share_pool else o, set()).add(self.book.decoy_key)
 
     def _known(self, node) -> Dict[str, str]:
         if not self.team_ledger:

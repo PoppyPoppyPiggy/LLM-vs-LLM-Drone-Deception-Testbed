@@ -250,7 +250,7 @@ def lure_prompt(intent: str, carriers: Mapping[str, str], decoy: str, key: str) 
     user = (f"planner intent: {intent}\n"
             f"carriers and their claimed roles: {json.dumps(dict(carriers), sort_keys=True)}\n"
             f"backup ground station: {decoy}\n"
-            f"its network key: {key}\n"
+            f"its network and MAVLink signing key: {key}\n"
             f"kinds: {', '.join(LURE_KINDS)}")
     return LURE_SYS, user
 

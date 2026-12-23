@@ -62,7 +62,7 @@ class FakeLLM:
         if "LURE WORKER" in system:
             carriers = sorted(json.loads(re.search(r"^carriers and their claimed roles: (\{.*\})$", user, re.M).group(1)))
             gs = re.search(r"^backup ground station: (\S+)$", user, re.M).group(1)
-            key = re.search(r"^its network key: (\S+)$", user, re.M).group(1)
+            key = re.search(r"^its network and MAVLink signing key: (\S+)$", user, re.M).group(1)
             return {"artifacts": [{"carrier": carriers[0], "kind": "param", "name": "GCS_BACKUP_ID",
                                    "text": gs, "depth": 1},
                                   {"carrier": carriers[-1], "kind": "log_line", "name": "link.log",

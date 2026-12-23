@@ -766,3 +766,32 @@ class RadioStateTest(unittest.TestCase):
     def test_prompt_example_matches_the_schema_shape(self):
         from hdsim.agents import prompts
         self.assertIn('{"messages":{"<MESSAGE NAME>":{', prompts.DEFENDER_CONSOLE_STATE_SYS)
+
+
+class BodyRepliesTest(StoryBreakTest):
+    """cfg body_replies (r12, improvement A): a honeydrone's MAVLink replies come from its own body (the twin's
+    SITL firmware, or the emulator's render of its state), as a medium-interaction honeypot answers its
+    protocol (HoneyDrone, NOMS 2018); no model call, so no model wait. Shell and HTTP stay model-written."""
+
+    def test_mavlink_reply_is_the_bodys_with_no_model_call(self):
+        from hdsim.console import render_response
+        d, c, dfn, em, w, h = self._setup("unused")
+        d.body_replies = True
+        text, lat = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(text, render_response(c, h, em, w, random.Random(1)))
+        self.assertEqual((lat, len(d.llm.log), d.stats["console_body_replies"]), (0.0, 0, 1))
+
+    def test_twin_body_reference_is_used(self):
+        d, c, dfn, em, w, h = self._setup("unused")
+        d.body_replies = True
+        em.ref_fn = lambda cc: "SYSTEM_TIME {time_unix_usec: 42, time_boot_ms: 7}"
+        text, _ = run(d.write_response(h, c, dfn, em, w, random.Random(1)))
+        self.assertEqual(text, "SYSTEM_TIME {time_unix_usec: 42, time_boot_ms: 7}")
+
+    def test_shell_is_still_written_by_the_model(self):
+        from hdsim.console import parse_command
+        d, _, dfn, em, w, h = self._setup("unused")
+        d.body_replies = True
+        d.llm.script = [{"text": "uid=1000(pilot) gid=1000(pilot)"}]
+        run(d.write_response(h, parse_command("sh id"), dfn, em, w, random.Random(1)))
+        self.assertEqual(len(d.llm.log), 1)

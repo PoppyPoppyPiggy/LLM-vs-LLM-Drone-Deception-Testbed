@@ -550,3 +550,42 @@ class CredentialAcceptanceTest(unittest.TestCase):
 
     def test_no_acceptance_probability_is_left(self):
         self.assertFalse(hasattr(self.C, "ACCEPT_P"))
+
+
+class HardeningTest(unittest.TestCase):
+    """cfg harden_on_contact (r12 cell e4): once the defence sees its first command on a honeydrone, the swarm's
+    control links are signed from that moment (console.SIGNED_FROM). Before it every valid command lands (the
+    firmware's unsigned default); after it a genuine drone takes only a key the swarm issued, and a honeydrone
+    takes the backup station's key its lures carry."""
+    MODE = "mav COMMAND_LONG command=MAV_CMD_DO_SET_MODE param1=9"
+
+    def setUp(self):
+        import hdsim.console as C
+        self.C = C
+        self.old = (C.LINK_AUTH, C.SIGNED_FROM)
+        C.LINK_AUTH, C.SIGNED_FROM = "open", 150.0
+        self.w = build_world(8, 0.35, 2, SK)
+        self.d = next(n for n in self.w.nodes if n.theta == "real" and n.role not in ("gcs", "decoy_gcs"))
+        self.honey = next(n for n in self.w.nodes if n.theta == "honey")
+
+    def tearDown(self):
+        self.C.LINK_AUTH, self.C.SIGNED_FROM = self.old
+
+    def _say(self, cmd, node, t, defense=None):
+        em = _Emitter(node, self.w, defense, InvariantState(), random.Random(0), t)
+        return render_response(parse_command(cmd), node, em, self.w, random.Random(0))
+
+    def test_open_before_the_first_contact(self):
+        self.assertIn("MAV_RESULT_ACCEPTED", self._say(self.MODE, self.d, 100.0))
+
+    def test_signed_after_it(self):
+        self.assertIn("MAV_RESULT_DENIED", self._say(self.MODE, self.d, 200.0))
+
+    def test_backup_station_key_works_on_a_honeydrone_only(self):
+        from hdsim.observe import Defense
+        if not self.w.assets:
+            self.skipTest("world has no backup station")
+        tok = self.w.ledger.issue("wifi_psk", self.w.assets[0].id)
+        self.assertIn("MAV_RESULT_DENIED", self._say(f"{self.MODE} key={tok}", self.d, 200.0))
+        dfn = Defense("S1", frozenset(), pool=frozenset({tok}))
+        self.assertIn("MAV_RESULT_ACCEPTED", self._say(f"{self.MODE} key={tok}", self.honey, 200.0, dfn))

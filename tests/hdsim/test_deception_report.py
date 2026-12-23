@@ -119,3 +119,21 @@ class TakeoverOutcomeTest(unittest.TestCase):
               {"eval": {"theta": {"d1": "real"}, "compromised": {}}}]
         self.assertEqual(R.takeovers(rs), {"genuine": 1, "honeydrone": 2, "episodes": 2,
                                            "honeydrone_share": round(2 / 3, 4)})
+
+
+class HardeningReportTest(unittest.TestCase):
+    def test_takeovers_split_at_the_hardening_moment(self):
+        """Cell e4: genuine takeovers before the links were signed are the window the defence could not close;
+        after it there should be none (only swarm keys land there, and no reply leaks one)."""
+        rs = [{"eval": {"theta": {"d1": "real", "d2": "honey"}, "compromised": {"d1": 50.0, "d2": 300.0},
+                        "hardening": {"t": 100.0}}},
+              {"eval": {"theta": {"d1": "real"}, "compromised": {"d1": 20.0}, "hardening": {}}}]
+        h = R.hardening(rs)
+        self.assertEqual(h["episodes_hardened"], 1)
+        self.assertEqual(h["genuine_before"], 2)          # 50 < 100, and the never-hardened episode
+        self.assertEqual(h["genuine_after"], 0)
+        self.assertEqual(h["honeydrone_after"], 1)
+        self.assertEqual(h["t_mean"], 100.0)
+
+    def test_none_for_cells_without_hardening(self):
+        self.assertIsNone(R.hardening([{"eval": {"theta": {}, "compromised": {}}}]))
