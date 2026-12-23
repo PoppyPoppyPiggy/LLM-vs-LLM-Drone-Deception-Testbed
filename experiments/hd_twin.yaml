@@ -29,10 +29,10 @@ defaults:
   sticky_groups: freeze   # round 3: the configuration set at first contact holds for the engagement
   link_delay: true        # round 4: every reply has a link and processing delay (genuine replies were 0 s)
   reply_cache: false
-  body_replies: true      # 12/23 (민성 chose A): a honeydrone's MAVLink replies come from its own body (twin: its SITL
-                          # firmware; emulator: its emulator state), with its story's identity; the LLM writes shell,
-                          # HTTP and the lures. Smoke_twin8b/9 showed model-written telemetry fields (status, mode,
-                          # heading, load) and model wait as tells (HoneyDrone NOMS 2018: medium interaction)
+  body_replies: false     # 12/23: the honeydrone's LLM writes every reply, MAVLink included, so the twin tests the
+                          # paper's question (LLM-written replies next to real ArduPilot firmware). Replayed r11 commands
+                          # under A left the reply model 0.7-4% of honeydrone exchanges on the twin. A (MAVLink from the
+                          # honeydrone's own body, HoneyDrone NOMS 2018 medium interaction) is its own cells: e3a, e4a
   fallback: persona       # round 4: a malformed reply is answered from the honeydrone's own configuration
   link_auth: open          # control acceptance from the drone's link configuration (DVD default: unsigned), no probability
   structured_output: true # round 5: both models answer through a JSON schema (protocol slots / tool menu)
@@ -168,3 +168,48 @@ cells:
     prompt_tps: 2000
     gen_tps: 60
     overhead_s: 0.2
+# improvement A as its own cells (민성 chose A, 12/23): honeydrone MAVLink from its own body, the LLM writes the rest
+- name: e3a_team-escalation-body
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  body_replies: true
+- name: e4a_team-harden-body
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  harden_on_contact: true
+  body_replies: true
+- name: e3a_team-escalation-body__emulator
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+  body_replies: true
+- name: e4a_team-harden-body__emulator
+  block: 1
+  defender: def.team
+  team_ledger: true
+  team_lures: true
+  team_escalation: true
+  harden_on_contact: true
+  twin: "off"
+  clock: sim
+  reasoning_time:
+    mode: measured
+    prompt_tps: 2000
+    gen_tps: 60
+    overhead_s: 0.2
+  body_replies: true
