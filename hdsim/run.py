@@ -98,12 +98,27 @@ async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -
             ep_path = cdir / "events" / f"s{seed}.jsonl"
             if ep_path.exists():
                 ep_path.unlink()                      # a half-written stream from an interrupted seed
-            sink = live.Sink(ep_path)
-            try:
-                res = await run_episode(cfg, seed, atk, dfn, llm=llm, sink=sink)
-            finally:
-                sink.close()
-            res["cell"], res["seed"] = cfg["cell"], seed
+            for attempt in range(1, BRING_UP_ATTEMPTS + 1):
+                if attempt > 1:
+                    atk = make(cfg["attacker"], cards_off=list(cfg.get("cards_off", [])),
+                               **_policy_kwargs(cfg, llm, cfg["attacker_model"], seed))
+                    dfn = make(cfg["defender"], **_policy_kwargs(cfg, llm, cfg["defender_model"], seed))
+                sink = live.Sink(ep_path)
+                try:
+                    res = await run_episode(cfg, seed, atk, dfn, llm=llm, sink=sink)
+                finally:
+                    sink.close()
+                res["cell"], res["seed"] = cfg["cell"], seed
+                tw = res.get("eval", {}).get("twin")
+                if isinstance(tw, dict):
+                    tw["bring_up_attempts"] = attempt
+                if attempt == BRING_UP_ATTEMPTS or not failed_before_start(res):
+                    break
+                (cdir / "bring_up_failed").mkdir(exist_ok=True)      # outside traces/: never read as an episode
+                kept = cdir / "bring_up_failed" / f"s{seed}.attempt{attempt}.json"
+                kept.write_text(json.dumps(res, sort_keys=True, default=str))
+                os.replace(ep_path, cdir / "bring_up_failed" / f"s{seed}.attempt{attempt}.jsonl")
+                print(f"again {cfg['cell']} s{seed}: twin failed before the episode started ({tw.get('reason')})")
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(res, sort_keys=True, default=str))
             os.replace(tmp, path)
@@ -113,6 +128,21 @@ async def run_cell(cfg: Dict[str, Any], seeds: List[int], out: Path, url: str) -
         if llm is not None:
             await llm.close()
     write_metrics(cdir, float(cfg.get("exclusion_max", 0.2)))
+
+
+# A twin that fails before episode time 0 (bring-up or the first health check; the attacker has not acted) is an
+# infrastructure failure, not an outcome, so the seed runs again, up to this many attempts. Fixed before r12
+# (2026-12-23, after smoke_twin10c failed bring-up on real-time lag p99 5.15 ms > 5 ms). A twin that fails after
+# the first action is never run again: it stays an invalid episode and is reported. Failed attempts are kept as
+# <cell>/bring_up_failed/s<seed>.attempt<k>.json and counted in the report.
+BRING_UP_ATTEMPTS = 3
+
+
+def failed_before_start(res: Dict[str, Any]) -> bool:
+    ev = res.get("eval", {})
+    tw = ev.get("twin")
+    return (ev.get("end_reason") == "twin_invalid" and isinstance(tw, dict) and not tw.get("valid", True)
+            and not res.get("trace"))
 
 
 def reusable(path: Path, sha: str) -> bool:

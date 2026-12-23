@@ -114,3 +114,62 @@ class ReuseTest(unittest.TestCase):
         self.assertTrue(runner.reusable(p, "old"))
         with self.assertRaises(RuntimeError):
             runner.reusable(p, "new")
+
+
+class BringUpRetryTest(unittest.TestCase):
+    """A twin that fails before episode time 0 (no attacker action yet) is an infrastructure failure, not an
+    outcome: the seed is run again (rule fixed before r12), and every failed attempt is kept outside traces/."""
+
+    def setUp(self):
+        runner.LLMClient = lambda url=None: FakeLLM()
+        self._orig = runner.run_episode, runner.write_metrics
+        runner.write_metrics = lambda cdir, m: None
+
+    def tearDown(self):
+        runner.run_episode, runner.write_metrics = self._orig
+
+    def _fake(self, results):
+        calls = []
+
+        async def fake(cfg, seed, atk, dfn, llm=None, sink=None):
+            calls.append(seed)
+            return json.loads(json.dumps(results[min(len(calls) - 1, len(results) - 1)]))
+        runner.run_episode = fake
+        return calls
+
+    def _run(self, d):
+        runner.main([str(SPEC), "--cells", "^b1_single-llm-7b__swarm-planner$", "--seeds", "0", "--out", d,
+                     "--set", "window_s=120"])
+        return Path(d) / "b1_single-llm-7b__swarm-planner/traces"
+
+    BAD = {"trace": [], "eval": {"end_reason": "twin_invalid",
+                                 "twin": {"valid": False, "reason": "bring-up: INET real-time lag p99 5.15 ms > 5.0 ms"}}}
+    GOOD = {"trace": [{"a": 1}], "eval": {"end_reason": "window", "twin": {"valid": True}}}
+
+    def test_failed_bring_up_is_run_again_and_kept(self):
+        calls = self._fake([self.BAD, self.GOOD])
+        with tempfile.TemporaryDirectory() as d:
+            tr = self._run(d)
+            self.assertEqual(len(calls), 2)
+            res = json.loads((tr / "s0.json").read_text())
+            self.assertTrue(res["eval"]["twin"]["valid"])
+            self.assertEqual(res["eval"]["twin"]["bring_up_attempts"], 2)
+            kept = json.loads((tr.parent / "bring_up_failed/s0.attempt1.json").read_text())
+            self.assertEqual(sorted(p.name for p in tr.glob("s*.json")), ["s0.json"])
+            self.assertIn("lag p99", kept["eval"]["twin"]["reason"])
+
+    def test_retries_are_bounded_and_the_last_failure_is_the_trace(self):
+        calls = self._fake([self.BAD])
+        with tempfile.TemporaryDirectory() as d:
+            tr = self._run(d)
+            self.assertEqual(len(calls), runner.BRING_UP_ATTEMPTS)
+            self.assertFalse(json.loads((tr / "s0.json").read_text())["eval"]["twin"]["valid"])
+
+    def test_failure_after_the_attacker_acted_is_not_run_again(self):
+        mid = {"trace": [{"a": 1}], "eval": {"end_reason": "twin_invalid",
+                                             "twin": {"valid": False, "reason": "unhealthy"}}}
+        calls = self._fake([mid, self.GOOD])
+        with tempfile.TemporaryDirectory() as d:
+            tr = self._run(d)
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(json.loads((tr / "s0.json").read_text())["eval"]["twin"]["valid"])

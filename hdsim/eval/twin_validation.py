@@ -149,10 +149,11 @@ def v4_consistency(twin: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def v5_health(twin: List[Dict[str, Any]]) -> Dict[str, Any]:
-    valid = invalid = review = 0
+    valid = invalid = review = again = 0
     reasons: Counter = Counter()
     for res in twin:
         tw = res["eval"].get("twin") or {}
+        again += max(0, int(tw.get("bring_up_attempts", 1)) - 1)      # seeds run again after a failed bring-up
         if not tw.get("valid", False):
             invalid += 1
             reasons[tw.get("reason") or "unknown"] += 1
@@ -163,6 +164,7 @@ def v5_health(twin: List[Dict[str, Any]]) -> Dict[str, Any]:
         else:
             valid += 1
     return {"valid": valid, "review_lag": review, "invalid": invalid, "reasons": dict(reasons),
+            "bring_up_reruns": again,
             "rule": f"valid twin and firing lag p99 <= {LAG_REVIEW_S} s"}
 
 

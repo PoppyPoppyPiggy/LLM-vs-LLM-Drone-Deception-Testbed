@@ -99,6 +99,11 @@ class V3V5Test(unittest.TestCase):
         self.assertEqual(out["review_lag"], 1)
         self.assertEqual(out["invalid"], 1)
         self.assertIn("mirror stale", out["reasons"])
+        self.assertEqual(out["bring_up_reruns"], 0)
+
+    def test_health_counts_seeds_run_again_after_a_failed_bring_up(self):
+        again = {"eval": {"twin": {"valid": True, "bring_up_attempts": 2}, "clock": {"lag_p99_s": 0.2}}}
+        self.assertEqual(V.v5_health([again])["bring_up_reruns"], 1)
 
     def test_v4_genuine_contradictions_must_be_zero(self):
         res = [_res({"d1": "real"}, {"d1": [("mav heartbeat", "HEARTBEAT {type: HEXAROTOR, sysid: 2}", 1.0),
