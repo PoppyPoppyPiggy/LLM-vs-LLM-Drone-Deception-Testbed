@@ -436,6 +436,7 @@ class EncoderTest(unittest.TestCase):
         self.assertIn("system_status", state_mismatch(ref.replace("ACTIVE", "BOOT"), ref))
         self.assertIn("mode", state_mismatch(ref.replace("mode: LAND", "mode: AUTO"), ref))
         self.assertIn("heading", state_mismatch(ref.replace("heading: 291", "heading: 29100"), ref))
+        self.assertIn("load", state_mismatch(ref.replace("load: 0", "load: 350"), ref))
         self.assertEqual(state_mismatch(ref, ref), "")
 
 

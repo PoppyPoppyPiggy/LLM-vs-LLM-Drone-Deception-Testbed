@@ -140,7 +140,7 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
         tr, ops = em.track(), em.ops()
         lat, lon = _to_degE7(tr["pos"][0], tr["pos"][1])
         return (f"GLOBAL_POSITION_INT {_kv({'lat': lat, 'lon': lon, 'hdg': int(tr['hdg'] * 100), 'alt': ALT_MM, 'relative_alt': ALT_MM})}\n"
-                f"SYS_STATUS {_kv({'mode': tr['mode'], 'load': 420, 'voltage_battery': ops['voltage_battery'], 'battery_remaining': ops['battery_remaining']})}\n"
+                f"SYS_STATUS {_kv({'mode': tr['mode'], 'load': SYS_LOAD, 'voltage_battery': ops['voltage_battery'], 'battery_remaining': ops['battery_remaining']})}\n"
                 f"GPS_RAW_INT {_kv({'fix_type': ops['fix_type'], 'satellites_visible': ops['satellites_visible'], 'eph': ops['eph']})}\n"
                 f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0), 'heading': int(tr['hdg'])})}")
     if c.verb == "mission_request_list":
@@ -201,6 +201,7 @@ def _render_http(c: Command, em: _Emitter, ident: Dict[str, Any]) -> str:
 
 
 ALT_MM = 50000                                  # cruise altitude on the wire (MAVLink alt is in mm)
+SYS_LOAD = 420                                  # the emulator's SYS_STATUS load (0.1 % units)
 _BASE_LAT, _BASE_LON = 37.5665, 126.9780       # a plausible home reference; drones report offsets from it
 
 
@@ -550,7 +551,7 @@ _STATE_TOL = {"lat": (5000, 0), "lon": (5000, 0), "alt": (0, 0.2), "relative_alt
 
 # whether a control command was accepted, the flight state, the flight mode and the heading are the drone's state,
 # not the model's (smoke_twin9: BOOT in flight, SYS_STATUS mode AUTO beside COMMAND_ACK LAND, heading 100x)
-_STATE_EXACT = ("result", "system_status", "mode", "heading")
+_STATE_EXACT = ("result", "system_status", "mode", "heading", "load")
 
 
 def state_mismatch(text: str, reference: str) -> str:

@@ -267,3 +267,21 @@ class EpisodeLiveTwinTest(unittest.TestCase):
         self.assertTrue(mav)
         for kind, nbytes, frames in mav:
             self.assertTrue(frames and sum(frames) == nbytes and max(frames) <= 12 + 255, (nbytes, frames))
+
+
+class GcsHeartbeatTest(unittest.TestCase):
+    def test_ground_station_sends_a_heartbeat_every_second(self):
+        """A ground station sends HEARTBEAT (type GCS) at 1 Hz on its link (MAVLink heartbeat microservice; QGC and
+        Mission Planner do), so the air near every drone carries the GCS's sysid 255; before, the twin GCS sent none."""
+        import hdsim.twin.gcs as g
+        from hdsim.twin.mirror import Mirror
+        w, *_ = _setup()
+        link = _AnyDrones()
+        t = [0.0]
+        gcs = g.SwarmGcs(link, Mirror(), w, [1, 2], clock=lambda: t[0])
+        for step in range(0, 31):               # 3 s of pumping at 0.1 s steps
+            t[0] = step * 0.1
+            gcs.heartbeat_due()
+        hbs = [x for x in link.sent if x[1] == "HEARTBEAT"]
+        self.assertEqual(len(hbs), 4)           # t = 0, 1, 2, 3
+        self.assertEqual(hbs[0][0], 0)          # broadcast: no target system

@@ -106,6 +106,7 @@ class BodyStateTest(unittest.TestCase):
         self.assertEqual(b["params"]["count"], 3)
         self.assertEqual(b["heartbeat"]["system_status"], "ACTIVE")    # MAV_STATE 4, wire name
         self.assertEqual(b["vfr_hud"]["heading"], 340)                 # degrees, as VFR_HUD sends it
+        self.assertEqual(b["flight_ops"]["load"], 310)                 # SYS_STATUS load, as the firmware sends it
 
     def test_drone_state_takes_the_body_over_the_emulator(self):
         from types import SimpleNamespace
@@ -138,6 +139,7 @@ class BodyStateTest(unittest.TestCase):
         st = drone_state(em)
         self.assertEqual(st["heartbeat"]["system_status"], "ACTIVE")   # the emulator's HEARTBEAT (console.py)
         self.assertEqual(st["vfr_hud"]["heading"], 10)                 # int degrees, as its VFR_HUD renders
+        self.assertEqual(st["flight_ops"]["load"], 420)                # the emulator's SYS_STATUS load
 
 
 

@@ -137,7 +137,7 @@ def body_view(mirror: Mirror, sysid: int, t: float) -> Dict[str, Any]:
     if hud:
         out["vfr_hud"] = {"heading": hud.get("heading"), "airspeed": hud.get("airspeed")}
     if ss or gps:
-        out["flight_ops"] = {"battery_remaining": (ss or {}).get("battery_remaining"),
+        out["flight_ops"] = {"load": (ss or {}).get("load"), "battery_remaining": (ss or {}).get("battery_remaining"),
                              "voltage_battery": (ss or {}).get("voltage_battery"),
                              "satellites_visible": (gps or {}).get("satellites_visible"),
                              "fix_type": (gps or {}).get("fix_type"), "eph": (gps or {}).get("eph")}

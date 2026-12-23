@@ -56,6 +56,17 @@ class SwarmGcs:
         self._upload_started: set = set()
 
     PUMP_BUDGET_S = 0.1
+    # a ground station announces itself with HEARTBEAT (MAV_TYPE_GCS) at 1 Hz (MAVLink heartbeat microservice,
+    # mavlink.io/en/services/heartbeat.html; QGroundControl and Mission Planner send it at 1 Hz)
+    HEARTBEAT_S = 1.0
+
+    def heartbeat_due(self) -> None:
+        """Send the GCS heartbeat (broadcast, no target) when one is due on the episode clock."""
+        now = self.clock()
+        last = self.__dict__.get("_hb_t")
+        if last is None or now - last >= self.HEARTBEAT_S - 1e-9:
+            self.link.send(0, "HEARTBEAT")
+            self._hb_t = now if last is None else last + self.HEARTBEAT_S * ((now - last) // self.HEARTBEAT_S)
     RETRY_S = 2.0          # an unanswered request is sent again, as ground stations do (the firmware may be booting)
 
     # ── link ──
@@ -66,6 +77,7 @@ class SwarmGcs:
         n = 0
         loop = asyncio.get_event_loop()
         stop = loop.time() + max(timeout, self.PUMP_BUDGET_S)
+        self.heartbeat_due()
         while loop.time() < stop:
             m = await self.link.recv(timeout)
             if m is None:
@@ -235,7 +247,9 @@ class PymavlinkLink:
 
     def send(self, sysid: int, mtype: str, **f: Any) -> None:
         mv, ml = self.m.mav, self.mavutil.mavlink
-        if mtype == "PARAM_REQUEST_LIST":
+        if mtype == "HEARTBEAT":
+            mv.heartbeat_send(ml.MAV_TYPE_GCS, ml.MAV_AUTOPILOT_INVALID, 0, 0, ml.MAV_STATE_ACTIVE)
+        elif mtype == "PARAM_REQUEST_LIST":
             mv.param_request_list_send(sysid, 1)
         elif mtype == "REQUEST_DATA_STREAM":
             mv.request_data_stream_send(sysid, 1, getattr(ml, "MAV_DATA_STREAM_" + f["stream"]), int(f["rate_hz"]), 1)
