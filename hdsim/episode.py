@@ -336,7 +336,8 @@ class _Episode:
             rng = (self.__dict__.setdefault("_hrng", {}).setdefault(node.id, random.Random(f"honey:{self.seed}:{node.id}"))
                    if node.theta == "honey" else self.k.rng)
             em = _Emitter(node, self.world, defense, self.inv[node.id], rng, now)
-            if node.theta == "honey" and self.cfg.get("harden_on_contact") and _console_hd.SIGNED_FROM is None:
+            if (node.theta == "honey" and self.cfg.get("harden_on_contact") and _console_hd.SIGNED_FROM is None
+                    and _console_hd.is_contact(c)):
                 # cell e4: the defence's first sight of an intruder (a command on a honeydrone) signs the swarm's
                 # control links from now on; honeydrones take the backup station's key their lures carry
                 _console_hd.SIGNED_FROM = now

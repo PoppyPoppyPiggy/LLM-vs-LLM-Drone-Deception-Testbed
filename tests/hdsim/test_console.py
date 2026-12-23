@@ -589,3 +589,15 @@ class HardeningTest(unittest.TestCase):
         self.assertIn("MAV_RESULT_DENIED", self._say(f"{self.MODE} key={tok}", self.d, 200.0))
         dfn = Defense("S1", frozenset(), pool=frozenset({tok}))
         self.assertIn("MAV_RESULT_ACCEPTED", self._say(f"{self.MODE} key={tok}", self.honey, 200.0, dfn))
+
+
+class HardeningContactTest(unittest.TestCase):
+    def test_only_a_command_to_the_honeydrone_itself_is_contact(self):
+        """smoke_twin10b/emu8: a 'wifi scan' addressed to a honeydrone hardened the links, but a scan measures the
+        air, not the drone. Contact = a MAVLink, shell or HTTP command the honeydrone itself received."""
+        from hdsim.console import is_contact
+        self.assertFalse(is_contact(parse_command("wifi scan")))
+        self.assertFalse(is_contact(parse_command("wifi sniff swarm-mesh")))
+        self.assertTrue(is_contact(parse_command("mav HEARTBEAT")))
+        self.assertTrue(is_contact(parse_command("sh id")))
+        self.assertTrue(is_contact(parse_command("http GET /status")))

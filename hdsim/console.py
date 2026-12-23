@@ -238,6 +238,12 @@ LINK_AUTH = "open"
 SIGNED_FROM = None
 
 
+def is_contact(c: Command) -> bool:
+    """Whether a command reaches the drone itself (MAVLink, its companion shell or web server), as the defence
+    sees it on a honeydrone. Radio scan/sniff/join measure or use the air and are not contact with a drone."""
+    return c.surface in ("mavlink", "shell", "http")
+
+
 def _accepts(c: Command, node: Node, em: _Emitter, world: World) -> bool:
     """Whether a valid control command lands on this flight controller. A genuine drone accepts a key issued
     by a swarm member (world.auth); a honeydrone accepts its own keys and its pool, so a key it handed out
