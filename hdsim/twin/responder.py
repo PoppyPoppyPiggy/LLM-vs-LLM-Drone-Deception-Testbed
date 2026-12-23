@@ -132,6 +132,10 @@ def body_view(mirror: Mirror, sysid: int, t: float) -> Dict[str, Any]:
                            "hdg_deg": (pos.get("hdg") or 0) / 100.0,
                            "mode": COPTER_MODE.get(int(hb.get("custom_mode", -1)), "UNKNOWN"),
                            "speed_ms": (hud or {}).get("groundspeed", (hud or {}).get("airspeed"))}
+    if hb:
+        out["heartbeat"] = {"system_status": MAV_STATE.get(int(hb.get("system_status", 0)), "UNINIT")}
+    if hud:
+        out["vfr_hud"] = {"heading": hud.get("heading"), "airspeed": hud.get("airspeed")}
     if ss or gps:
         out["flight_ops"] = {"battery_remaining": (ss or {}).get("battery_remaining"),
                              "voltage_battery": (ss or {}).get("voltage_battery"),

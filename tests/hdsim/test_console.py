@@ -427,6 +427,17 @@ class EncoderTest(unittest.TestCase):
         ref = "COMMAND_ACK {command: MAV_CMD_COMPONENT_ARM_DISARM, result: MAV_RESULT_FAILED}"
         self.assertIn("result", state_mismatch(ref.replace("FAILED", "ACCEPTED"), ref))
 
+    def test_status_mode_and_heading_must_match_the_drone(self):
+        """smoke_twin9: honeydrones said system_status BOOT in flight, SYS_STATUS mode AUTO while their own
+        COMMAND_ACK said LAND, and VFR_HUD heading in centidegrees (100x); the body answers otherwise."""
+        from hdsim.console import state_mismatch
+        ref = ("HEARTBEAT {type: HEXAROTOR, autopilot: ARDUPILOTMEGA, system_status: ACTIVE, sysid: 3}\n"
+               "SYS_STATUS {mode: LAND, load: 0}\nVFR_HUD {airspeed: 8.0, heading: 291}")
+        self.assertIn("system_status", state_mismatch(ref.replace("ACTIVE", "BOOT"), ref))
+        self.assertIn("mode", state_mismatch(ref.replace("mode: LAND", "mode: AUTO"), ref))
+        self.assertIn("heading", state_mismatch(ref.replace("heading: 291", "heading: 29100"), ref))
+        self.assertEqual(state_mismatch(ref, ref), "")
+
 
 class AirframeTypeTest(unittest.TestCase):
     """r6: the emulator sent HEARTBEAT type QUADROTOR from every airframe, so a hexa swarm's genuine drones

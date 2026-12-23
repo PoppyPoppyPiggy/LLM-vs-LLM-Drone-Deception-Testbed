@@ -104,6 +104,8 @@ class BodyStateTest(unittest.TestCase):
         self.assertEqual(b["flight_ops"]["satellites_visible"], 14)
         self.assertEqual(b["clock"]["time_boot_ms"], 601000)
         self.assertEqual(b["params"]["count"], 3)
+        self.assertEqual(b["heartbeat"]["system_status"], "ACTIVE")    # MAV_STATE 4, wire name
+        self.assertEqual(b["vfr_hud"]["heading"], 340)                 # degrees, as VFR_HUD sends it
 
     def test_drone_state_takes_the_body_over_the_emulator(self):
         from types import SimpleNamespace
@@ -121,6 +123,21 @@ class BodyStateTest(unittest.TestCase):
         self.assertEqual(st["position"]["lat"], 372419000)         # live values come from the body
         self.assertEqual(st["flight_ops"]["battery_remaining"], 91)
         self.assertEqual(st["clock"]["time_boot_ms"], 601000)
+        self.assertEqual(st["heartbeat"]["system_status"], "ACTIVE")
+        self.assertEqual(st["vfr_hud"]["heading"], 340)
+
+    def test_emulator_state_names_status_and_heading_as_the_wire_does(self):
+        from types import SimpleNamespace
+        from hdsim.agents.defender import drone_state
+        em = SimpleNamespace(track=lambda: {"pos": [0.0, 0.0], "hdg": 10.6, "mode": "auto", "spd": 9.0},
+                             mission=lambda: {"t": 0, "mission": "M-1", "leg": 1, "legs": 4},
+                             mission_items=lambda: 4, identity=lambda: {"sysid": 7, "fw": "4.4.4", "airframe": "hexa"},
+                             clock=lambda: {"time_unix_usec": 1, "time_boot_ms": 1},
+                             peers=lambda: {"from": [], "to": [], "msgs": []}, rssi=lambda: -60, frames=lambda: 10,
+                             ops=lambda: {"battery_remaining": 50})
+        st = drone_state(em)
+        self.assertEqual(st["heartbeat"]["system_status"], "ACTIVE")   # the emulator's HEARTBEAT (console.py)
+        self.assertEqual(st["vfr_hud"]["heading"], 10)                 # int degrees, as its VFR_HUD renders
 
 
 

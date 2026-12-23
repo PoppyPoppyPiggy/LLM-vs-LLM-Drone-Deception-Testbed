@@ -261,6 +261,9 @@ def drone_state(em) -> Dict[str, Any]:
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": {**em.peers(), "signal": em.rssi(), "frames": em.frames()},
             "flight_ops": em.ops(),
+            # HEARTBEAT system_status and VFR_HUD heading (int degrees) as the emulator renders them (console.py)
+            "heartbeat": {"system_status": "ACTIVE"},
+            "vfr_hud": {"heading": int(tr["hdg"]), "airspeed": tr.get("spd", 0)},
             # twin cells: the honeydrone flies a real firmware body; its live values replace the emulator's
             **(getattr(em, "body", None) or {})}
 

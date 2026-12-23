@@ -548,7 +548,9 @@ _STATE_TOL = {"lat": (5000, 0), "lon": (5000, 0), "alt": (0, 0.2), "relative_alt
               "signal": (6, 0)}
 
 
-_STATE_EXACT = ("result",)       # whether a control command was accepted is the drone's state, not the model's
+# whether a control command was accepted, the flight state, the flight mode and the heading are the drone's state,
+# not the model's (smoke_twin9: BOOT in flight, SYS_STATUS mode AUTO beside COMMAND_ACK LAND, heading 100x)
+_STATE_EXACT = ("result", "system_status", "mode", "heading")
 
 
 def state_mismatch(text: str, reference: str) -> str:

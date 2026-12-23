@@ -335,9 +335,12 @@ class _Episode:
 
             live_twin = hasattr(self.twin, "genuine")
             if live_twin and node.theta == "honey":       # the honeydrone's own body: live values and reference
-                em.body = self.twin.body(node.opaque, self.twin.clock())
-                em.ref_fn = (lambda cc, _n=node, _em=em: self.twin.reference(
-                    _n.opaque, cc, self.twin.clock(), {**_em.identity(), "mission": _em.mission()["mission"]},
+                # one moment for both: the reference the reply is checked against shows the same body values the
+                # model was given (heading, mode and status are checked exactly; a later clock moved them on)
+                t_body = self.twin.clock()
+                em.body = self.twin.body(node.opaque, t_body)
+                em.ref_fn = (lambda cc, _n=node, _em=em, _t=t_body: self.twin.reference(
+                    _n.opaque, cc, _t, {**_em.identity(), "mission": _em.mission()["mission"]},
                     fallback=lambda: render_response(cc, _n, _em, self.world, rng)))
 
             async def answer():
