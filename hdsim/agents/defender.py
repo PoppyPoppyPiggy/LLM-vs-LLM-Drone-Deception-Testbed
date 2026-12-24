@@ -257,7 +257,7 @@ def drone_state(em) -> Dict[str, Any]:
             "params": {"count": len(_PARAMS)},
             "position": {"lat_degE7": lat, "lon_degE7": lon, "alt_mm": ALT_MM,
                          "lat": lat, "lon": lon, "alt": ALT_MM, "relative_alt": ALT_MM, "hdg": int(tr["hdg"] * 100),
-                         "hdg_deg": tr["hdg"], "mode": tr["mode"],
+                         "hdg_deg": tr["hdg"], "mode": str(tr["mode"]).upper(),
                          "speed_ms": tr.get("spd")},
             "clock": em.clock(), "radio_peers": {**em.peers(), "signal": em.rssi(), "frames": em.frames()},
             "flight_ops": {**em.ops(), "load": SYS_LOAD},

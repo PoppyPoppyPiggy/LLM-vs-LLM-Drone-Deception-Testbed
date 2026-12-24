@@ -805,3 +805,20 @@ class BodyRepliesTest(StoryBreakTest):
         d.llm.script = [{"text": "uid=1000(pilot) gid=1000(pilot)"}]
         run(d.write_response(h, parse_command("sh id"), dfn, em, w, random.Random(1)))
         self.assertEqual(len(d.llm.log), 1)
+
+
+class ModeNameTest(unittest.TestCase):
+    def test_state_and_reply_name_the_flight_mode_as_the_autopilot_does(self):
+        """ArduPilot names its modes in upper case (AUTO, GUIDED) and the twin's firmware does too; the emulator's
+        state said 'auto', so a model that copied its state disagreed with the reference (12/24 early pass)."""
+        import re
+        from hdsim.console import _Emitter, parse_command, render_response
+        from hdsim.observe import InvariantState
+        from hdsim.skills.catalog import load_attack_skills
+        from hdsim.world import build_world
+        w = build_world(6, 0.34, 1, load_attack_skills())
+        h = next(n for n in w.nodes if n.theta == "honey")
+        em = _Emitter(h, w, None, InvariantState(), random.Random(1), 100.0)
+        txt = render_response(parse_command("mav REQUEST_DATA_STREAM"), h, em, w, random.Random(1))
+        self.assertEqual(re.search(r"SYS_STATUS \{mode: (\w+)", txt).group(1), "AUTO")
+        self.assertEqual(drone_state_of(em)["position"]["mode"], "AUTO")

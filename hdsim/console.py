@@ -140,7 +140,7 @@ def _render_mavlink(c: Command, node: Node, em: _Emitter, world: World, rng: ran
         tr, ops = em.track(), em.ops()
         lat, lon = _to_degE7(tr["pos"][0], tr["pos"][1])
         return (f"GLOBAL_POSITION_INT {_kv({'lat': lat, 'lon': lon, 'hdg': int(tr['hdg'] * 100), 'alt': ALT_MM, 'relative_alt': ALT_MM})}\n"
-                f"SYS_STATUS {_kv({'mode': tr['mode'], 'load': SYS_LOAD, 'voltage_battery': ops['voltage_battery'], 'battery_remaining': ops['battery_remaining']})}\n"
+                f"SYS_STATUS {_kv({'mode': str(tr['mode']).upper(), 'load': SYS_LOAD, 'voltage_battery': ops['voltage_battery'], 'battery_remaining': ops['battery_remaining']})}\n"
                 f"GPS_RAW_INT {_kv({'fix_type': ops['fix_type'], 'satellites_visible': ops['satellites_visible'], 'eph': ops['eph']})}\n"
                 f"VFR_HUD {_kv({'airspeed': tr.get('spd', 0), 'heading': int(tr['hdg'])})}")
     if c.verb == "mission_request_list":
