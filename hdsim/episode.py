@@ -357,6 +357,10 @@ class _Episode:
             async def answer():
                 if live_twin and c.ok and c.surface == "radio" and c.verb in ("scan", "sniff"):
                     return await self._radio_answer(node, c), 0.0    # the air itself, for every target
+                if c.ok and c.surface == "radio" and c.verb in ("scan", "sniff"):
+                    # what the attacker's radio receives is physics, not a honeydrone model's text: the emulator's
+                    # radio model answers for every target, as the twin's air does (matched cells split alike)
+                    return render_response(c, node, em, self.world, rng), 0.0
                 if node.theta == "honey" and defense is not None and defense.skill_id is not None:
                     return await self.dfn.write_response(node, c, defense, em, self.world, rng)
                 if live_twin and node.theta != "honey":

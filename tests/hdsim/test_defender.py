@@ -475,7 +475,17 @@ class DeceptionFactorEpisodeTest(unittest.TestCase):
         ds = r["eval"]["defender_stats"]
         self.assertGreater(ds.get("console_replies", 0), 0)
         self.assertGreaterEqual(ds.get("console_calls", 0), ds["console_replies"])
-        self.assertTrue(any("values you already sent" in x["user"] for x in llm.log))
+        self.assertGreater(ds.get("console_repair_calls", 0), 0)
+        # identity values reach the prompt only once a reply carried one (12/24: scans, whose BSS.ssid used to be the
+        # first, come from the radio model now); the prompt text itself is covered above, here only the cfg wiring
+        from hdsim.agents.registry import make
+        from hdsim.episode import _Episode
+        d = make("def.llm_single", seed=2, llm=FakeLLM(seed=2), model="m")
+        _Episode({"window_s": 60, "budget": 50, "n_nodes": 6, "honey_ratio": 0.34, "io": "protocol",
+                  "persona_memory": True, "repair": 1}, 2, make("atk.planner_worker", seed=2, llm=FakeLLM(seed=2),
+                                                               model="m"), d)
+        self.assertTrue(d.persona_memory)
+        self.assertEqual(d.repair, 1)
 
 
 class Round1FixesTest(StoryBreakTest):

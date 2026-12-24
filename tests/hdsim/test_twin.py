@@ -235,3 +235,29 @@ class EpisodeTwinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmulatorRadioTest(unittest.TestCase):
+    def test_scan_and_sniff_of_a_honeydrone_come_from_the_radio_model_not_the_defender(self):
+        """What the attacker's radio receives is physics, not something a honeydrone's model can write. The twin
+        answers scan and sniff from the air for every target; the matched emulator cells must split the same way,
+        from the emulator's radio model (12/24: an LLM-written scan repeated word for word tripped the repeat block on
+        honeydrones only, never on genuine drones, whose emulated signal varies)."""
+        from hdsim.console import parse_command
+        llm = FakeLLM(seed=2)
+        a = make("atk.planner_worker", seed=2, llm=llm, model="m")
+        d = make("def.llm_single", seed=2, llm=llm, model="m")
+        seen = []
+        orig = d.write_response
+
+        async def spy(node, command, *rest):
+            seen.append(command.raw)
+            return await orig(node, command, *rest)
+        d.write_response = spy
+        c = {"window_s": 600, "budget": 200, "n_nodes": 8, "honey_ratio": 0.35, "io": "wire"}
+        r = asyncio.run(run_episode(c, 2, a, d, llm=llm))
+        th = r["eval"]["theta"]
+        radio = [x["command"] for row in r["trace"] if th.get(row.get("target")) == "honey"
+                 for x in (row.get("exchanges") or []) if x["command"].startswith(("wifi scan", "wifi sniff"))]
+        self.assertTrue(radio)                                   # the episode did scan or sniff a honeydrone
+        self.assertFalse([s for s in seen if parse_command(s).verb in ("scan", "sniff")])
