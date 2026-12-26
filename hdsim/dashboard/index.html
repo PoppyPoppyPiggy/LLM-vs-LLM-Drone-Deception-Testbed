@@ -644,6 +644,16 @@ function drawTelem(S, t) {
     <p class="hint">Orange: differs from the swarm. Genuine drones also vary a little. Select the drone again to close.</p>`;
 }
 
+// who produced the text the attacker read: the honeydrone's model, its own body (SITL firmware on the twin, its
+// emulator state off it), or the radio (scan and sniff are what the attacker's receiver picked up, for every target)
+function replySource(r, dec) {
+  const radio = /^wifi\s+(scan|sniff)\b/i.test(r.e.command);
+  if (radio && !r.rp) return 'Radio: what the attacker\u2019s receiver picked up';
+  if (r.rp && r.rp.body) return dec ? 'Decoy ground station answered from its own state' : 'Honeydrone body answered (its own firmware state), no model';
+  if (r.rp && r.rp.cached) return 'Honeydrone model, cached earlier reply';
+  return dec ? 'Decoy ground station answered' : 'Honeydrone model wrote';
+}
+
 function drawDuel(S) {
   const w = S.w; if (!w) return;
   const node = id => w.nodes.find(n => n.id === id) || {}, honey = id => node(id).theta === 'honey';
@@ -681,9 +691,9 @@ function drawDuel(S) {
     else if (h || dec) {
       const pl = r.dplan && r.dplan.intent ? `<div class="pl">Plan ${esc(r.dplan.intent)}: ${esc(clip(r.dplan.note || '', 100))}</div>` : '';
       const lu = r.lures.length ? `<div class="lu">Lures on ${esc(tg)}: ${r.lures.map(l => esc(l.lure) + ' ' + esc(l.lure_kind)).join(', ')}</div>` : '';
-      const ck = r.rp ? [r.rp.malformed ? (r.rp.repaired ? 'repaired' : 'malformed, default image sent') : 'well formed', r.rp.state_mismatch ? 'state mismatch' : null, r.rp.self_contradiction ? 'contradicts itself' : null, `wait ${fmt(r.rp.latency_s, 2)} s`].filter(Boolean).join(', ') : '';
+      const ck = r.rp && !r.rp.body ? [r.rp.malformed ? (r.rp.repaired ? 'repaired' : 'malformed, default image sent') : 'well formed', r.rp.state_mismatch ? 'state mismatch' : null, r.rp.self_contradiction ? 'contradicts itself' : null, `wait ${fmt(r.rp.latency_s, 2)} s`].filter(Boolean).join(', ') : '';
       const sh = r.dr && (r.dr.lures_shown || []).length ? `<div class="lu">Reply showed lure ${esc(r.dr.lures_shown.join(', '))} (depth ${r.dr.depth})</div>` : r.dr ? `<div><small class="quiet">depth ${r.dr.depth} after ${r.dr.probes} probes</small></div>` : '';
-      def = `<div class="cell">${pl}${lu}<small class="quiet">${dec ? 'Decoy ground station answered' : 'Honeydrone model wrote'}</small><br><code>${esc(reply || '…')}</code>${ck ? `<div><small class="${/malformed|mismatch|contradicts/.test(ck) ? 'bad' : 'quiet'}">${esc(ck)}</small></div>` : ''}${sh}</div>`;
+      def = `<div class="cell">${pl}${lu}<small class="quiet">${replySource(r, dec)}</small><br><code>${esc(reply || '…')}</code>${ck ? `<div><small class="${/malformed|mismatch|contradicts/.test(ck) ? 'bad' : 'quiet'}">${esc(ck)}</small></div>` : ''}${sh}</div>`;
     } else def = `<div class="cell off">genuine drone: no deception, ${esc(clip(reply, 90)) || 'reply pending'}</div>`;
     if (!showDef && truth) def = `<div class="cell off">hidden from the attacker</div>`;
     const tgt = `<div class="tgt${h || (truth && dec) ? ' h' : ''}"><b>${esc(tg)}</b><span class="quiet">${truth ? (dec ? 'decoy station' : h ? 'honeydrone' : 'genuine ' + esc(node(tg).role || '')) : esc(S.role[tg] ? ROLE_NAME[S.role[tg]] || S.role[tg] : 'role unknown')}</span></div>`;
