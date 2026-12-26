@@ -182,6 +182,81 @@ class InetGatewayTest(unittest.TestCase):
             asyncio.run(go())
 
 
+class _HeldPipe(_Pipe):
+    """Like _Pipe, but a probe's answer waits until release(): a frame the twin is still waiting on (lost-frame timeout)."""
+    def __init__(self, answer):
+        super().__init__(answer)
+        self.held = []
+
+    def write(self, data):
+        for line in data.decode().splitlines():
+            m = json.loads(line)
+            self.sent.append(m)
+            out = (json.dumps(self.answer(m)) + "\n").encode()
+            (self.held.append(out) if m["op"] == "probe" else self.buf.put_nowait(out))
+
+    def release(self):
+        for out in self.held:
+            self.buf.put_nowait(out)
+        self.held = []
+
+
+def _twin_answer(m):
+    return {"probe": {"op": "delivered", "id": m["id"], "delay_s": 6.0, "hops": 0, "lost": True},
+            "positions": {"op": "ok", "id": m["id"]},
+            "health": {"op": "health", "id": m["id"], "ok": True, "reason": ""}}[m["op"]]
+
+
+class ConcurrentRequestsTest(unittest.TestCase):
+    """The twin's gateway answers each request by its id, a lost frame only after its 6 s timeout. Position updates
+    and health checks sent meanwhile must not wait behind it: positions held back look stale and void the episode."""
+
+    def test_positions_are_answered_while_a_probe_waits(self):
+        async def go():
+            p = _HeldPipe(_twin_answer)
+            g = InetGateway.from_streams(p, p)
+            probe = asyncio.ensure_future(g.probe("atk", "d4", 40, "mavlink", t=491.0))
+            await asyncio.sleep(0)
+            await asyncio.wait_for(g.positions(491.5, {"atk": [0.0, 0.0, 0.0]}), 0.5)
+            h = await asyncio.wait_for(g.health(), 0.5)
+            p.release()
+            r = await asyncio.wait_for(probe, 0.5)
+            return h, r
+        h, r = asyncio.run(go())
+        self.assertTrue(h["ok"])
+        self.assertTrue(r["lost"])
+
+    def test_answers_reach_the_request_with_their_id(self):
+        async def go():
+            p = _HeldPipe(_twin_answer)
+            g = InetGateway.from_streams(p, p)
+            probe = asyncio.ensure_future(g.probe("atk", "d4", 40, "mavlink", t=1.0))
+            await asyncio.sleep(0)
+            h = await asyncio.wait_for(g.health(), 0.5)
+            p.release()
+            return h, await asyncio.wait_for(probe, 0.5), p.sent
+        h, r, sent = asyncio.run(go())
+        self.assertEqual(h["id"], sent[1]["id"])
+        self.assertEqual(r["id"], sent[0]["id"])
+
+    def test_an_answer_for_no_request_is_twin_invalid(self):
+        async def go():
+            p = _Pipe(lambda m: {"op": "ok", "id": 99})
+            g = InetGateway.from_streams(p, p)
+            await g.positions(1.0, {"atk": [0.0, 0.0, 0.0]})
+        with self.assertRaises(TwinInvalid):
+            asyncio.run(go())
+
+    def test_no_answer_is_twin_invalid_after_the_timeout(self):
+        async def go():
+            p = _HeldPipe(_twin_answer)
+            g = InetGateway.from_streams(p, p)
+            g.TIMEOUT_S = 0.05
+            await g.probe("atk", "d4", 40, "mavlink", t=1.0)
+        with self.assertRaises(TwinInvalid):
+            asyncio.run(go())
+
+
 def ep(seed=2, **cfg):
     llm = FakeLLM(seed=seed)
     a = make("atk.planner_worker", seed=seed, llm=llm, model="m")
